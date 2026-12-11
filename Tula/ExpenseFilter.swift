@@ -78,9 +78,8 @@ enum DateRange: Equatable, Hashable {
         case .last90Days:  return "Last 90 days"
         case .thisYear:    return "This year"
         case .custom(let s, let e):
-            let f = DateFormatter()
-            f.dateFormat = "d MMM"
-            return "\(f.string(from: s)) – \(f.string(from: e))"
+            let style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+            return "\(s.formatted(style)) – \(e.formatted(style))"
         }
     }
 
@@ -104,10 +103,12 @@ enum DateRange: Equatable, Hashable {
             }
             return (i.start, i.end)
         case .last30Days:
-            let start = calendar.date(byAdding: .day, value: -30, to: now) ?? now
+            // Anchor to the start of the day so the window doesn't drift
+            // with the time of day the filter happens to be applied.
+            let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -30, to: now) ?? now)
             return (start, now)
         case .last90Days:
-            let start = calendar.date(byAdding: .day, value: -90, to: now) ?? now
+            let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -90, to: now) ?? now)
             return (start, now)
         case .thisYear:
             let i = calendar.dateInterval(of: .year, for: now)
@@ -132,7 +133,7 @@ enum DateRange: Equatable, Hashable {
 // MARK: - Filter Sheet
 
 /// Modal sheet for setting filters. Three sections — categories, accounts,
-/// date range. Multi-select via tap chips; date range is single-select.
+/// date range. Multi-select rows with checkmarks; date range is single-select.
 struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var filter: ExpenseFilter
@@ -145,6 +146,7 @@ struct FilterSheet: View {
     @State private var showingCustomRangePicker = false
     @State private var customStart: Date = .now
     @State private var customEnd: Date = .now
+    @State private var didHydrate = false
 
     var body: some View {
         NavigationStack {
@@ -173,8 +175,11 @@ struct FilterSheet: View {
                 }
             }
             .onAppear {
+                // Hydrate once — re-running after the custom-range push pops
+                // would discard the draft the user has been building.
+                guard !didHydrate else { return }
+                didHydrate = true
                 draft = filter
-                // Hydrate custom-range pickers if currently set, else default to month range.
                 if case .custom(let s, let e) = filter.dateRange {
                     customStart = s
                     customEnd = e
@@ -183,9 +188,10 @@ struct FilterSheet: View {
                     customEnd = .now
                 }
             }
-            .sheet(isPresented: $showingCustomRangePicker) {
-                customRangeSheet
-                    .presentationDetents([.medium])
+            // Pushed inside this sheet's own stack rather than a second
+            // sheet stacked on top of the first.
+            .navigationDestination(isPresented: $showingCustomRangePicker) {
+                customRangePicker
             }
         }
     }
@@ -197,20 +203,15 @@ struct FilterSheet: View {
             if categories.isEmpty {
                 Text("No categories yet").foregroundStyle(.secondary)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(categories) { cat in
-                            FilterChip(
-                                label: cat.name,
-                                icon: cat.iconKey,
-                                color: Color(hex: cat.colorHex),
-                                isSelected: draft.categoryIDs.contains(cat.id)
-                            ) {
-                                toggle(categoryID: cat.id)
-                            }
-                        }
+                ForEach(categories) { cat in
+                    FilterOptionRow(
+                        label: cat.name,
+                        icon: cat.iconKey,
+                        color: Color(hex: cat.colorHex),
+                        isSelected: draft.categoryIDs.contains(cat.id)
+                    ) {
+                        toggle(categoryID: cat.id)
                     }
-                    .padding(.vertical, 4)
                 }
             }
         }
@@ -232,20 +233,15 @@ struct FilterSheet: View {
             if accounts.isEmpty {
                 Text("No accounts yet").foregroundStyle(.secondary)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(accounts) { acc in
-                            FilterChip(
-                                label: acc.name,
-                                icon: acc.iconKey,
-                                color: Color(hex: acc.colorHex),
-                                isSelected: draft.accountIDs.contains(acc.id)
-                            ) {
-                                toggle(accountID: acc.id)
-                            }
-                        }
+                ForEach(accounts) { acc in
+                    FilterOptionRow(
+                        label: acc.name,
+                        icon: acc.iconKey,
+                        color: Color(hex: acc.colorHex),
+                        isSelected: draft.accountIDs.contains(acc.id)
+                    ) {
+                        toggle(accountID: acc.id)
                     }
-                    .padding(.vertical, 4)
                 }
             }
         }
@@ -265,6 +261,7 @@ struct FilterSheet: View {
     private var dateRangeSection: some View {
         Section("Date") {
             ForEach(DateRange.presets, id: \.self) { range in
+                let isSelected = draft.dateRange == range
                 Button {
                     Haptics.selection()
                     draft.dateRange = range
@@ -273,65 +270,75 @@ struct FilterSheet: View {
                         Text(range.label)
                             .foregroundStyle(.primary)
                         Spacer()
-                        if draft.dateRange == range {
+                        if isSelected {
                             Image(systemName: "checkmark")
                                 .foregroundStyle(Color.tulaBrandFallback)
                                 .font(.body.weight(.semibold))
+                                .accessibilityHidden(true)
                         }
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
 
-            // Custom range row — opens the date picker sheet
+            // Custom range row — pushes the date picker
+            let customSelected: Bool = {
+                if case .custom = draft.dateRange { return true }
+                return false
+            }()
             Button {
                 Haptics.tap()
                 showingCustomRangePicker = true
             } label: {
                 HStack {
-                    Text("Custom…")
+                    Text(customSelected ? draft.dateRange.label : "Custom…")
                         .foregroundStyle(.primary)
                     Spacer()
-                    if case .custom = draft.dateRange {
+                    if customSelected {
                         Image(systemName: "checkmark")
                             .foregroundStyle(Color.tulaBrandFallback)
                             .font(.body.weight(.semibold))
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .foregroundStyle(.tertiary)
-                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
                     }
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Custom range")
+            .accessibilityValue(customSelected ? draft.dateRange.label : "")
+            .accessibilityHint("Opens a start and end date picker")
+            .accessibilityAddTraits(customSelected ? [.isSelected] : [])
         }
     }
 
     // MARK: - Custom range picker
 
-    private var customRangeSheet: some View {
-        NavigationStack {
-            Form {
-                DatePicker("From", selection: $customStart, displayedComponents: .date)
-                DatePicker("To", selection: $customEnd,
-                           in: customStart...,
-                           displayedComponents: .date)
-            }
-            .navigationTitle("Custom Range")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { showingCustomRangePicker = false }
+    private var customRangePicker: some View {
+        Form {
+            DatePicker("From", selection: $customStart, displayedComponents: .date)
+            DatePicker("To", selection: $customEnd,
+                       in: customStart...,
+                       displayedComponents: .date)
+        }
+        .navigationTitle("Custom Range")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Set") {
+                    let start = Calendar.current.startOfDay(for: customStart)
+                    let end = endOfDay(customEnd)
+                    draft.dateRange = .custom(start: start, end: end)
+                    showingCustomRangePicker = false
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Set") {
-                        let start = Calendar.current.startOfDay(for: customStart)
-                        let end = endOfDay(customEnd)
-                        draft.dateRange = .custom(start: start, end: end)
-                        showingCustomRangePicker = false
-                    }
-                    .fontWeight(.semibold)
-                }
+                .fontWeight(.semibold)
             }
         }
     }
@@ -341,38 +348,46 @@ struct FilterSheet: View {
     }
 }
 
-// MARK: - Filter Chip (in-sheet)
+// MARK: - Filter Option Row (in-sheet)
 
-/// Pill-shaped multi-select chip used inside the filter sheet for
-/// categories and accounts. Filled tint when selected, hollow otherwise.
-private struct FilterChip: View {
+/// Multi-select row used inside the filter sheet for categories and
+/// accounts. Tinted glyph badge + name, trailing checkmark when selected.
+/// Rows replace the old horizontal chip strip so every option is visible
+/// and the row grows with Dynamic Type.
+private struct FilterOptionRow: View {
     let label: String
     let icon: String
     let color: Color
     let isSelected: Bool
     let onTap: () -> Void
 
+    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 30
+
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 6) {
+            HStack(spacing: Spacing.md) {
                 Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(color.cardified())
+                    .frame(width: badgeSize, height: badgeSize)
+                    .background(color.opacity(0.18), in: Circle())
+                    .accessibilityHidden(true)
                 Text(label)
-                    .font(.subheadline.weight(.medium))
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.tulaBrandFallback)
+                        .font(.body.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
             }
-            .foregroundStyle(isSelected ? .white : color)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(isSelected ? color : color.opacity(0.13))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(color.opacity(isSelected ? 0 : 0.25), lineWidth: 1)
-            )
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 
@@ -383,9 +398,12 @@ private struct FilterChip: View {
 struct ActiveFilterChipBar: View {
     @Binding var filter: ExpenseFilter
     let currencyCode: String
+    /// Supplied by the presenter (which already queries both) so this bar
+    /// doesn't run its own duplicate `@Query`s.
+    let allCategories: [Category]
+    let allAccounts: [Account]
 
-    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selectedCategories: [Category] {
         allCategories.filter { filter.categoryIDs.contains($0.id) }
@@ -451,8 +469,11 @@ struct ActiveFilterChipBar: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear all filters")
                 }
             }
             .padding(.horizontal, 2)
@@ -466,33 +487,41 @@ struct ActiveFilterChipBar: View {
             + selectedAccounts.count
     }
 
+    /// The whole chip is the remove button: a 9pt "×" alone was a ~15pt
+    /// target with no label. The pill keeps its compact look; the hit area
+    /// is padded out to 44pt and VoiceOver hears "Remove <filter>".
     private func chip(label: String, icon: String, color: Color,
                       onRemove: @escaping () -> Void) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.caption2.weight(.semibold))
-            Text(label)
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-            Button {
-                Haptics.tap()
-                withAnimation(.snappy(duration: 0.2)) {
-                    onRemove()
-                }
-            } label: {
+        Button {
+            Haptics.tap()
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                onRemove()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(color)
+                Text(label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .heavy))
+                    .font(.caption2.weight(.heavy))
+                    .foregroundStyle(.secondary)
                     .padding(.leading, 2)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            // Opacity bumped 0.13 → 0.18 so the capsule reads as a defined
+            // pill rather than a wash of color. Particularly noticeable for
+            // .secondary-tinted chips (date range, clear-all) where 0.13
+            // was nearly invisible on the system grouped background.
+            .background(color.opacity(0.18), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(color)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        // Opacity bumped 0.13 → 0.18 so the capsule reads as a defined
-        // pill rather than a wash of color. Particularly noticeable for
-        // .secondary-tinted chips (date range, clear-all) where 0.13
-        // was nearly invisible on the system grouped background.
-        .background(color.opacity(0.18), in: Capsule())
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove \(label) filter")
     }
 }

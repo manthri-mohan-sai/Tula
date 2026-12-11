@@ -17,6 +17,16 @@ struct FormattedAmountField: View {
     var font: Font = .body
     var alignment: TextAlignment = .trailing
 
+    /// VoiceOver label. Defaults to "Amount"; pass something more specific
+    /// when several amount fields share a screen (e.g. "Split 2 amount").
+    var accessibilityLabel: String = "Amount"
+
+    /// Adds a "Done" button above the decimal pad so focus can be resigned.
+    /// Off by default — hosts that already provide a keyboard toolbar for
+    /// the whole form (AddExpenseView) should leave it off to avoid two
+    /// Done buttons.
+    var showsKeyboardDone: Bool = false
+
     @State private var text: String = ""
 
     var body: some View {
@@ -24,7 +34,7 @@ struct FormattedAmountField: View {
             .keyboardType(.decimalPad)
             .font(font)
             .multilineTextAlignment(alignment)
-            .accessibilityLabel("Amount")
+            .accessibilityLabel(accessibilityLabel)
             .accessibilityValue(value > 0 ? formatted(value) : "empty")
             .onAppear { text = formatted(value) }
             .onChange(of: text) { _, newValue in handleTextChange(newValue) }
@@ -35,6 +45,19 @@ struct FormattedAmountField: View {
             .onChange(of: currencyCode) { _, _ in
                 // Currency switched mid-edit — rebuild display with new grouping
                 text = formatted(value)
+            }
+            .toolbar {
+                if showsKeyboardDone {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") {
+                            UIApplication.shared.sendAction(
+                                #selector(UIResponder.resignFirstResponder),
+                                to: nil, from: nil, for: nil
+                            )
+                        }
+                    }
+                }
             }
     }
 
@@ -51,31 +74,57 @@ struct FormattedAmountField: View {
         v == 0 ? "" : (formatter().string(from: NSNumber(value: v)) ?? "")
     }
 
-    private func handleTextChange(_ input: String) {
-        // Strip whatever the locale-aware grouping separator is — it could be
-        // a comma (en_US, en_IN) or a space/period in other locales.
-        let separator = formatter().groupingSeparator ?? ","
-        let cleaned = input.replacingOccurrences(of: separator, with: "")
+    private func handleTextChange(_ rawInput: String) {
+        let f = formatter()
+        // Separators come from the *currency* locale (what we display),
+        // but the decimal pad shows the *device* locale's decimal key. On a
+        // comma-decimal device (de_DE, fr_FR…) paired with an en_IN/en_US
+        // currency the two collide: "," is our grouping separator and the
+        // user's decimal key.
+        let grouping = f.groupingSeparator ?? ","
+        let decimal = f.decimalSeparator ?? "."
+        let deviceDecimal = Locale.current.decimalSeparator ?? "."
+
+        var input = rawInput
+        if deviceDecimal != decimal {
+            if deviceDecimal == grouping {
+                // Ambiguous case: the user just appended the device's decimal
+                // key to our formatted text. That single keystroke can only
+                // mean "start the fraction", so rewrite it to our decimal.
+                if input.count == text.count + 1,
+                   input.hasPrefix(text),
+                   input.hasSuffix(deviceDecimal),
+                   !text.contains(decimal) {
+                    input = text + decimal
+                }
+            } else {
+                input = input.replacingOccurrences(of: deviceDecimal, with: decimal)
+            }
+        }
+
+        let cleaned = input.replacingOccurrences(of: grouping, with: "")
 
         guard !cleaned.isEmpty else {
             value = 0
             return
         }
-        guard let parsed = Double(cleaned) else { return }
+        // Double(_:) only understands "." — normalise the locale decimal.
+        let parsable = decimal == "." ? cleaned : cleaned.replacingOccurrences(of: decimal, with: ".")
+        guard let parsed = Double(parsable) else { return }
         value = parsed
 
-        if cleaned.contains(".") {
+        if cleaned.contains(decimal) {
             // Decimal mid-edit: format the whole-number part with grouping,
-            // preserve everything after the dot exactly as the user typed it.
-            let parts = cleaned.split(separator: ".", maxSplits: 1,
-                                      omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 2, let whole = Double(parts[0]) else { return }
-            let formattedWhole = formatter().string(from: NSNumber(value: whole)) ?? parts[0]
-            let display = "\(formattedWhole).\(parts[1])"
-            if display != input { text = display }
+            // preserve everything after the separator exactly as typed.
+            let parts = cleaned.components(separatedBy: decimal)
+            guard parts.count == 2,
+                  let whole = Double(parts[0].isEmpty ? "0" : parts[0]) else { return }
+            let formattedWhole = f.string(from: NSNumber(value: whole)) ?? parts[0]
+            let display = "\(formattedWhole)\(decimal)\(parts[1])"
+            if display != rawInput { text = display }
         } else {
-            let display = formatter().string(from: NSNumber(value: parsed)) ?? cleaned
-            if display != input { text = display }
+            let display = f.string(from: NSNumber(value: parsed)) ?? cleaned
+            if display != rawInput { text = display }
         }
     }
 }

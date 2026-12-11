@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 struct ImportView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @PrimaryCurrency private var currencyCode
 
     @Query private var categories: [Category]
     @Query private var accounts: [Account]
@@ -25,6 +26,9 @@ struct ImportView: View {
     @State private var parsedRows: [ImportManager.ParsedRow] = []
     @State private var importResult: ImportManager.ImportResult?
     @State private var isImporting = false
+    @State private var errorMessage: String?
+
+    @ScaledMetric(relativeTo: .largeTitle) private var heroDiameter: CGFloat = 72
 
     enum ImportStep {
         case pickFile
@@ -56,6 +60,16 @@ struct ImportView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
+                if step == .preview && format == .generic {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            step = .mapColumns
+                        } label: {
+                            Label("Back to column mapping", systemImage: "chevron.backward")
+                                .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
                 if step == .preview {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Import") {
@@ -74,6 +88,14 @@ struct ImportView: View {
                     }
                 }
             }
+            .alert("Couldn't import", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { errorMessage = nil }
+            } message: {
+                if let errorMessage { Text(errorMessage) }
+            }
         }
         .fileImporter(
             isPresented: $showingFilePicker,
@@ -81,11 +103,6 @@ struct ImportView: View {
             allowsMultipleSelection: false
         ) { result in
             handleFileSelection(result)
-        }
-        .onChange(of: showingFilePicker) { _, isPresented in
-            if !isPresented && step == .pickFile && csvContent.isEmpty {
-                dismiss()
-            }
         }
     }
 
@@ -101,38 +118,47 @@ struct ImportView: View {
 
     // MARK: - Pick File Placeholder
 
+    /// Landing state when the picker is dismissed without a usable file
+    /// (cancelled, unreadable, or a failed parse). Lets the user retry
+    /// instead of being bounced out of the sheet.
     private var pickFilePlaceholder: some View {
-        VStack(spacing: Spacing.lg) {
-            Spacer()
-            ZStack {
-                Circle()
-                    .fill(Color.indigo.opacity(0.12))
-                    .frame(width: 72, height: 72)
-                Image(systemName: "square.and.arrow.down.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(.indigo)
-            }
-            Text("Select a CSV file")
-                .font(.headline)
-            Text("Choose a Tula export or any CSV with expense data.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, Spacing.xxl)
+        ScrollView {
+            VStack(spacing: Spacing.lg) {
+                ZStack {
+                    Circle()
+                        .fill(Color.indigo.opacity(0.12))
+                        .frame(width: heroDiameter, height: heroDiameter)
+                    Image(systemName: "square.and.arrow.down.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(.indigo)
+                }
+                .accessibilityHidden(true)
+                .padding(.top, Spacing.xxxl)
 
-            Button {
-                showingFilePicker = true
-            } label: {
-                Text("Choose File")
+                Text("Select a CSV file")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Choose a Tula export or any CSV with expense data.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, Spacing.xxl)
-                    .padding(.vertical, Spacing.md)
-                    .background(Color.indigo, in: Capsule())
+
+                Button {
+                    showingFilePicker = true
+                } label: {
+                    Text("Choose File")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, Spacing.xxl)
+                        .frame(minHeight: 44)
+                        .background(Color.indigo, in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            Spacer()
+            .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: - Column Mapping
@@ -143,6 +169,7 @@ struct ImportView: View {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Map your columns")
                         .font(.title3.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
                     Text("Tell us which columns contain which data. Date and Amount are required.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -183,29 +210,45 @@ struct ImportView: View {
         .background(Color(uiColor: .systemGroupedBackground))
     }
 
+    /// Label + picker side by side when there's room; stacked when the
+    /// label grows at accessibility sizes. No fixed label width.
+    private func mappingRow<Content: View>(label: String, icon: String, @ViewBuilder picker: () -> Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                Label(label, systemImage: icon)
+                    .font(.subheadline.weight(.medium))
+                    .layoutPriority(1)
+                Spacer(minLength: Spacing.md)
+                picker()
+            }
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Label(label, systemImage: icon)
+                    .font(.subheadline.weight(.medium))
+                HStack {
+                    Spacer(minLength: 0)
+                    picker()
+                }
+            }
+        }
+        .padding(Spacing.md)
+        .frame(minHeight: 44)
+        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
+    }
+
     private func mappingPicker(label: String, icon: String, selection: Binding<Int>) -> some View {
-        HStack {
-            Label(label, systemImage: icon)
-                .font(.subheadline.weight(.medium))
-                .frame(width: 100, alignment: .leading)
-            Spacer()
+        mappingRow(label: label, icon: icon) {
             Picker(label, selection: selection) {
                 ForEach(headers.indices, id: \.self) { i in
                     Text(headers[i]).tag(i)
                 }
             }
             .labelsHidden()
+            .accessibilityLabel(label)
         }
-        .padding(Spacing.md)
-        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
     }
 
     private func optionalMappingPicker(label: String, icon: String, selection: Binding<Int?>) -> some View {
-        HStack {
-            Label(label, systemImage: icon)
-                .font(.subheadline.weight(.medium))
-                .frame(width: 100, alignment: .leading)
-            Spacer()
+        mappingRow(label: label, icon: icon) {
             Picker(label, selection: selection) {
                 Text("None").tag(nil as Int?)
                 ForEach(headers.indices, id: \.self) { i in
@@ -213,9 +256,8 @@ struct ImportView: View {
                 }
             }
             .labelsHidden()
+            .accessibilityLabel(label)
         }
-        .padding(Spacing.md)
-        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
     }
 
     // MARK: - Preview
@@ -223,20 +265,21 @@ struct ImportView: View {
     private var previewView: some View {
         VStack(spacing: 0) {
             // Stats bar
-            HStack(spacing: Spacing.lg) {
+            OnboardingWrapLayout(spacing: Spacing.sm, alignment: .leading) {
                 statPill(
                     count: nonDuplicateCount,
                     label: "to import",
+                    icon: "checkmark.circle.fill",
                     color: .green
                 )
                 if duplicateCount > 0 {
                     statPill(
                         count: duplicateCount,
                         label: "duplicates",
+                        icon: "doc.on.doc.fill",
                         color: .orange
                     )
                 }
-                Spacer()
             }
             .padding(.horizontal, Spacing.lg)
             .padding(.vertical, Spacing.md)
@@ -256,26 +299,33 @@ struct ImportView: View {
         .background(Color(uiColor: .systemGroupedBackground))
     }
 
-    private func statPill(count: Int, label: String, color: Color) -> some View {
+    /// Count in `.primary`, status colour only on the glyph.
+    private func statPill(count: Int, label: String, icon: String, color: Color) -> some View {
         HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
             Text("\(count)")
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(color)
+                .foregroundStyle(.primary)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, Spacing.md)
         .padding(.vertical, Spacing.xs)
+        .frame(minHeight: 32)
         .background(color.opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .combine)
     }
 
     private func importRowView(_ row: ImportManager.ParsedRow) -> some View {
-        HStack(spacing: Spacing.md) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.merchant ?? "Unknown")
                     .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
+                    .foregroundStyle(row.isDuplicate ? .secondary : .primary)
                 HStack(spacing: 6) {
                     if let cat = row.categoryName {
                         Text(cat)
@@ -284,24 +334,31 @@ struct ImportView: View {
                     }
                     Text(row.date, style: .date)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.2f", row.amount))
+                Text(row.amount.formatted(.currency(code: currencyCode)))
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
+                    .foregroundStyle(row.isDuplicate ? .secondary : .primary)
                 if row.isDuplicate {
-                    Text("Duplicate")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.orange)
+                    HStack(spacing: 3) {
+                        Image(systemName: "doc.on.doc.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                        Text("Duplicate")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
         .padding(Spacing.md)
         .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
-        .opacity(row.isDuplicate ? 0.5 : 1.0)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(row.isDuplicate ? "Duplicate, will be skipped" : "")
     }
 
     // MARK: - Importing
@@ -311,73 +368,99 @@ struct ImportView: View {
             Spacer()
             ProgressView()
                 .controlSize(.large)
-            Text("Importing expenses...")
+            Text("Importing expenses…")
                 .font(.headline)
-            Text("\(nonDuplicateCount) expenses")
+            Text("^[\(nonDuplicateCount) expense](inflect: true)")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Spacer()
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     // MARK: - Summary
 
     private var summaryView: some View {
-        VStack(spacing: Spacing.xl) {
-            Spacer()
+        ScrollView {
+            VStack(spacing: Spacing.xl) {
+                ZStack {
+                    Circle()
+                        .fill(Color.green.opacity(0.12))
+                        .frame(width: heroDiameter, height: heroDiameter)
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.largeTitle)
+                        .foregroundStyle(.green)
+                }
+                .accessibilityHidden(true)
+                .padding(.top, Spacing.xxxl)
 
-            ZStack {
-                Circle()
-                    .fill(Color.green.opacity(0.12))
-                    .frame(width: 80, height: 80)
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(.green)
-            }
+                VStack(spacing: Spacing.xs) {
+                    Text("Import Complete")
+                        .font(.title2.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
 
-            VStack(spacing: Spacing.xs) {
-                Text("Import Complete")
-                    .font(.title2.weight(.bold))
-
-                if let result = importResult {
-                    VStack(spacing: 4) {
-                        Text("\(result.imported) expenses imported")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if result.skipped > 0 {
-                            Text("\(result.skipped) duplicates skipped")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
-                        if result.errors > 0 {
-                            Text("\(result.errors) errors")
-                                .font(.caption)
-                                .foregroundStyle(.red)
+                    if let result = importResult {
+                        VStack(spacing: 4) {
+                            Text("^[\(result.imported) expense](inflect: true) imported")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if result.skipped > 0 {
+                                summaryLine(
+                                    icon: "doc.on.doc.fill",
+                                    color: .orange,
+                                    text: Text("^[\(result.skipped) duplicate](inflect: true) skipped")
+                                )
+                            }
+                            if result.errors > 0 {
+                                summaryLine(
+                                    icon: "exclamationmark.triangle.fill",
+                                    color: .red,
+                                    text: Text("^[\(result.errors) error](inflect: true)")
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            Button {
-                Haptics.tap()
-                dismiss()
-            } label: {
-                Text("Done")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, Spacing.md)
-                    .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                Button {
+                    Haptics.tap()
+                    dismiss()
+                } label: {
+                    Text("Done")
+                        .font(.headline)
+                        .foregroundStyle(Color.onBrand)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .padding(.vertical, Spacing.xs)
+                        .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, Spacing.xl)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, Spacing.xl)
-
-            Spacer()
+            .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func summaryLine(icon: String, color: Color, text: Text) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.caption2)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            text
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Actions
 
+    /// Every failure surfaces an alert and leaves the user on the
+    /// "Select a CSV file" page so they can try another file. Only a
+    /// clean cancel (no URL) closes the sheet.
     private func handleFileSelection(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
@@ -387,7 +470,7 @@ struct ImportView: View {
             }
 
             guard url.startAccessingSecurityScopedResource() else {
-                dismiss()
+                fail("Tula wasn't allowed to read that file. Try picking it again, or copy it into the Files app first.")
                 return
             }
             defer { url.stopAccessingSecurityScopedResource() }
@@ -395,7 +478,7 @@ struct ImportView: View {
             do {
                 csvContent = try String(contentsOf: url, encoding: .utf8)
             } catch {
-                dismiss()
+                fail("The file couldn't be read as text. Make sure it's a UTF-8 CSV. (\(error.localizedDescription))")
                 return
             }
 
@@ -413,13 +496,20 @@ struct ImportView: View {
                     autoDetectMapping()
                     step = .mapColumns
                 } else {
-                    dismiss()
+                    fail("That CSV needs at least two columns (a date and an amount). Check the file's header row and try again.")
                 }
             }
 
-        case .failure:
-            dismiss()
+        case .failure(let error):
+            fail(error.localizedDescription)
         }
+    }
+
+    private func fail(_ message: String) {
+        csvContent = ""
+        step = .pickFile
+        errorMessage = message
+        Haptics.error()
     }
 
     private func autoDetectMapping() {
@@ -438,15 +528,22 @@ struct ImportView: View {
     private func parseGenericWithMapping() {
         parsedRows = ImportManager.parseGeneric(csvContent, mapping: mapping)
         ImportManager.markDuplicates(&parsedRows, existing: existingExpenses)
+        if parsedRows.isEmpty {
+            errorMessage = "No rows could be parsed with that mapping. Check that the Date and Amount columns are right."
+            Haptics.warning()
+            return
+        }
         step = .preview
     }
 
     private func performImport() {
         step = .importing
         isImporting = true
+        AccessibilityNotification.Announcement("Importing expenses").post()
 
-        // Run import on next tick to let the UI update
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        Task {
+            // Yield so the importing state paints before the commit blocks.
+            await Task.yield()
             let result = ImportManager.commit(
                 rows: parsedRows,
                 into: context,

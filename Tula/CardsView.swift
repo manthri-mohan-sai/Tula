@@ -41,6 +41,14 @@ struct CardsView: View {
     @State private var accountPendingArchive: Account?
     @State private var expensePendingDelete: Expense?
 
+    /// Measured heights of the inline transaction rows, keyed by expense.
+    /// The inline `List` is scroll-disabled and must be given an explicit
+    /// height; summing the rows' real heights (instead of `count × 72`)
+    /// lets each `ExpenseRow` grow with Dynamic Type without clipping.
+    @State private var inlineRowHeights: [UUID: CGFloat] = [:]
+    /// Fallback for rows not yet measured (first layout pass).
+    @ScaledMetric(relativeTo: .body) private var estimatedRowHeight: CGFloat = 72
+
     /// UUID of the card currently centered in the horizontal carousel.
     /// Bound to the carousel's `scrollPosition`; updating it programmatically
     /// scrolls the carousel; the user swiping updates it from the system.
@@ -286,8 +294,8 @@ struct CardsView: View {
 
     private var subtitleText: String {
         let count = displayAccounts.count
-        let unit = count == 1 ? "account" : "accounts"
-        return "\(count) \(unit) · \(Currency.format(netSummary, code: currencyCode))"
+        let accounts = String(inflecting: "^[\(count) account](inflect: true)")
+        return "\(accounts) · \(Currency.format(netSummary, code: currencyCode))"
     }
 
     // MARK: - Page indicator
@@ -375,6 +383,9 @@ struct CardsView: View {
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(account.name), spent this month \(Currency.format(monthAmount, code: currencyCode))")
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// Inline transactions list. Uses native List for swipe actions but
@@ -391,6 +402,11 @@ struct CardsView: View {
                         .padding(.horizontal, Spacing.lg)
                 }
                 .buttonStyle(.plain)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    inlineRowHeights[expense.id] = height
+                }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 // Separator BELOW each row except the last. We must target
@@ -423,11 +439,14 @@ struct CardsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollDisabled(true)
-        // 72pt per row matches ExpenseRow's actual rendered height
-        // (64pt minHeight + iOS list chrome ≈ ~70pt with a small buffer).
-        // Same value HomeView's recent list uses, so they stay
-        // consistent and neither leaves dead space at the end.
-        .frame(height: CGFloat(expenses.count) * 72)
+        // Sum of the rows' measured heights (estimate until measured) so
+        // the static block is exactly as tall as its content at any
+        // Dynamic Type size. Same approach as HomeView's recent list.
+        .frame(height: inlineListHeight(for: expenses))
+    }
+
+    private func inlineListHeight(for expenses: [Expense]) -> CGFloat {
+        expenses.reduce(0) { $0 + (inlineRowHeights[$1.id] ?? estimatedRowHeight) }
     }
 
     /// Footer: tappable row that navigates to the full account detail
@@ -445,9 +464,11 @@ struct CardsView: View {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, Spacing.lg)
             .padding(.vertical, Spacing.md)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -525,6 +546,20 @@ struct CardsView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
+
+            // Explicit call to action — the only other way in was the
+            // small "+" in the toolbar.
+            Button {
+                Haptics.tap()
+                isAddingAccount = true
+            } label: {
+                Label("Add Account", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, Spacing.sm)
+                    .padding(.vertical, Spacing.xs)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, Spacing.sm)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, Spacing.xl)

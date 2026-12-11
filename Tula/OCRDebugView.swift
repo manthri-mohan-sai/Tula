@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 import PhotosUI
 import PDFKit
@@ -31,7 +32,7 @@ struct OCRDebugView: View {
                     PhotosPicker(selection: $selectedItem, matching: .images) {
                         VStack(spacing: 12) {
                             Image(systemName: "doc.text.viewfinder")
-                                .font(.system(size: 48))
+                                .font(.largeTitle)
                                 .foregroundStyle(.secondary)
                             Text("Pick a Receipt Image")
                                 .font(.headline)
@@ -107,6 +108,7 @@ struct OCRDebugView: View {
                         PhotosPicker(selection: $selectedItem, matching: .images) {
                             Image(systemName: "arrow.triangle.2.circlepath.camera")
                         }
+                        .accessibilityLabel("Pick a different image")
                     }
                 }
             }
@@ -220,11 +222,22 @@ struct DocumentExportView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(filename: filename) }
 
     class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let filename: String
+        init(filename: String) { self.filename = filename }
+
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            // File saved successfully — nothing else to do.
+            // File exported — remove the temporary copy.
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try? FileManager.default.removeItem(at: tempURL)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            try? FileManager.default.removeItem(at: tempURL)
         }
     }
 }
+#endif

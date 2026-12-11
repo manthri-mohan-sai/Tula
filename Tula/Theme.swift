@@ -129,10 +129,29 @@ enum AppAnimation {
     static let press: Animation = .snappy(duration: 0.18, extraBounce: 0)
 
     /// True when the user has enabled Settings → Accessibility → Reduce Motion.
-    /// Cached per process — the value doesn't change while the app is running.
-    /// `nonisolated(unsafe)` because the value is set once at process start
-    /// and never mutated — safe to read from any isolation context.
-    nonisolated static let reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled
+    ///
+    /// Tracks the live system value: the first read registers for
+    /// `reduceMotionStatusDidChangeNotification` so toggling the setting
+    /// while the app is running is honoured on the next render. Views that
+    /// need to *re-render* when it changes should read
+    /// `@Environment(\.accessibilityReduceMotion)` instead; this static is
+    /// for `withAnimation` call sites and non-view helpers.
+    nonisolated static var reduceMotion: Bool {
+        _ = motionObserver
+        return _reduceMotion
+    }
+
+    nonisolated(unsafe) private static var _reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled
+
+    nonisolated private static let motionObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: UIAccessibility.reduceMotionStatusDidChangeNotification,
+        object: nil,
+        queue: .main
+    ) { _ in
+        MainActor.assumeIsolated {
+            _reduceMotion = UIAccessibility.isReduceMotionEnabled
+        }
+    }
 
     /// Returns a minimal crossfade when Reduce Motion is on, otherwise the
     /// full spring. Every `withAnimation(AppAnimation.adaptive(.bouncy))`
@@ -243,29 +262,50 @@ struct Card<Content: View>: View {
 /// Section title used throughout the app. Uppercase, tracked, secondary —
 /// quiet enough to defer to the content. Optionally accepts a trailing
 /// action (typically "See all" link).
-struct SectionHeader: View {
+struct SectionHeader<Trailing: View>: View {
     let title: String
-    var trailing: AnyView? = nil
+    @ViewBuilder var trailing: Trailing
+
+    init(title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.trailing = trailing()
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title.uppercased())
+            Text(title)
+                .textCase(.uppercase)
                 .font(.caption.weight(.semibold))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
-            if let trailing { trailing }
+            trailing
         }
         .padding(.horizontal, 4)
     }
 }
 
-/// "See all" trailing link with chevron. Uses tint color (system blue by
-/// default, or whatever ancestor `.tint(...)` provides) — restrained, so
-/// the page's brand color stays reserved for primary actions like the +
-/// FAB and Save buttons.
+extension SectionHeader where Trailing == EmptyView {
+    init(title: String) {
+        self.init(title: title) { EmptyView() }
+    }
+}
+
+/// "See all" trailing link with chevron. Uses tint color (brand, or
+/// whatever ancestor `.tint(...)` provides) so it reads as interactive
+/// and meets contrast; the visual weight stays small.
+///
+/// Pass `sectionName` so VoiceOver hears "See all recent" rather than a
+/// context-free "See all" repeated for every section.
 struct SeeAllLink: View {
+    var sectionName: String? = nil
     let action: () -> Void
+
+    init(sectionName: String? = nil, action: @escaping () -> Void) {
+        self.sectionName = sectionName
+        self.action = action
+    }
 
     var body: some View {
         Button {
@@ -277,35 +317,49 @@ struct SeeAllLink: View {
                     .font(.caption.weight(.semibold))
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.tint)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(sectionName.map { "See all \($0)" } ?? "See all")
     }
 }
 
 // MARK: - Press Effect
 
 /// Apple-quality press feedback. Scale + opacity, spring-animated.
+/// Reads Reduce Motion from the environment so it updates live.
 struct PressableScaleStyle: ButtonStyle {
     var scale: CGFloat = 0.97
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(AppAnimation.reduceMotion ? 1 : (configuration.isPressed ? scale : 1))
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? scale : 1))
             .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(AppAnimation.reduceMotion ? nil : AppAnimation.press, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : AppAnimation.press, value: configuration.isPressed)
     }
 }
 
 // MARK: - Typography Helpers
 
 /// Reusable hero amount style — the biggest number on a screen. Rounded,
-/// bold, scales down if needed to avoid truncation.
+/// bold, and scaled with Dynamic Type relative to `.largeTitle`; shrinks
+/// only as a last resort to avoid truncation.
 struct HeroAmountText: View {
     let amount: Double
     let currencyCode: String
-    var size: CGFloat = 48
+    @ScaledMetric private var size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(amount: Double, currencyCode: String, size: CGFloat = 48) {
+        self.amount = amount
+        self.currencyCode = currencyCode
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .largeTitle)
+    }
 
     var body: some View {
         Text(Currency.format(amount, code: currencyCode))
@@ -317,7 +371,7 @@ struct HeroAmountText: View {
             // .animation(value:) ensures the rolling actually happens
             // (without it, transitions need an outer withAnimation).
             .contentTransition(.numericText(value: amount))
-            .animation(.snappy(duration: 0.35), value: amount)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: amount)
             .monospacedDigit()
     }
 }

@@ -28,6 +28,10 @@ struct AccountsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.md) {
+                    if grouped.isEmpty && archived.isEmpty {
+                        emptyState
+                    }
+
                     ForEach(grouped, id: \.kind) { group in
                         accountGroup(kind: group.kind, accounts: group.accounts)
                     }
@@ -52,6 +56,7 @@ struct AccountsView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .accessibilityLabel("Add account")
                 }
             }
             .sheet(isPresented: $showingAddAccount) {
@@ -63,19 +68,55 @@ struct AccountsView: View {
         }
     }
 
+    // MARK: - Empty state
+
+    private var emptyState: some View {
+        VStack(spacing: Spacing.md) {
+            Image(systemName: "building.columns")
+                .font(.largeTitle)
+                .foregroundStyle(Color.tulaBrandFallback)
+                .accessibilityHidden(true)
+            Text("No accounts yet")
+                .font(.headline)
+            Text("Add a bank, card, wallet, or cash account to start tracking balances.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                showingAddAccount = true
+            } label: {
+                Text("Add Account")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, Spacing.lg)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.tulaBrandFallback)
+            .foregroundStyle(Color.onBrand)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.xxxl)
+        .padding(.horizontal, Spacing.xl)
+    }
+
     // MARK: - Group
 
     private func accountGroup(kind: AccountKind, accounts: [Account]) -> some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionHeader(title: kind.displayName.uppercased())
+            SectionHeader(title: kind.displayName)
 
             Card(padding: 0, cornerRadius: CornerRadius.medium) {
                 VStack(spacing: 0) {
                     ForEach(accounts) { account in
-                        AccountListRow(account: account)
-                            .padding(.horizontal, Spacing.md)
-                            .contentShape(Rectangle())
-                            .onTapGesture { editingAccount = account }
+                        Button {
+                            Haptics.tap()
+                            editingAccount = account
+                        } label: {
+                            AccountListRow(account: account)
+                                .padding(.horizontal, Spacing.md)
+                        }
+                        .buttonStyle(PlainRowButtonStyle())
+                        .accessibilityHint("Edits this account")
                         if account.id != accounts.last?.id {
                             Divider().padding(.leading, 64)
                         }
@@ -142,16 +183,13 @@ private struct AccountListRow: View {
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Currency.format(account.displayAmount, code: currencyCode))
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
+            // No chevron: the row opens an edit sheet, not a push.
+            Text(Currency.format(account.displayAmount, code: currencyCode))
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
         }
         .padding(.vertical, Spacing.md)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -176,11 +214,46 @@ private struct ArchivedAccountRow: View {
 
             Spacer()
 
-            Button("Restore", action: onRestore)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.tulaBrandFallback)
+            Button(action: onRestore) {
+                Text("Restore")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Restore \(account.name)")
         }
-        .padding(.vertical, Spacing.md)
+        .padding(.vertical, Spacing.xs)
+    }
+}
+
+// MARK: - Palette naming
+
+extension Color {
+    /// Coarse, human-readable hue name for VoiceOver on palette swatches
+    /// ("Blue", "Light green"). Hex strings are meaningless when spoken.
+    var paletteAccessibilityName: String {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        if s < 0.12 {
+            return b > 0.8 ? "White" : (b < 0.25 ? "Black" : "Grey")
+        }
+        let hue: String
+        switch h * 360 {
+        case ..<15, 345...: hue = "Red"
+        case 15..<40:  hue = "Orange"
+        case 40..<70:  hue = "Yellow"
+        case 70..<160: hue = "Green"
+        case 160..<200: hue = "Teal"
+        case 200..<250: hue = "Blue"
+        case 250..<290: hue = "Purple"
+        case 290..<345: hue = "Pink"
+        default: hue = "Colour"
+        }
+        if b < 0.45 { return "Dark \(hue.lowercased())" }
+        if b > 0.85 && s < 0.5 { return "Light \(hue.lowercased())" }
+        return hue
     }
 }
 
@@ -385,23 +458,33 @@ struct AccountFormView: View {
     private var colorPicker: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Spacing.md) {
+                HStack(spacing: Spacing.sm) {
                     ForEach(Self.palette, id: \.self) { hex in
-                        Circle()
-                            .fill(Color(hex: hex))
-                            .frame(width: 32, height: 32)
-                            .overlay(
-                                Circle().stroke(
-                                    colorHex == hex ? Color.primary : .clear,
-                                    lineWidth: 2
+                        let isSelected = colorHex == hex
+                        Button {
+                            Haptics.selection()
+                            colorHex = hex
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 32, height: 32)
+                                .overlay(
+                                    Circle().stroke(
+                                        isSelected ? Color.primary : .clear,
+                                        lineWidth: 2
+                                    )
+                                    .padding(-3)
                                 )
-                                .padding(-3)
-                            )
-                            .onTapGesture { colorHex = hex }
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Color(hex: hex).paletteAccessibilityName)
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                     }
                 }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 8)
             }
             .scrollClipDisabled(false)
             .mask(
@@ -454,13 +537,8 @@ struct AccountFormView: View {
                     if !customIconSearch.trimmingCharacters(in: .whitespaces).isEmpty {
                         let symbolName = customIconSearch.trimmingCharacters(in: .whitespaces)
                         if UIImage(systemName: symbolName) != nil {
-                            Button {
-                                Haptics.selection()
-                                iconKey = symbolName
-                            } label: {
-                                iconCell(icon: symbolName, color: color)
-                            }
-                            .buttonStyle(.plain)
+                            iconCell(icon: symbolName, color: color)
+                                .frame(width: 56)
                         } else {
                             Image(systemName: "xmark.circle")
                                 .foregroundStyle(.secondary)
@@ -472,19 +550,25 @@ struct AccountFormView: View {
     }
 
     private func iconCell(icon: String, color: Color) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(iconKey == icon ? color : color.opacity(0.12))
-                .frame(height: 44)
-            Image(systemName: icon)
-                .font(.body)
-                .foregroundStyle(iconKey == icon ? .white : color)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
+        let isSelected = iconKey == icon
+        return Button {
             Haptics.selection()
             iconKey = icon
+        } label: {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(isSelected ? color.contrastingForeground : color.cardified())
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.vertical, Spacing.xs)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isSelected ? color : color.opacity(0.12))
+                )
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(icon.replacingOccurrences(of: ".", with: " "))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     // MARK: - Actions
@@ -514,12 +598,23 @@ struct AccountFormView: View {
                 colorHex: colorHex,
                 openingBalance: openingBalance,
                 creditLimit: hasCreditLimit && creditLimit > 0 ? creditLimit : nil,
-                sortOrder: 100
+                sortOrder: nextSortOrder()
             )
+            account.last4Digits = finalLast4
             context.insert(account)
         }
         context.safeSave()
         dismiss()
+    }
+
+    /// Append after the highest existing sortOrder so new accounts keep
+    /// their creation order instead of all sharing one slot.
+    private func nextSortOrder() -> Int {
+        let descriptor = FetchDescriptor<Account>(
+            sortBy: [SortDescriptor(\.sortOrder, order: .reverse)]
+        )
+        let last = (try? context.fetch(descriptor))?.first
+        return (last?.sortOrder ?? 0) + 10
     }
 
     private func archive() {

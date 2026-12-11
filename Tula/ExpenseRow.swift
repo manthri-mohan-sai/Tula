@@ -7,6 +7,10 @@ struct ExpenseRow: View {
     let expense: Expense
     var showTimeOnly: Bool = false
     @PrimaryCurrency private var currencyCode
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Category disc scales with the row's text so it never dwarfs — or is
+    /// dwarfed by — the title at accessibility sizes.
+    @ScaledMetric(relativeTo: .subheadline) private var iconDiscSize: CGFloat = 38
 
     /// True when the backing model has been deleted from SwiftData but
     /// SwiftUI is still animating the row's exit. Reading properties of
@@ -113,8 +117,13 @@ struct ExpenseRow: View {
         displayItems.count >= 2
     }
 
-    /// Controls presentation of the items breakdown sheet. Sheet is
-    /// triggered by tapping the items chip on the row title line.
+    /// Controls presentation of the items breakdown sheet. Triggered by
+    /// tapping the items chip on the row title line, or via the row's
+    /// "Show items" accessibility action.
+    ///
+    /// The sheet stays on the row (rather than being hoisted to the three
+    /// host lists) because the row owns the parsed-items data and one of
+    /// the hosts, `AllExpensesView`, is outside this change's scope.
     @State private var showingItemsSheet: Bool = false
 
     var body: some View {
@@ -125,129 +134,87 @@ struct ExpenseRow: View {
         }
     }
 
+    /// At accessibility text sizes the row stacks vertically (icon + text
+    /// above, amount below) and the chip strip wraps into a column, so
+    /// nothing is squeezed into a single clipped line.
+    private var isAccessibilitySize: Bool { dynamicTypeSize.isAccessibilitySize }
+
     private var rowContent: some View {
-        HStack(spacing: Spacing.md) {
-            ZStack {
-                Circle()
-                    .fill(categoryColor.opacity(0.18))
-                    .frame(width: 38, height: 38)
-                Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(categoryColor)
-            }
+        let rowLayout = isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.sm))
+            : AnyLayout(HStackLayout(spacing: Spacing.md))
+        let chipLayout = isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(spacing: 6))
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(primaryLabel)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let emi = expense.emiLabel {
-                        Text(emi)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Color.tulaBrandFallback.opacity(0.15))
-                            .foregroundStyle(Color.tulaBrandFallback)
-                            .clipShape(Capsule())
-                            .fixedSize()
-                            .accessibilityLabel(emi)
-                    } else if expense.recurringRule != nil {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Recurring")
-                    }
-                    if expense.source == .smartParsed {
-                        Image(systemName: SFSymbols.appleIntelligence)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.tulaBrandFallback)
-                            .accessibilityLabel("Parsed by Apple Intelligence")
-                    }
-                    if expense.receiptImageData != nil {
-                        Image(systemName: "paperclip")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Receipt attached")
-                    }
-                    if hasItemsBreakdown {
-                        Button {
-                            showingItemsSheet = true
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "list.bullet.rectangle.portrait.fill")
-                                    .font(.caption2.weight(.semibold))
-                                Text("\(displayItems.count)")
-                                    .font(.caption2.weight(.semibold))
-                                    .monospacedDigit()
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Color.tulaBrandFallback.opacity(0.15))
-                            .foregroundStyle(Color.tulaBrandFallback)
-                            .clipShape(Capsule())
-                            .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Show \(displayItems.count) items")
-                    }
-                    if needsReview {
-                        Text("Review")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Color.orange.opacity(0.15))
-                            .foregroundStyle(.orange)
-                            .clipShape(Capsule())
-                            .fixedSize()
-                    }
+        return rowLayout {
+            // Centered like before at standard sizes; top-aligned only when
+            // the text wraps at accessibility sizes.
+            HStack(alignment: isAccessibilitySize ? .top : .center, spacing: Spacing.md) {
+                ZStack {
+                    Circle()
+                        .fill(categoryColor.opacity(0.18))
+                        .frame(width: iconDiscSize, height: iconDiscSize)
+                    Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(categoryColor)
                 }
-                if !subtitleParts.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(Array(subtitleParts.enumerated()), id: \.offset) { idx, part in
-                            Text(part).lineLimit(1)
-                            if idx < subtitleParts.count - 1 {
-                                Text("·").foregroundStyle(.tertiary)
-                            }
-                        }
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    chipLayout {
+                        Text(primaryLabel)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(isAccessibilitySize ? 2 : 1)
+                        statusChips
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    if !subtitleParts.isEmpty {
+                        Text(subtitleParts.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(isAccessibilitySize ? 3 : 1)
+                    }
                 }
             }
 
-            Spacer(minLength: Spacing.xs)
+            if !isAccessibilitySize {
+                Spacer(minLength: Spacing.xs)
+            }
 
-            VStack(alignment: .trailing, spacing: 2) {
+            VStack(alignment: isAccessibilitySize ? .leading : .trailing, spacing: 2) {
                 Text(Currency.format(expense.amount, code: currencyCode))
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                 if let tax = expense.tax, tax > 0 {
                     Text("+\(Currency.format(tax, code: currencyCode)) tax")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.orange)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
                 if let discount = expense.discount, discount > 0 {
                     Text("-\(Currency.format(discount, code: currencyCode)) off")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.green)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
                 Text(relativeDateString(for: expense.date))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: isAccessibilitySize ? .infinity : nil, alignment: .leading)
+            // The amount is the one thing that must never truncate; the
+            // merchant title yields first. (Priority must sit on the
+            // column that competes in the row, not on the Text inside it.)
+            .layoutPriority(1)
         }
         .padding(.vertical, Spacing.md)
         .frame(minHeight: 64)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel({
-            var parts: [String] = [primaryLabel]
-            parts.append(Currency.format(expense.amount, code: currencyCode))
-            if let cat = expense.category { parts.append(cat.name) }
-            if let acc = expense.account { parts.append(acc.name) }
-            parts.append(relativeDateString(for: expense.date))
-            return parts.joined(separator: ", ")
-        }())
+        .accessibilityLabel(accessibilitySummary)
+        .modifier(
+            ItemsAccessibilityAction(count: displayItems.count, enabled: hasItemsBreakdown) {
+                showingItemsSheet = true
+            }
+        )
         .sheet(isPresented: $showingItemsSheet) {
             ExpenseItemsSheet(
                 merchantName: expense.merchant ?? primaryLabel,
@@ -263,16 +230,134 @@ struct ExpenseRow: View {
         }
     }
 
+    /// Status chips on the title line: EMI / recurring, AI-parsed, receipt,
+    /// items count, review. Each is a plain view (no nested `Button` — the
+    /// row itself is wrapped in a `Button` by Home/Cards, and nested buttons
+    /// don't reliably receive taps). The items chip gets a tap gesture with
+    /// a 44pt hit area instead.
+    @ViewBuilder
+    private var statusChips: some View {
+        if let emi = expense.emiLabel {
+            Text(emi)
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Color.tulaBrandFallback.opacity(0.15))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .clipShape(Capsule())
+                .fixedSize()
+                .accessibilityLabel(emi)
+        } else if expense.recurringRule != nil {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Recurring")
+        }
+        if expense.source == .smartParsed {
+            Image(systemName: SFSymbols.appleIntelligence)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .accessibilityLabel("Parsed by Apple Intelligence")
+        }
+        if expense.receiptImageData != nil {
+            Image(systemName: "paperclip")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Receipt attached")
+        }
+        if hasItemsBreakdown {
+            HStack(spacing: 3) {
+                Image(systemName: "list.bullet.rectangle.portrait.fill")
+                    .font(.caption2.weight(.semibold))
+                Text("\(displayItems.count)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Color.tulaBrandFallback.opacity(0.15))
+            .foregroundStyle(Color.tulaBrandFallback)
+            .clipShape(Capsule())
+            .fixedSize()
+            // Expand the hit area to 44pt without changing the layout
+            // footprint: pad, make the padded rect tappable, then undo
+            // the padding so the chip still sits inline with the title.
+            .padding(.vertical, 14)
+            .padding(.horizontal, Spacing.sm)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                Haptics.tap()
+                showingItemsSheet = true
+            }
+            .padding(.vertical, -14)
+            .padding(.horizontal, -Spacing.sm)
+            .accessibilityLabel("\(displayItems.count) items")
+        }
+        if needsReview {
+            Text("Review")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Color.orange.opacity(0.18))
+                .foregroundStyle(.primary)
+                .clipShape(Capsule())
+                .fixedSize()
+                .accessibilityLabel("Needs review")
+        }
+    }
+
+    /// Complete VoiceOver summary — everything the sighted user sees,
+    /// including the status chips the previous override dropped.
+    private var accessibilitySummary: String {
+        var parts: [String] = [primaryLabel]
+        parts.append(Currency.format(expense.amount, code: currencyCode))
+        if let tax = expense.tax, tax > 0 {
+            parts.append("\(Currency.format(tax, code: currencyCode)) tax")
+        }
+        if let discount = expense.discount, discount > 0 {
+            parts.append("\(Currency.format(discount, code: currencyCode)) discount")
+        }
+        if let cat = expense.category { parts.append(cat.name) } else { parts.append("Needs review") }
+        if let acc = expense.account { parts.append(acc.name) }
+        if let emi = expense.emiLabel {
+            parts.append(emi)
+        } else if expense.recurringRule != nil {
+            parts.append("Recurring")
+        }
+        if expense.source == .smartParsed { parts.append("Parsed by Apple Intelligence") }
+        if expense.receiptImageData != nil { parts.append("Receipt attached") }
+        if hasItemsBreakdown { parts.append("\(displayItems.count) items") }
+        parts.append(relativeDateString(for: expense.date))
+        return parts.joined(separator: ", ")
+    }
+
     /// Context-aware date/time label.
     /// - `showTimeOnly`: just the clock time (for views already grouped by day).
-    /// - Default: time for today, "Yest, time" for yesterday, "date, time" for older.
+    /// - Default: time for today, "Yesterday, time" for yesterday, "date, time" for older.
     private func relativeDateString(for date: Date) -> String {
         let time = date.formatted(.dateTime.hour().minute())
         if showTimeOnly { return time }
         let cal = Calendar.current
         if cal.isDateInToday(date) { return time }
-        if cal.isDateInYesterday(date) { return "Yest, \(time)" }
-        return date.formatted(.dateTime.day().month(.abbreviated)) + ", \(time)"
+        if cal.isDateInYesterday(date) { return String(localized: "Yesterday, \(time)") }
+        return date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
+}
+
+/// Adds the "Show N items" VoiceOver action only for rows that actually
+/// have an items breakdown, so other rows don't advertise an empty action.
+private struct ItemsAccessibilityAction: ViewModifier {
+    let count: Int
+    let enabled: Bool
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: Text("Show ^[\(count) item](inflect: true)"), action)
+        } else {
+            content
+        }
     }
 }
 
@@ -290,6 +375,7 @@ struct ExpenseRow: View {
 struct ExpenseContextPreview: View {
     let expense: Expense
     @PrimaryCurrency private var currencyCode
+    @ScaledMetric(relativeTo: .title2) private var iconDiscSize: CGFloat = 56
 
     private var isInvalidated: Bool { expense.modelContext == nil }
 
@@ -312,11 +398,12 @@ struct ExpenseContextPreview: View {
                 ZStack {
                     Circle()
                         .fill(categoryColor.opacity(0.20))
-                        .frame(width: 56, height: 56)
+                        .frame(width: iconDiscSize, height: iconDiscSize)
                     Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
                         .font(.title2.weight(.medium))
                         .foregroundStyle(categoryColor)
                 }
+                .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     // Merchant-first headline. Mirrors the compact row's
@@ -361,14 +448,17 @@ struct ExpenseContextPreview: View {
             }
 
             Text(Currency.format(expense.amount, code: currencyCode))
-                .font(.system(size: 36, weight: .bold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
 
             HStack {
                 if let account = expense.account {
                     HStack(spacing: 4) {
                         Image(systemName: account.iconKey)
                             .font(.caption2)
+                            .accessibilityHidden(true)
                         Text(account.name)
                             .font(.caption)
                     }
@@ -398,14 +488,17 @@ struct ExpenseContextPreview: View {
                 HStack(spacing: 4) {
                     Image(systemName: "quote.opening")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text(raw)
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .italic()
                         .lineLimit(2)
                 }
                 .padding(.top, 2)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Original input: \(raw)")
             }
         }
         .padding(Spacing.lg)

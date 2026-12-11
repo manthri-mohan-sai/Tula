@@ -22,6 +22,13 @@ struct TulaApp: App {
         ReceiptStorage.visionKitRecognizer = { image in
             await recognizeTextWithVisionKit(image)
         }
+        // Apple Watch bridge: open the WatchConnectivity session and mirror
+        // every widget-snapshot refresh (foreground, every save, share-
+        // extension ping) to the watch so its "today" glance stays current.
+        WatchSyncManager.shared.activate()
+        WidgetRefresh.onRefresh = { context in
+            WatchSyncManager.shared.pushSnapshot(using: context)
+        }
     }
     /// User opt-out for the launch animation. Defaults true (animation
     /// shown). Users who've seen the तु calligraphy 200 times can flip
@@ -179,11 +186,16 @@ struct TulaApp: App {
                             }
                         }
                     }
+                    // Onboarding is a required flow: an accidental swipe-down
+                    // must not mark it complete, so interactive dismissal is
+                    // off and the sheet closes only when the flow sets
+                    // `onboardingComplete` itself.
                     .sheet(isPresented: Binding(
                         get: { !onboardingComplete },
                         set: { if !$0 { onboardingComplete = true } }
                     )) {
                         OnboardingView()
+                            .interactiveDismissDisabled()
                     }
 
                 // Lock screen sits behind the splash animation so it's
@@ -214,7 +226,7 @@ struct TulaApp: App {
             }
         }
         .modelContainer(sharedContainer)
-        .onChange(of: scenePhase) { _, newPhase in
+        .onChange(of: scenePhase) { oldPhase, newPhase in
             if newPhase == .active {
                 // Grace period: if the user returns within the configured
                 // delay, auto-unlock without requiring biometric auth.
@@ -231,7 +243,10 @@ struct TulaApp: App {
                 // Auto-trigger FaceID when returning from background
                 // while still locked (beyond grace period). AppLockView's
                 // onAppear only fires once; this covers subsequent returns.
-                if appLockEnabled && isLocked && launchAnimationDone {
+                // Only from `.background`: the Face ID sheet itself bounces
+                // the scene through `.inactive`, and re-prompting on that
+                // would immediately re-launch Face ID after a failure.
+                if appLockEnabled && isLocked && launchAnimationDone && oldPhase == .background {
                     Task {
                         let success = await AppLockManager.authenticate()
                         if success {
@@ -330,7 +345,10 @@ enum TulaTab: Hashable {
 /// Four navigation tabs (Home, Stats, Budgets, Accounts) plus a separate
 /// Add accessory rendered via the `.search` role — iOS 26 shows it as a
 /// distinct pill/button in the tab bar, visually separated from the
-/// navigation tabs. Settings lives in Home's toolbar (gear icon).
+/// navigation tabs. The role is for placement only; an explicit
+/// accessibility label/hint keeps VoiceOver from calling it "search".
+/// Selecting it never switches tabs: `tabBinding` intercepts the selection
+/// and presents the Add Expense sheet. Settings lives in Home's toolbar.
 struct RootTabView: View {
     let appDelegate: TulaAppDelegate
     @Binding var launchAnimationDone: Bool
@@ -345,7 +363,12 @@ struct RootTabView: View {
     enum AddExpenseMode: Identifiable {
         case normal
         case scan
-        var id: Int { self == .scan ? 1 : 0 }
+        var id: Int {
+            switch self {
+            case .normal: return 0
+            case .scan: return 1
+            }
+        }
     }
 
     /// Intercepts selection of the `.add` tab to present the sheet
@@ -362,6 +385,16 @@ struct RootTabView: View {
                 }
             }
         )
+    }
+
+    /// `.prominent` (iOS 27+) renders Add as its own pill, filled with the
+    /// app tint (brand colour), detached from the navigation tab group.
+    /// On iOS 26 `.search` is the closest equivalent: a separate pill.
+    private var addTabRole: TabRole {
+        if #available(iOS 27.0, *) {
+            return .prominent
+        }
+        return .search
     }
 
     var body: some View {
@@ -386,9 +419,16 @@ struct RootTabView: View {
                 }
             }
 
-            Tab("Add", systemImage: "plus", value: TulaTab.add, role: .search) {
+            Tab("Add", systemImage: "plus", value: TulaTab.add, role: addTabRole) {
+                // Never shown: `tabBinding` presents the Add sheet instead
+                // of selecting this tab. Kept non-empty so the tab is valid.
                 Color.tulaBackground.ignoresSafeArea()
             }
+            // The role is used purely for the separated, brand-tinted
+            // placement; the explicit label/hint stop VoiceOver describing
+            // it as search on the fallback path.
+            .accessibilityLabel("Add expense")
+            .accessibilityHint("Opens the new expense form")
         }
         .sheet(item: $addExpenseMode) { mode in
             AddExpenseView(openCameraOnAppear: mode == .scan)
@@ -405,12 +445,17 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .tulaQuickAction)) { note in
             if let url = note.object as? URL {
                 appDelegate.pendingShortcutURL = nil
+                // Widget Quick Add parks the same URL; it's handled now.
+                _ = QuickActionRouter.consumePending()
                 if !launchAnimationDone { launchAnimationDone = true }
                 handleDeepLink(url)
             }
         }
         .task {
-            guard let url = appDelegate.pendingShortcutURL else { return }
+            // Home-screen quick action, or a widget Quick Add tap whose
+            // intent ran before this view subscribed (cold launch).
+            guard let url = appDelegate.pendingShortcutURL ?? QuickActionRouter.consumePending()
+            else { return }
             appDelegate.pendingShortcutURL = nil
             if !launchAnimationDone { launchAnimationDone = true }
             try? await Task.sleep(for: .seconds(0.5))
@@ -449,7 +494,7 @@ extension Notification.Name {
     /// microphone automatically.
     static let tulaStartVoiceCapture = Notification.Name("tula.startVoiceCapture")
     static let tulaStartReceiptScan = Notification.Name("tula.startReceiptScan")
-    static let tulaQuickAction = Notification.Name("tula.quickAction")
+    static let tulaQuickAction = QuickActionRouter.notification
     static let tulaExpenseSaved = Notification.Name("tula.expenseSaved")
 
     /// Posted when the user taps a gap-aware log reminder. HomeView observes

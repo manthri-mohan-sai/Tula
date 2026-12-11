@@ -13,7 +13,7 @@ struct ExportView: View {
 
     @State private var selectedRange: ExportRange = .thisMonth
     @State private var selectedFormat: ExportFormat = .csv
-    @State private var sharedURL: URL?
+    @State private var exportedFile: ExportedFile?
     @State private var errorMessage: String?
     @State private var isExporting = false
 
@@ -56,6 +56,7 @@ struct ExportView: View {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
+                    .accessibilityElement(children: .combine)
 
                     Button {
                         runExport()
@@ -63,20 +64,21 @@ struct ExportView: View {
                         HStack {
                             Spacer()
                             if isExporting {
-                                ProgressView().tint(.white)
+                                ProgressView().tint(Color.onBrand)
                             } else {
                                 Label("Export & Share", systemImage: "square.and.arrow.up")
                                     .font(.body.weight(.semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.onBrand)
                             }
                             Spacer()
                         }
-                        .padding(.vertical, 8)
+                        .frame(minHeight: 44)
                         .background(matchCount > 0 ? Color.tulaBrandFallback : .gray)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(matchCount == 0 || isExporting)
+                    .accessibilityValue(isExporting ? "Exporting" : "")
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 } footer: {
                     Text("CSV opens in Excel, Numbers, or any spreadsheet app. PDF is a paginated report you can save or print.")
@@ -89,8 +91,8 @@ struct ExportView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(item: $sharedURL) { url in
-                ShareSheet(items: [url])
+            .sheet(item: $exportedFile) { file in
+                ShareSheet(items: [file.url])
             }
             .alert("Export failed", isPresented: Binding(
                 get: { errorMessage != nil },
@@ -103,14 +105,17 @@ struct ExportView: View {
         }
     }
 
+    /// `ExportManager.export` is main-actor isolated and takes SwiftData
+    /// models, so the generation itself can't hop threads from here. We
+    /// yield first so SwiftUI paints the in-progress state before the
+    /// (potentially long) PDF render blocks the main actor.
     private func runExport() {
         Haptics.tap()
         isExporting = true
-        // Run on the main thread — exports are quick and the data is
-        // already in memory via @Query. Off-main would force a value
-        // copy that isn't worth the complexity here.
-        DispatchQueue.main.async {
-            defer { isExporting = false }
+        AccessibilityNotification.Announcement("Exporting").post()
+
+        Task {
+            await Task.yield()
             do {
                 let url = try ExportManager.export(
                     expenses: allExpenses,
@@ -119,23 +124,23 @@ struct ExportView: View {
                     currencyCode: currencyCode
                 )
                 Haptics.success()
-                sharedURL = url
+                exportedFile = ExportedFile(url: url)
             } catch {
                 Haptics.error()
                 errorMessage = error.localizedDescription
             }
+            isExporting = false
         }
     }
 }
 
-// MARK: - URL Identifiable shim
-//
-// `URL` doesn't conform to `Identifiable` out of the box, so the
-// `sheet(item:)` API needs this conformance to use it as a presentation
-// trigger. The hash is stable per URL string which is what we want.
+// MARK: - Exported file item
 
-extension URL: @retroactive Identifiable {
-    public var id: String { absoluteString }
+/// `Identifiable` wrapper so `.sheet(item:)` can drive the share sheet
+/// without a retroactive conformance on `URL`.
+struct ExportedFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 // MARK: - Share Sheet wrapper

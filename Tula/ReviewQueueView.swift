@@ -193,6 +193,14 @@ private struct ReviewCard: View {
     let onPick: (Category) -> Void
     let onMore: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Card's inner padding. The chip row ignores it horizontally so chips
+    /// can scroll all the way to the card edge; `contentMargins` puts the
+    /// same inset back on the content so the first chip lines up with the
+    /// title at rest.
+    private let cardPadding: CGFloat = 16
+
     private var primaryLabel: String {
         if let merchant = expense.merchant?.trimmingCharacters(in: .whitespaces),
            !merchant.isEmpty {
@@ -227,20 +235,29 @@ private struct ReviewCard: View {
                     .foregroundStyle(.primary)
                     .monospacedDigit()
             }
+            .padding(.horizontal, cardPadding)
 
             // Chips
             chipRow
         }
-        .padding(16)
+        .padding(.vertical, cardPadding)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.tulaCardSurface)
         )
+        // Chips slide under the card's rounded edge instead of being cut
+        // off at the inner padding.
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    /// Wraps suggested category chips + a "More" overflow. Uses a FlowLayout-
-    /// style approach via wrapping HStacks — kept simple since 4 chips + More
-    /// always fits in two lines on iPhone widths.
+    /// Suggested category chips + a "More" overflow in a horizontal scroller
+    /// that spans the full card width (the App Store shelf pattern):
+    /// - `contentMargins` aligns the first chip with the title at rest.
+    /// - An interactive `scrollTransition` eases chips in as they cross the
+    ///   card edge, tracking the finger in real time.
+    /// - View-aligned snapping settles the row on a chip boundary after a
+    ///   flick, with the system's own deceleration and bounce.
+    /// - A soft fade in the margin blends chips into the card surface.
     private var chipRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -260,11 +277,30 @@ private struct ReviewCard: View {
                 }
                 .buttonStyle(.plain)
             }
+            .scrollTargetLayout()
+        }
+        .contentMargins(.horizontal, cardPadding, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)
+        .mask {
+            // Fade only inside the margin, so a chip at rest is fully opaque
+            // and one sliding past the edge dissolves into the surface.
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.045),
+                    .init(color: .black, location: 0.955),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
         }
     }
 
     private func chipLabel(name: String, icon: String, color: Color) -> some View {
-        HStack(spacing: 6) {
+        // Captured for the Sendable scroll-transition closure.
+        let reduceMotion = self.reduceMotion
+        return HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.caption.weight(.semibold))
             Text(name)
@@ -278,6 +314,15 @@ private struct ReviewCard: View {
             Capsule()
                 .strokeBorder(color.opacity(0.22), lineWidth: 0.5)
         )
+        // Interactive: driven by scroll offset frame-by-frame, so chips
+        // shrink and fade continuously as they leave and spring back as
+        // they enter. Off with Reduce Motion.
+        .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+            content
+                .scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.92)
+                .opacity(phase.isIdentity ? 1 : 0.55)
+                .blur(radius: reduceMotion || phase.isIdentity ? 0 : 1.5)
+        }
     }
 
     private func relativeDate(_ date: Date) -> String {

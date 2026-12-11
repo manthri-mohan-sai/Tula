@@ -105,17 +105,17 @@ enum TransactionLogger {
     /// Returns nil for ordinary human input so the caller can fall through to
     /// its normal free-text path.
     ///
-    /// The discriminator is deliberately narrow: masked account digits or a
-    /// bank reference. Neither appears in anything a person types by hand
-    /// ("450 swiggy hdfc cc"), and both are present in essentially every bank
-    /// or card alert — so this reroutes exactly the messages that would
-    /// otherwise be shredded, and nothing else.
+    /// The discriminator is deliberately narrow: masked account digits, a
+    /// bank reference or a past-tense debit/credit verb. None appears in
+    /// anything a person types by hand ("450 swiggy hdfc cc"), and at least
+    /// one is present in essentially every bank or card alert.
+    ///
+    /// Decided on the message's *shape*, not on whether it parsed: an alert
+    /// the parser cannot read must still stop here. Falling through to the
+    /// free-text interpreter is how an SBI alert with no currency marker got
+    /// its account digits logged as the amount.
     static func logIfBankAlert(message: String, now: Date = .now) -> Outcome? {
-        guard let transaction = BankMessageParser.parse(message) else { return nil }
-        guard transaction.direction != .unknown else { return nil }
-        guard transaction.accountLast4 != nil || transaction.reference != nil else {
-            return nil
-        }
+        guard BankMessageParser.looksLikeBankAlert(message) else { return nil }
         return log(message: message, now: now)
     }
 
@@ -159,8 +159,8 @@ enum TransactionLogger {
             rules: merchantRules
         )
 
-        // The amount is regex-extracted from a currency-marked figure, so it
-        // is reliable. What can be wrong is *attribution* — which account,
+        // The amount is only ever taken from an anchored figure (currency
+        // marker, transaction verb or "amount" label), so it is reliable. What can be wrong is *attribution* — which account,
         // which category. Leaving the category off when it is uncertain puts
         // the expense straight into the app's existing review banner rather
         // than burying a bad classification in the totals.

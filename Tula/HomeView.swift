@@ -1,4 +1,3 @@
-import Charts
 import SwiftData
 import SwiftUI
 
@@ -84,9 +83,10 @@ struct HomeView: View {
     @State private var showingRecurring = false
     @State private var showingOverdueOnly = false
     @State private var logConfirmation: LogConfirmationItem?
-    @State private var confirmSkipRule: RecurringRule?
-    @State private var confirmSkipDate: Date?
-    @State private var showingSkipConfirm = false
+    /// The recurring occurrence awaiting skip confirmation. One
+    /// `item:`-driven dialog at the context-stack level replaces the
+    /// previous per-card dialogs.
+    @State private var pendingSkip: SkipTarget?
     @State private var navPath = NavigationPath()
     @State private var toastMessage: String?
     @State private var toastToken: UUID = UUID()
@@ -118,6 +118,16 @@ struct HomeView: View {
     @State private var ambientTint: TimeAmbience.Tint = TimeAmbience.current()
 
     @State private var expandedStacks: Set<String> = []
+    /// Natural (measured) heights of the context cards, keyed by
+    /// `HomeContext.identifier`. Replaces UIKit text measurement: cards
+    /// size themselves, and the stack reads back what they needed.
+    @State private var contextCardHeights: [String: CGFloat] = [:]
+    /// Measured heights of the Recent rows so the scroll-disabled `List`
+    /// is exactly as tall as its content at any Dynamic Type size.
+    @State private var recentRowHeights: [UUID: CGFloat] = [:]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     /// Caches for RecurringEngine results. `nextDueDate` and `overdueDates`
     /// loop through date sequences (up to 366 iterations per rule). As raw
     /// computed properties they ran on EVERY body evaluation, causing jank
@@ -154,7 +164,13 @@ struct HomeView: View {
     @AppStorage("lastAPIKeyPromptDate") private var lastAPIKeyPromptDate:
         Double = 0
 
-    init() {}
+    /// A recurring occurrence the user asked to skip; drives the single
+    /// skip confirmation dialog.
+    struct SkipTarget: Identifiable {
+        let rule: RecurringRule
+        let date: Date
+        var id: String { "\(rule.id.uuidString)-\(Int(date.timeIntervalSince1970))" }
+    }
 
     // MARK: - Derived
 
@@ -220,25 +236,6 @@ struct HomeView: View {
             return ""
         }
         return top.value.first?.category?.colorHex ?? ""
-    }
-
-    /// The top-spending category this month with its amount and share of total
-    /// spend — surfaced as an explicit, legible line in the hero (replacing the
-    /// ambiguous category-tinted background as the "where's my money going" cue).
-    private var topCategoryInsight: (category: Category, amount: Double, fraction: Double)? {
-        let withCategory = thisMonthExpenses.filter { $0.category != nil }
-        guard !withCategory.isEmpty else { return nil }
-        let grouped = Dictionary(grouping: withCategory, by: { $0.category!.id })
-        guard
-            let topGroup = grouped.max(by: {
-                $0.value.reduce(0) { $0 + $1.amount }
-                    < $1.value.reduce(0) { $0 + $1.amount }
-            }),
-            let category = topGroup.value.first?.category
-        else { return nil }
-        let amount = topGroup.value.reduce(0) { $0 + $1.amount }
-        let total = totalThisMonth
-        return (category, amount, total > 0 ? amount / total : 0)
     }
 
     /// Persisted set of insight IDs the user has dismissed. Stored as a
@@ -466,7 +463,9 @@ struct HomeView: View {
         return all.sorted { $0.priority > $1.priority }
     }
 
-    private var monthOverMonthChange: Double? {
+    /// Last month's expenses up to the same day-of-month as today, so the
+    /// comparison is like-for-like rather than a partial month vs a full one.
+    private var lastMonthSameWindow: (start: Date, expenses: [Expense])? {
         let cal = Calendar.current
         let dayOfMonth = cal.component(.day, from: .now)
         guard let thisStart = cal.dateInterval(of: .month, for: .now)?.start,
@@ -481,30 +480,94 @@ struct HomeView: View {
                 to: lastStart
             )
         else { return nil }
-        let lastSameWindow =
-            allExpenses
-            .filter { $0.date >= lastStart && $0.date < comparablePoint }
-            .reduce(0) { $0 + $1.amount }
-        guard lastSameWindow > 0 else { return nil }
-        return (totalThisMonth - lastSameWindow) / lastSameWindow
+        let expenses = allExpenses.filter {
+            $0.date >= lastStart && $0.date < min(comparablePoint, thisStart)
+        }
+        return (lastStart, expenses)
+    }
+
+    private var monthOverMonthChange: Double? {
+        guard let last = lastMonthSameWindow else { return nil }
+        let lastTotal = last.expenses.reduce(0) { $0 + $1.amount }
+        guard lastTotal > 0 else { return nil }
+        return (totalThisMonth - lastTotal) / lastTotal
+    }
+
+    /// Plain-language comparison with the same point last month, naming the
+    /// category that drove most of the change ("₹7K more than this time in
+    /// September, mostly Food"). Nil without last-month history.
+    private var heroInsight: HeroInsight? {
+        guard let last = lastMonthSameWindow else { return nil }
+        let lastTotal = last.expenses.reduce(0) { $0 + $1.amount }
+        guard lastTotal > 0 else { return nil }
+        return comparisonInsight(
+            lastTotal: lastTotal,
+            lastExpenses: last.expenses,
+            monthName: last.start.formatted(.dateTime.month(.wide))
+        )
+    }
+
+    private func comparisonInsight(
+        lastTotal: Double,
+        lastExpenses: [Expense],
+        monthName: String
+    ) -> HeroInsight {
+        let diff = totalThisMonth - lastTotal
+        // Within 5% reads as "the same" — a ₹40 swing isn't news.
+        guard abs(diff) >= lastTotal * 0.05 else {
+            return HeroInsight(
+                text: String(localized: "About the same as this time in \(monthName)"),
+                symbol: "equal.circle.fill",
+                tint: .secondary
+            )
+        }
+
+        let isUp = diff > 0
+        let amount = Currency.compact(abs(diff), code: currencyCode)
+
+        // Category whose own change accounts for at least half of the total
+        // change in the same direction — that's what "mostly" means.
+        func totalsByCategory(_ expenses: [Expense]) -> [UUID: Double] {
+            expenses.reduce(into: [:]) { acc, e in
+                if let id = e.category?.id { acc[id, default: 0] += e.amount }
+            }
+        }
+        let now = totalsByCategory(thisMonthExpenses)
+        let before = totalsByCategory(lastExpenses)
+        let deltas = Set(now.keys).union(before.keys).map {
+            ($0, (now[$0] ?? 0) - (before[$0] ?? 0))
+        }
+        let driverID = (isUp ? deltas.max { $0.1 < $1.1 } : deltas.min { $0.1 < $1.1 })
+            .flatMap { abs($0.1) >= abs(diff) * 0.5 && ($0.1 > 0) == isUp ? $0.0 : nil }
+        let driver = driverID.flatMap { id in allCategories.first { $0.id == id } }
+
+        let text: String
+        switch (isUp, driver) {
+        case (true, let c?):
+            text = String(localized: "\(amount) more than this time in \(monthName), mostly \(c.name)")
+        case (true, nil):
+            text = String(localized: "\(amount) more than this time in \(monthName)")
+        case (false, let c?):
+            text = String(localized: "\(amount) less than this time in \(monthName), mostly \(c.name)")
+        case (false, nil):
+            text = String(localized: "\(amount) less than this time in \(monthName)")
+        }
+        return HeroInsight(
+            text: text,
+            symbol: driver?.iconKey ?? (isUp ? "arrow.up.right" : "arrow.down.right"),
+            tint: driver.map { Color(hex: $0.colorHex) } ?? .secondary
+        )
     }
 
     private var recentExpenses: [Expense] { Array(allExpenses.prefix(5)) }
 
-    /// Sparkline data: 7 trailing days ending today. When today has zero
-    /// spend the rightmost bar is empty, making the chart visually shift
-    /// left with awkward whitespace on the right. We drop today in that
-    /// case and slide the window back one day so the chart always ends
-    /// on a "real" data point.
+    /// Spend wave data: 7 trailing days ending today, oldest first. Today is
+    /// always the last point — a quiet day shows as a bead on the baseline,
+    /// so there is no gap to hide.
     private var last7DaysData: [(day: Date, total: Double)] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
-
-        // Build the trailing window. We pull 7 days *including* today.
-        let includeToday = totalToday > 0
-        let endOffset = includeToday ? 0 : 1
-        let startOffset = endOffset + 6
-        return (endOffset...startOffset).reversed().compactMap { offset in
+        return (0...6).reversed().compactMap { offset in
             guard let day = cal.date(byAdding: .day, value: -offset, to: today)
             else { return nil }
             let next = cal.date(byAdding: .day, value: 1, to: day) ?? day
@@ -591,10 +654,10 @@ struct HomeView: View {
                     showingCatchUp = true
                 }
             }
-            .sensoryFeedback(
-                .impact(flexibility: .solid, intensity: 0.6),
-                trigger: editingExpense
-            )
+            // No `.sensoryFeedback(trigger: editingExpense)` here: every
+            // path that sets `editingExpense` already fires its own haptic,
+            // and a value-triggered feedback also fired when the sheet
+            // closed (nil), producing a double tap.
             .sheet(item: $editingExpense) { expense in
                 AddExpenseView(existingExpense: expense)
             }
@@ -625,7 +688,8 @@ struct HomeView: View {
                         // Slight delay so fullScreenCover dismisses before
                         // the edit sheet appears — avoids SwiftUI sheet
                         // conflicts.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(0.3))
                             editingExpense = expense
                         }
                     },
@@ -763,10 +827,7 @@ struct HomeView: View {
             }
             .onChange(of: toastMessage) { _, newValue in
                 if let message = newValue {
-                    UIAccessibility.post(
-                        notification: .announcement,
-                        argument: message
-                    )
+                    AccessibilityNotification.Announcement(message).post()
                 }
             }
     }
@@ -785,8 +846,9 @@ struct HomeView: View {
             guard !appeared else { return }
             refreshRecurringCaches()
             let delay: Double = launchAnimationEnabled ? 2.0 : 0.3
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                withAnimation(AppAnimation.gentle) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                withAnimation(AppAnimation.adaptive(AppAnimation.gentle)) {
                     appeared = true
                 }
             }
@@ -848,20 +910,14 @@ struct HomeView: View {
                     },
                     onDismiss: dismissCatchUp
                 )
-                .offset(y: appeared ? 0 : 16)
-                .opacity(appeared ? 1 : 0)
-                .animation(AppAnimation.gentle.delay(0.04), value: appeared)
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.04))
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
             quickLogSection
-                .offset(y: appeared ? 0 : 16)
-                .opacity(appeared ? 1 : 0)
-                .animation(AppAnimation.gentle.delay(0.05), value: appeared)
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.05))
             if allExpenses.isEmpty {
                 firstExpensePrompt
-                    .offset(y: appeared ? 0 : 16)
-                    .opacity(appeared ? 1 : 0)
-                    .animation(AppAnimation.gentle.delay(0.08), value: appeared)
+                    .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             }
             if smartParseInFlight > 0 {
                 smartParsingPill
@@ -874,18 +930,14 @@ struct HomeView: View {
                     )
             }
             contextSections
-                .offset(y: appeared ? 0 : 16)
-                .opacity(appeared ? 1 : 0)
-                .animation(AppAnimation.gentle.delay(0.10), value: appeared)
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.10))
             recentSection
-                .offset(y: appeared ? 0 : 16)
-                .opacity(appeared ? 1 : 0)
-                .animation(AppAnimation.gentle.delay(0.15), value: appeared)
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.15))
         }
         .adaptiveContentWidth()
         .padding(.top, Spacing.xs)
         .padding(.bottom, Spacing.lg)
-        .animation(AppAnimation.snappy, value: smartParseInFlight)
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: smartParseInFlight)
     }
 
     // MARK: - Smart parsing pill
@@ -904,35 +956,43 @@ struct HomeView: View {
 
     private var offlineBanner: some View {
         VStack(spacing: Spacing.sm) {
-            HStack(spacing: 6) {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: 11, weight: .semibold))
-                    .symbolEffect(.pulse, options: .repeating)
-                Text("Offline")
-                    .font(.caption.weight(.semibold))
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        showOfflineInfo.toggle()
-                    }
-                } label: {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.tertiary)
+            // The whole pill toggles the explanation, so the target is the
+            // full capsule (≥ 44pt tall) rather than a 12pt glyph.
+            Button {
+                withAnimation(AppAnimation.adaptive(.snappy(duration: 0.25))) {
+                    showOfflineInfo.toggle()
                 }
-                .buttonStyle(.plain)
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule().fill(Color(.systemGray6))
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    Color.secondary.opacity(0.2),
-                    lineWidth: 0.5
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi.slash")
+                        .font(.caption.weight(.semibold))
+                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                        .accessibilityHidden(true)
+                    Text("Offline")
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: "info.circle.fill")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, Spacing.md)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(Color(.systemGray6))
                 )
-            )
+                .overlay(
+                    Capsule().strokeBorder(
+                        Color.secondary.opacity(0.2),
+                        lineWidth: 0.5
+                    )
+                )
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Offline")
+            .accessibilityHint(showOfflineInfo ? "Hides details" : "Shows what works offline")
 
             if showOfflineInfo {
                 Text(
@@ -955,7 +1015,8 @@ struct HomeView: View {
             Image(systemName: SFSymbols.appleIntelligence)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Color.tulaBrandFallback)
-                .symbolEffect(.pulse, options: .repeating)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .accessibilityHidden(true)
 
             Text(
                 smartParseInFlight == 1
@@ -1063,17 +1124,23 @@ struct HomeView: View {
     // MARK: - Hero
 
     /// Hero card with full gradient and the prominent Devanagari watermark
-    /// to the right side. The amber sparkline lives at the bottom. Tappable
+    /// to the right side. The 7-day spend wave lives at the bottom. Tappable
     /// to drill into Stats — pulses on tap as a visual handshake before
     /// the tab transition.
     private var heroSection: some View {
-        Button(action: tapHero) {
+        // Computed once per render and shared by the guard, the chart and
+        // the accessibility value (previously evaluated three times).
+        let week = last7DaysData
+        let hasWeekData = !week.allSatisfy { $0.total == 0 }
+
+        return Button(action: tapHero) {
             ZStack(alignment: .topTrailing) {
                 Text("तुला")
                     .font(.system(size: 130, weight: .bold))
                     .foregroundStyle(Color.tulaBrandFallback.opacity(0.10))
                     .offset(x: 20, y: -26)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
@@ -1081,6 +1148,9 @@ struct HomeView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
+                        if loggingStreakDays >= 2 {
+                            streakPill
+                        }
                         if let change = monthOverMonthChange {
                             deltaBadge(change)
                         }
@@ -1096,27 +1166,24 @@ struct HomeView: View {
                             currencyCode: currencyCode,
                             size: 36
                         )
-                        .scaleEffect(savePulse ? 1.04 : 1.0)
-                        .animation(AppAnimation.bouncy, value: savePulse)
+                        .scaleEffect(savePulse && !reduceMotion ? 1.04 : 1.0)
+                        .animation(reduceMotion ? nil : AppAnimation.bouncy, value: savePulse)
+                    }
+
+                    if let insight = heroInsight {
+                        heroInsightLine(insight)
                     }
 
                     if totalToday > 0 {
                         todayInline
                     }
 
-                    if loggingStreakDays >= 2 {
-                        loggingStreakChip
-                    }
-
-                    if let top = topCategoryInsight {
-                        topCategoryLine(top)
-                            .padding(.top, 1)
-                    }
-
-                    if !last7DaysData.allSatisfy({ $0.total == 0 }) {
-                        sparkline
-                            .frame(height: 32)
-                            .padding(.top, 2)
+                    if hasWeekData {
+                        TulaSpendWave(days: week, tint: Color.tulaBrandFallback)
+                            .padding(.top, 4)
+                            // The hero's accessibility value already narrates
+                            // the 7-day total and peak.
+                            .accessibilityHidden(true)
                     }
                 }
                 .padding(.horizontal, Spacing.lg)
@@ -1131,68 +1198,92 @@ struct HomeView: View {
                     style: .continuous
                 )
             )
-            .scaleEffect(heroTapPulse ? 1.02 : 1.0)
+            .scaleEffect(heroTapPulse && !reduceMotion ? 1.02 : 1.0)
             .animation(
-                .spring(response: 0.35, dampingFraction: 0.6),
+                reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6),
                 value: heroTapPulse
             )
             .foregroundStyle(.primary)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Total spent this month")
-            .accessibilityValue(
-                Currency.format(totalThisMonth, code: currencyCode)
-            )
-            .accessibilityHint("Double tap to view stats")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Spending this month")
+            .accessibilityValue(heroAccessibilityValue(week: week, hasWeekData: hasWeekData))
+            .accessibilityHint("Double tap to see this month's expenses")
         }
         .buttonStyle(.plain)
     }
 
-    /// Logging streak chip.
+    /// Everything the sighted user reads on the hero, in one VoiceOver
+    /// value: month, total, month-over-month comparison, today's line,
+    /// logging streak and the 7-day wave summary.
+    private func heroAccessibilityValue(
+        week: [(day: Date, total: Double)],
+        hasWeekData: Bool
+    ) -> String {
+        var parts: [String] = []
+        parts.append(Date.now.formatted(.dateTime.month(.wide).year()))
+        parts.append("spent \(Currency.format(totalThisMonth, code: currencyCode))")
+        if let insight = heroInsight {
+            parts.append(insight.text)
+        } else if let change = monthOverMonthChange {
+            let direction = change > 0 ? "up" : "down"
+            parts.append("\(direction) \(formatDeltaPercent(change)) versus last month")
+        }
+        if totalToday > 0 {
+            parts.append(
+                "today \(Currency.format(totalToday, code: currencyCode)) across "
+                    + String(inflecting: "^[\(todaysExpenses.count) transaction](inflect: true)")
+            )
+        }
+        if loggingStreakDays >= 2 {
+            parts.append("\(loggingStreakDays) day logging streak")
+        }
+        if hasWeekData {
+            let total = week.reduce(0) { $0 + $1.total }
+            let peak = week.max(by: { $0.total < $1.total })?.total ?? 0
+            parts.append(
+                "last 7 days \(Currency.format(total, code: currencyCode)), peak day \(Currency.format(peak, code: currencyCode))"
+            )
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// The hero's plain-language comparison with last month — gives the
+    /// % badge its context ("₹7K more than this time in September, mostly
+    /// Food"), led by the driving category's icon when there is one.
+    private func heroInsightLine(_ insight: HeroInsight) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: insight.symbol)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(insight.tint)
+                .frame(width: 14)
+            Text(insight.text)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Compact logging-streak pill that sits beside the % badge.
     ///
-    /// Shows days in a row the user closed the books, which is the habit the
+    /// Counts days in a row the user closed the books, which is the habit the
     /// app depends on — deliberately not the under-budget streak, which
     /// measures spending level and so resets on a legitimately expensive day.
     /// Hidden below two days: a "1-day streak" is noise, not encouragement.
-    private var loggingStreakChip: some View {
-        HStack(spacing: 6) {
+    private var streakPill: some View {
+        HStack(spacing: 2) {
             Image(systemName: "flame.fill")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.orange)
-                .frame(width: 14)
-            Text("\(loggingStreakDays)-day logging streak")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(loggingStreakDays) day logging streak")
-    }
-
-    /// Explicit "top category" line for the hero: category icon + name + its
-    /// share of this month's spend, tinted with the category color. Legible and
-    /// accessible — the honest version of "see where you're spending most".
-    private func topCategoryLine(
-        _ top: (category: Category, amount: Double, fraction: Double)
-    ) -> some View {
-        let color = Color(hex: top.category.colorHex)
-        let percent = Int((top.fraction * 100).rounded())
-        return HStack(spacing: 6) {
-            Image(systemName: top.category.iconKey)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(color)
-                .frame(width: 14)
-            Text("Top · \(top.category.name)")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            Text("\(percent)%")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(color)
+                .font(.caption2.weight(.bold))
+            Text("\(loggingStreakDays)")
+                .font(.caption.weight(.semibold))
                 .monospacedDigit()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "Top category \(top.category.name), \(percent) percent of spending, "
-                + Currency.format(top.amount, code: currencyCode)
-        )
+        .padding(.horizontal, Spacing.sm)
+        .padding(.vertical, 3)
+        .background(Color.orange.opacity(0.14))
+        .foregroundStyle(.orange)
+        .clipShape(Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(loggingStreakDays) day logging streak")
     }
 
     /// The hero's card face — a soft warm brand gradient over the card surface.
@@ -1202,7 +1293,8 @@ struct HomeView: View {
     private func tapHero() {
         Haptics.tap()
         heroTapPulse = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.45))
             heroTapPulse = false
         }
         // Navigate to all expenses for this month
@@ -1228,79 +1320,35 @@ struct HomeView: View {
         .clipShape(Capsule())
     }
 
-    /// Inline "today" summary that sits below the month total. A small
-    /// amber dot anchors the row visually (replaces the previous sun
-    /// icon — semantic "this is your active/current data" rather than
-    /// weather imagery). The text "·" separator was a typography hack;
-    /// a proper 3pt Circle reads as a deliberate separator dot rather
-    /// than a stray character, and aligns better with the amber anchor.
+    /// Inline "today" summary that sits below the month total: a small
+    /// brand-tinted "Today" tag, the amount, and the transaction count as
+    /// quiet secondary text.
     private var todayInline: some View {
-        HStack(spacing: 0) {
-            // Brand-color anchor — small enough to be a visual cue, not
-            // an icon. Same pattern Apple Music uses for the "Now
-            // Playing" row indicator and Reminders' completed dots.
-            Circle()
-                .fill(Color.tulaBrandFallback)
-                .frame(width: 6, height: 6)
-                .padding(.trailing, 8)
-
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("Today")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.trailing, 8)
+                .font(.caption2.weight(.bold))
+                .textCase(.uppercase)
+                .tracking(0.5)
+                .foregroundStyle(Color.tulaBrandFallback)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.tulaBrandFallback.opacity(0.14)))
 
             Text(Currency.format(totalToday, code: currencyCode))
                 .font(.subheadline.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText(value: totalToday))
-                .animation(.snappy(duration: 0.35), value: totalToday)
-                .padding(.trailing, 10)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: totalToday)
 
-            // Refined separator — 3pt circle reads as a deliberate
-            // typographic mark, not a leftover character.
-            Circle()
-                .fill(Color.secondary.opacity(0.4))
-                .frame(width: 3, height: 3)
-                .padding(.trailing, 8)
-
-            Text("\(todaysExpenses.count) tx")
+            Text("· ^[\(todaysExpenses.count) transaction](inflect: true)")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .contentTransition(
                     .numericText(value: Double(todaysExpenses.count))
                 )
-                .animation(.snappy(duration: 0.35), value: todaysExpenses.count)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: todaysExpenses.count)
         }
-    }
-
-    /// Amber sparkline — primary brand color back on this since the user
-    /// specifically called out wanting amber here.
-    private var sparkline: some View {
-        Chart {
-            ForEach(last7DaysData, id: \.day) { item in
-                BarMark(
-                    x: .value("Day", item.day, unit: .day),
-                    y: .value("Spent", item.total),
-                    width: .ratio(0.55)
-                )
-                .foregroundStyle(Color.tulaBrandFallback.gradient)
-                .cornerRadius(3)
-            }
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .accessibilityElement()
-        .accessibilityLabel("7-day spending trend")
-        .accessibilityValue(
-            {
-                let total = last7DaysData.reduce(0) { $0 + $1.total }
-                let peak =
-                    last7DaysData.max(by: { $0.total < $1.total })?.total ?? 0
-                return
-                    "Total \(Currency.format(total, code: currencyCode)), peak day \(Currency.format(peak, code: currencyCode))"
-            }()
-        )
     }
 
     // MARK: - Quick Log
@@ -1325,8 +1373,7 @@ struct HomeView: View {
                 Haptics.success()
                 triggerSavePulse()
                 showToast(
-                    expenses.count > 1
-                        ? "\(expenses.count) expenses saved" : "Expense saved"
+                    String(inflecting: "^[\(expenses.count) expense](inflect: true) saved")
                 )
             },
             isSmartParsing: smartParseInFlight > 0,
@@ -1368,7 +1415,7 @@ struct HomeView: View {
         triggerSavePulse()
         let undoTargets = savedExpenses
         showToast(
-            valid.count == 1 ? "Expense saved" : "\(valid.count) expenses saved"
+            String(inflecting: "^[\(valid.count) expense](inflect: true) saved")
         ) {
             ExpenseWriter.revert(undoTargets, in: context)
             Haptics.warning()
@@ -1507,18 +1554,6 @@ struct HomeView: View {
         return verbs.contains { lower.contains($0) }
     }
 
-    /// Evaluates whether any budget crossed a notification threshold after
-    /// the most recent save. Cheap — just walks budgets + summed expenses
-    /// Parses a YYYY-MM-DD date string returned by the FM. Returns nil
-    /// for nil input, empty strings, or unparseable formats.
-    private static func parseYMD(_ string: String?) -> Date? {
-        guard let string, !string.isEmpty else { return nil }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        return fmt.date(from: string)
-    }
-
     /// Resolve a category name (e.g. from FM output) to one of the user's
     /// active categories. Two-pass: exact case-insensitive match first,
     /// then substring overlap so "Food" matches "Food & Drinks" and
@@ -1546,6 +1581,8 @@ struct HomeView: View {
         return overlaps.first
     }
 
+    /// Evaluates whether any budget crossed a notification threshold after
+    /// the most recent save. Cheap — just walks budgets + summed expenses
     /// and posts a notification per crossing. No-op when the user has
     /// disabled budget alerts.
     private func evaluateBudgetAlerts() {
@@ -1584,7 +1621,8 @@ struct HomeView: View {
         guard !Calendar.current.isDateInToday(lastPrompt) else { return }
 
         // Show after a short delay so the home screen settles first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3.0))
             lastAPIKeyPromptDate = Date.now.timeIntervalSince1970
             showingAPIKeyPrompt = true
         }
@@ -1592,7 +1630,8 @@ struct HomeView: View {
 
     private func triggerSavePulse() {
         savePulse = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.25))
             savePulse = false
         }
     }
@@ -1601,11 +1640,15 @@ struct HomeView: View {
         let token = UUID()
         toastToken = token
         toastUndoAction = undoAction
-        withAnimation(AppAnimation.snappy) { toastMessage = message }
-        let duration: Double = undoAction != nil ? 4.0 : 2.2
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { toastMessage = message }
+        // Toasts with an Undo stay longer; VoiceOver users get longer still
+        // so the announcement and the action are both reachable.
+        let base: Double = undoAction != nil ? 4.0 : 2.2
+        let duration = UIAccessibility.isVoiceOverRunning ? base * 2 : base
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(duration))
             guard toastToken == token else { return }
-            withAnimation(AppAnimation.gentle) {
+            withAnimation(AppAnimation.adaptive(AppAnimation.gentle)) {
                 toastMessage = nil
                 toastUndoAction = nil
             }
@@ -1614,7 +1657,7 @@ struct HomeView: View {
 
     private func performUndo() {
         toastUndoAction?()
-        withAnimation(AppAnimation.snappy) {
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
             toastMessage = nil
             toastUndoAction = nil
         }
@@ -1644,20 +1687,24 @@ struct HomeView: View {
         case overdueOverflow(count: Int)
         case insight(Insight)
 
+        /// Stable `ForEach` identity. Counts are deliberately *not* part of
+        /// the id — a review/overflow card whose count changes must keep
+        /// its identity so the stack animates the update rather than
+        /// tearing the card down and rebuilding it.
         var identifier: String {
             switch self {
-            case .review(let count):
-                return "review-\(count)"
+            case .review:
+                return "review"
             case .upcoming(let rule, let date):
                 return
                     "upcoming-\(rule.id.uuidString)-\(Int(date.timeIntervalSince1970))"
             case .overdue(let rule, let date):
                 return
                     "overdue-\(rule.id.uuidString)-\(Int(date.timeIntervalSince1970))"
-            case .recurringOverflow(let count):
-                return "overflow-\(count)"
-            case .overdueOverflow(let count):
-                return "overdue-overflow-\(count)"
+            case .recurringOverflow:
+                return "overflow"
+            case .overdueOverflow:
+                return "overdue-overflow"
             case .insight(let insight):
                 return "insight-\(insight.id)"
             }
@@ -1671,93 +1718,9 @@ struct HomeView: View {
         }
     }
 
-    /// Measures the height a context card needs based on its text content.
-    /// Uses UIKit text measurement against the actual available width,
-    /// clamped to a minimum of 60 so the card never shrinks below standard.
-    private func measuredCardHeight(for context: HomeContext) -> CGFloat {
-        let baseH: CGFloat = 64
-
-        // Extract title + detail + max line counts depending on context type.
-        let titleText: String
-        let detailText: String
-        let maxTitleLines: CGFloat
-        let maxDetailLines: CGFloat
-
-        switch context {
-        case .insight(let insight):
-            titleText = insight.title
-            detailText = insight.detail
-            maxTitleLines = 2
-            maxDetailLines = 4
-        case .upcoming, .overdue:
-            titleText = contextTitle(for: context)
-            detailText = contextDetail(for: context)
-            maxTitleLines = 1
-            maxDetailLines = 2
-        default:
-            return baseH
-        }
-
-        // Available width for text = screen - scroll padding - card padding - icon - spacings - dismiss button
-        let screenW = UIScreen.main.bounds.width
-        let textWidth =
-            screenW
-            - Spacing.xl * 2  // scroll content horizontal padding
-            - Spacing.md * 2  // card horizontal padding
-            - 38  // icon circle
-            - Spacing.md * 2  // HStack spacings
-            - 28  // dismiss/chevron area
-            - Spacing.md  // outer HStack gap
-
-        // Use semibold to match .subheadline.weight(.semibold) in the view
-        let baseTitleFont = UIFont.preferredFont(forTextStyle: .subheadline)
-        let titleFont = UIFont.systemFont(
-            ofSize: baseTitleFont.pointSize,
-            weight: .semibold
-        )
-        let detailFont = UIFont.preferredFont(forTextStyle: .caption1)
-
-        let rawTitleH = ceil(
-            (titleText as NSString).boundingRect(
-                with: CGSize(
-                    width: textWidth,
-                    height: .greatestFiniteMagnitude
-                ),
-                options: .usesLineFragmentOrigin,
-                attributes: [.font: titleFont],
-                context: nil
-            ).height
-        )
-        let titleH = min(rawTitleH, ceil(titleFont.lineHeight * maxTitleLines))
-
-        let rawDetailH = ceil(
-            (detailText as NSString).boundingRect(
-                with: CGSize(
-                    width: textWidth,
-                    height: .greatestFiniteMagnitude
-                ),
-                options: .usesLineFragmentOrigin,
-                attributes: [.font: detailFont],
-                context: nil
-            ).height
-        )
-        let detailH = min(
-            rawDetailH,
-            ceil(detailFont.lineHeight * maxDetailLines)
-        )
-
-        // .padding(.vertical, Spacing.md) = Spacing.md * 2, plus buffer
-        // for SwiftUI text layout differences vs UIKit boundingRect
-        let verticalPadding: CGFloat = Spacing.md * 2 + 8
-        let textSpacing: CGFloat = 2
-        let needed = titleH + textSpacing + detailH + verticalPadding
-
-        return max(needed, baseH)
-    }
-
     // MARK: - Context Card Stack (Notification Center style)
     //
-    // Reimplemented from scratch. Key design decisions:
+    // Key design decisions:
     //
     // 1. ALL card types go through `contextRowBody` directly — no wrapper
     //    differences (SwipeableContextRow vs Button) that could cause
@@ -1767,78 +1730,52 @@ struct HomeView: View {
     //    explicit `animatableData`) instead of `.offset(y:)`. This
     //    guarantees SwiftUI interpolates the y position during animation.
     //
-    // 3. `withAnimation` in the tap handlers is the SOLE animation driver.
-    //    No `.animation(value:)` modifier — avoids conflicting animation
-    //    sources that can cause partial or skipped animations.
+    // 3. `withAnimation` in the tap handlers drives expand/collapse. The
+    //    only `.animation(value:)` is keyed on measured heights, so it
+    //    animates the post-expand re-measure and nothing else.
+    //
+    // 4. Cards size themselves. Each reports its natural height through
+    //    `onGeometryChange` into `contextCardHeights`; the stack uses those
+    //    to place cards when expanded and to size the collapsed peek. No
+    //    UIKit text measurement, no `UIScreen.main`, no fixed 64pt clip —
+    //    Dynamic Type and iPad content widths are handled by layout.
+
+    /// Height assumed for a card until it reports its measured size.
+    private var contextCardFallbackHeight: CGFloat { 64 }
+
+    private func contextCardHeight(_ context: HomeContext) -> CGFloat {
+        contextCardHeights[context.identifier] ?? contextCardFallbackHeight
+    }
 
     @ViewBuilder
     private var contextSections: some View {
         let all = overdueContexts + upcomingContexts + otherContexts
         let isExpanded = expandedStacks.contains("contexts")
         let shouldStack = all.count > 1
-        let baseH: CGFloat = 64
         let gap: CGFloat = Spacing.md
         let peekGap: CGFloat = 14
-        let stackSpring = Animation.spring(
-            response: 0.42,
-            dampingFraction: 0.72
+        let stackSpring = AppAnimation.adaptive(
+            .spring(response: 0.42, dampingFraction: 0.72)
         )
 
         let useCompact = shouldStack && !isExpanded
-        let heights = all.map {
-            useCompact ? baseH : measuredCardHeight(for: $0)
-        }
+        let heights = all.map(contextCardHeight)
         let expandedTotal =
             heights.reduce(0, +) + CGFloat(max(all.count - 1, 0)) * gap
-        let visibleCount =
-            shouldStack ? min(all.count, 3) : (all.isEmpty ? 0 : 1)
-        let collapsedHeight: CGFloat = (0..<visibleCount).reduce(0) {
-            result,
-            i in
-            let offsetY = CGFloat(min(i, 2)) * peekGap
-            return max(result, offsetY + heights[i])
-        }
-        let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        // Collapsed: the top card at its natural height, plus the peeks of
+        // up to two cards tucked behind it.
+        let peekCount = shouldStack ? min(all.count, 3) - 1 : 0
+        let collapsedHeight =
+            (heights.first ?? contextCardFallbackHeight) + CGFloat(peekCount) * peekGap
+        let cardShape = RoundedRectangle(
+            cornerRadius: CornerRadius.medium,
+            style: .continuous
+        )
 
         if !all.isEmpty {
             VStack(spacing: 0) {
-                // Collapse button
                 if shouldStack && isExpanded {
-                    Button {
-                        withAnimation(stackSpring) {
-                            _ = expandedStacks.remove("contexts")
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chevron.up")
-                                .font(.caption2.weight(.bold))
-                            Text("Show less")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background {
-                            Capsule()
-                                .fill(.thinMaterial)
-                                .background(
-                                    Capsule().fill(
-                                        Color(.systemBackground).opacity(0.4)
-                                    )
-                                )
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(
-                                            .primary.opacity(0.15),
-                                            lineWidth: 0.75
-                                        )
-                                }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.bottom, Spacing.md)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    collapseStackButton(animation: stackSpring)
                 }
 
                 // Card stack
@@ -1851,9 +1788,25 @@ struct HomeView: View {
                             heights.prefix(index).reduce(0, +) + CGFloat(index)
                             * gap
                         let yCollapsed = CGFloat(min(index, 2)) * peekGap
+                        let isBehind = useCompact && index > 0
 
                         contextRow(for: context, compactMode: useCompact)
-                            .frame(height: heights[index], alignment: .top)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { height in
+                                contextCardHeights[context.identifier] = height
+                            }
+                            // Cards peeking from behind are trimmed to the
+                            // top card's height so a taller card behind
+                            // never pokes out below the stack. The top card
+                            // and every expanded card keep their natural size.
+                            .frame(
+                                height: isBehind ? heights[0] : nil,
+                                alignment: .top
+                            )
+                            // A shorter card stretched to the top card's
+                            // height needs a surface, or its peek is see-through.
+                            .background(cardShape.fill(Color.tulaCardSurface))
                             .clipShape(cardShape)
                             .shadow(
                                 color: Color(.label).opacity(
@@ -1868,7 +1821,7 @@ struct HomeView: View {
                                 )
                             )
                             .scaleEffect(
-                                isExpanded
+                                isExpanded || reduceMotion
                                     ? 1.0
                                     : max(1.0 - CGFloat(index) * 0.025, 0.93),
                                 anchor: .top
@@ -1878,65 +1831,136 @@ struct HomeView: View {
                             )
                             .zIndex(Double(all.count - index))
                             .allowsHitTesting(isExpanded || !shouldStack)
+                            // While collapsed the stack is one "expand"
+                            // control (below); the cards themselves are not
+                            // individually reachable, so hide them from the
+                            // accessibility tree too.
+                            .accessibilityHidden(useCompact)
                     }
                 }
-                // Expanded: extra breathing room absorbs spring overshoot
-                // so the last card doesn't get clipped mid-animation.
+                // Explicit height because the ZStack's children are
+                // translated, not laid out, into their slots.
                 .frame(
-                    height: isExpanded
-                        ? expandedTotal + 8 : collapsedHeight + 2,
+                    height: isExpanded ? expandedTotal : collapsedHeight,
                     alignment: .top
                 )
-                .clipped()
+                // Expanded cards show more text than compact ones, so their
+                // heights are re-measured after expanding. Animate that
+                // correction so cards settle instead of jumping.
+                .animation(stackSpring, value: heights)
                 .overlay(alignment: .topTrailing) {
                     if shouldStack && !isExpanded {
-                        Text("\(all.count)")
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22, alignment: .center)
-                            .multilineTextAlignment(.center)
-                            .padding(.bottom, 1)
-                            .background(
-                                Circle()
-                                    .fill(
-                                        all[0].isOverdue
-                                            ? Color.red
-                                            : Color.tulaBrandFallback
-                                    )
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            Color.tulaCardSurface,
-                                            lineWidth: 1
-                                        )
-                                    )
-                                    .shadow(
-                                        color: (all[0].isOverdue
-                                            ? Color.red
-                                            : Color.tulaBrandFallback).opacity(
-                                                0.2
-                                            ),
-                                        radius: 2,
-                                        y: 1
-                                    )
-                            )
-                            .offset(x: 6, y: -6)
-                            .transition(.scale.combined(with: .opacity))
+                        stackCountBadge(count: all.count, isOverdue: all[0].isOverdue)
                     }
                 }
                 .overlay {
                     if shouldStack && !isExpanded {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                Haptics.tap()
-                                withAnimation(stackSpring) {
-                                    _ = expandedStacks.insert("contexts")
-                                }
+                        // A real Button (not a bare tap gesture on
+                        // `Color.clear`) so VoiceOver and Switch Control
+                        // can expand the stack.
+                        Button {
+                            Haptics.tap()
+                            withAnimation(stackSpring) {
+                                _ = expandedStacks.insert("contexts")
                             }
+                        } label: {
+                            Color.clear.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Show ^[\(all.count) item](inflect: true)")
+                        .accessibilityValue(contextTitle(for: all[0]))
+                        .accessibilityHint("Expands the stack of reminders and insights")
                     }
                 }
             }
+            // One skip-confirmation dialog for every upcoming/overdue card,
+            // driven by `pendingSkip`, instead of a dialog per card.
+            .confirmationDialog(
+                Text("Skip \(pendingSkip?.rule.name ?? "")?"),
+                isPresented: Binding(
+                    get: { pendingSkip != nil },
+                    set: { if !$0 { pendingSkip = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingSkip
+            ) { target in
+                Button("Skip", role: .destructive) {
+                    skipUpcoming(rule: target.rule, date: target.date)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This occurrence will be marked as skipped.")
+            }
         }
+    }
+
+    private func collapseStackButton(animation: Animation) -> some View {
+        Button {
+            withAnimation(animation) {
+                _ = expandedStacks.remove("contexts")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.up")
+                    .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
+                Text("Show less")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, 6)
+            .background {
+                Capsule()
+                    .fill(.thinMaterial)
+                    .background(
+                        Capsule().fill(
+                            Color(.systemBackground).opacity(0.4)
+                        )
+                    )
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(
+                                .primary.opacity(0.15),
+                                lineWidth: 0.75
+                            )
+                    }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, Spacing.sm)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+
+    /// Count badge on the collapsed stack. Decorative for VoiceOver — the
+    /// expand button's label already says "Show N items".
+    private func stackCountBadge(count: Int, isOverdue: Bool) -> some View {
+        let fill: Color = isOverdue ? .red : Color.tulaBrandFallback
+        return Text("\(count)")
+            .font(.caption2.weight(.bold).monospacedDigit())
+            // White clears 4.5:1 on system red; on the brand fill use the
+            // theme-aware foreground (white in light, near-black in dark).
+            .foregroundStyle(isOverdue ? Color.white : Color.onBrand)
+            .frame(width: 22, height: 22, alignment: .center)
+            .multilineTextAlignment(.center)
+            .padding(.bottom, 1)
+            .background(
+                Circle()
+                    .fill(fill)
+                    .overlay(
+                        Circle().strokeBorder(
+                            Color.tulaCardSurface,
+                            lineWidth: 1
+                        )
+                    )
+                    .shadow(color: fill.opacity(0.2), radius: 2, y: 1)
+            )
+            .offset(x: 6, y: -6)
+            .transition(.scale.combined(with: .opacity))
+            .accessibilityHidden(true)
     }
 
     private var overdueContexts: [HomeContext] {
@@ -1981,65 +2005,6 @@ struct HomeView: View {
         return contexts
     }
 
-    /// Ordered list of context callouts to render above the Recent section.
-    ///
-    /// **Ordering** matches user attention: one nearest time-scheduled
-    /// recurring item first (because time-scheduled items have urgency),
-    /// then general (all-day) recurring items stacked below, then at most
-    /// one review-queue callout, then at most one insight.
-    ///
-    /// Already-logged items are filtered out upstream by `upcomingRecurring`
-    /// so they never appear here. When the user logs/skips an item, the
-    /// SwiftData query re-emits and the ForEach animates the removal —
-    /// the next item slides up to take its place.
-    private var activeContexts: [HomeContext] {
-        var contexts: [HomeContext] = []
-
-        // 1. Overdue items first — highest priority.
-        let overdue = overdueRecurring
-        let visibleOverdue = overdue.prefix(3)
-        for item in visibleOverdue {
-            contexts.append(.overdue(rule: item.rule, date: item.date))
-        }
-        if overdue.count > visibleOverdue.count {
-            contexts.append(
-                .overdueOverflow(count: overdue.count - visibleOverdue.count)
-            )
-        }
-
-        // 2. Upcoming items.
-        let grouped = groupedUpcoming
-        if let scheduled = grouped.scheduled {
-            contexts.append(
-                .upcoming(rule: scheduled.rule, date: scheduled.date)
-            )
-        }
-        for item in grouped.general {
-            contexts.append(.upcoming(rule: item.rule, date: item.date))
-        }
-        if grouped.overflowCount > 0 {
-            contexts.append(.recurringOverflow(count: grouped.overflowCount))
-        }
-
-        // 3. Review and insight stay at the bottom.
-        if reviewCount > 0 {
-            contexts.append(.review(count: reviewCount))
-        }
-        if let topInsight = insights.first(where: {
-            !dismissedInsightIDs.contains($0.id)
-        }) {
-            contexts.append(.insight(topInsight))
-        }
-        return contexts
-    }
-
-    /// Legacy single-context accessor. Kept for any call sites that might
-    /// still reference it; the home body itself now uses `activeContexts`
-    /// (plural) to render multiple callouts.
-    private var activeContext: HomeContext? {
-        activeContexts.first
-    }
-
     /// Renders the active context as a row. Pattern follows iOS Wallet/
     /// Health "callout" cells — icon disc on left, title + subtitle
     /// stacked.
@@ -2081,33 +2046,11 @@ struct HomeView: View {
                         Haptics.tap()
                         let key =
                             "\(rule.id)_\(Int(date.timeIntervalSince1970))"
-                        withAnimation(AppAnimation.snappy) {
+                        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
                             _ = dismissedUpcomingKeys.insert(key)
                         }
                     }
                 )
-            }
-            .confirmationDialog(
-                "Skip \(rule.name)?",
-                isPresented: Binding(
-                    get: {
-                        confirmSkipRule?.id == rule.id && showingSkipConfirm
-                    },
-                    set: {
-                        if !$0 {
-                            confirmSkipRule = nil
-                            showingSkipConfirm = false
-                        }
-                    }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("Skip", role: .destructive) {
-                    skipUpcoming(rule: rule, date: date)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This occurrence will be marked as skipped.")
             }
         case .overdue(let rule, let date):
             SwipeableContextRow(
@@ -2130,28 +2073,6 @@ struct HomeView: View {
                     compactMode: compactMode
                 )
             }
-            .confirmationDialog(
-                "Skip \(rule.name)?",
-                isPresented: Binding(
-                    get: {
-                        confirmSkipRule?.id == rule.id && showingSkipConfirm
-                    },
-                    set: {
-                        if !$0 {
-                            confirmSkipRule = nil
-                            showingSkipConfirm = false
-                        }
-                    }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("Skip", role: .destructive) {
-                    skipUpcoming(rule: rule, date: date)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This occurrence will be marked as skipped.")
-            }
         case .insight(let insight):
             Button {
                 Haptics.tap()
@@ -2162,7 +2083,7 @@ struct HomeView: View {
                     showHint: false,
                     compactMode: compactMode,
                     onDismiss: {
-                        withAnimation(AppAnimation.snappy) {
+                        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
                             dismissInsight(insight.id)
                         }
                         Haptics.tap()
@@ -2170,6 +2091,7 @@ struct HomeView: View {
                 )
             }
             .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .accessibilityHint("Opens the related expenses")
         case .review, .recurringOverflow, .overdueOverflow:
             Button {
                 Haptics.tap()
@@ -2218,6 +2140,7 @@ struct HomeView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(color)
                 }
+                .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -2239,48 +2162,34 @@ struct HomeView: View {
             }
             .allowsHitTesting(onTap != nil)
 
+            // Trailing affordances. Glyphs are `.secondary` (≥ 3:1 for UI
+            // components; `.tertiary` was ~1.75:1) and hidden from VoiceOver
+            // because the row's own traits/hints convey interactivity.
             if isInsight {
                 // Insights: show chevron (tap affordance) + dismiss button
                 // so the card clearly looks interactive, not just dismissable.
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 if let onDismiss {
-                    Button {
-                        onDismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                Circle().fill(Color.secondary.opacity(0.1))
-                            )
-                    }
-                    .buttonStyle(.plain)
+                    contextDismissButton(action: onDismiss)
                 }
             } else if let onDismiss {
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.secondary.opacity(0.1)))
-                }
-                .buttonStyle(.plain)
+                contextDismissButton(action: onDismiss)
             } else if showHint {
                 HStack(spacing: 1) {
                     Image(systemName: "chevron.left")
                     Image(systemName: "chevron.right")
                 }
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.tertiary)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             } else {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, Spacing.md)
@@ -2288,22 +2197,27 @@ struct HomeView: View {
         .frame(minHeight: 64, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
                 .fill(Color.tulaCardSurface)
         )
     }
 
-    /// Right-side action area for non-swipeable contexts (review/insight).
-    /// Kept around for backward reference but currently unused — the new
-    /// `contextRowBody` handles the chevron directly. Will be removed in
-    /// a future cleanup pass once we're sure no callers reference it.
-    @ViewBuilder
-    private func contextTrailingActions(for context: HomeContext) -> some View {
-        switch context {
-        case .upcoming, .review, .insight, .recurringOverflow, .overdue,
-            .overdueOverflow:
-            EmptyView()
+    /// 44pt dismiss control for context cards; the visible disc stays 28pt.
+    private func contextDismissButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.secondary.opacity(0.1)))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                // Give the extra hit area back to layout so cards with an X
+                // stay the same height as cards without one.
+                .padding(-8)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss")
     }
 
     /// Recomputes the cached RecurringEngine results. Called once on
@@ -2452,10 +2366,13 @@ struct HomeView: View {
         var logged = 0
         for occurrence in occurrences {
             guard let rule = rulesByID[occurrence.ruleID] else { continue }
+            // Log the amount the user saw (and possibly edited) in the
+            // sheet, not the rule's configured amount.
             RecurringEngine.createTransaction(
                 rule: rule,
                 date: occurrence.dueDate,
-                in: context
+                in: context,
+                customAmount: occurrence.expectedAmount
             )
             // `lastGeneratedDate` means "last handled". Not advancing it here
             // would let `generateMissing` recreate this occurrence on the next
@@ -2498,19 +2415,8 @@ struct HomeView: View {
         )
     }
 
-    /// One-click log at the predicted amount. Used by the swipe-right action
-    /// so the user can log without opening the amount sheet.
-    private func quickLog(rule: RecurringRule, date: Date) {
-        let prediction =
-            cachedPredictions[rule.id]
-            ?? SmartAmountPredictor.predict(for: rule, on: date)
-        logUpcoming(rule: rule, date: date, customAmount: prediction.amount)
-    }
-
     private func confirmSkip(rule: RecurringRule, date: Date) {
-        confirmSkipRule = rule
-        confirmSkipDate = date
-        showingSkipConfirm = true
+        pendingSkip = SkipTarget(rule: rule, date: date)
     }
 
     private func skipUpcoming(rule: RecurringRule, date: Date) {
@@ -2610,17 +2516,15 @@ struct HomeView: View {
     private func contextTitle(for context: HomeContext) -> String {
         switch context {
         case .review(let count):
-            return count == 1
-                ? "1 expense to review" : "\(count) expenses to review"
+            return String(inflecting: "^[\(count) expense](inflect: true) to review")
         case .upcoming(let rule, _):
             return rule.name
         case .overdue(let rule, _):
             return rule.name
         case .recurringOverflow(let count):
-            return count == 1
-                ? "1 more recurring due" : "\(count) more recurring due"
+            return String(localized: "\(count) more recurring due")
         case .overdueOverflow(let count):
-            return count == 1 ? "1 more overdue" : "\(count) more overdue"
+            return String(localized: "\(count) more overdue")
         case .insight(let i):
             return i.title
         }
@@ -2686,7 +2590,7 @@ struct HomeView: View {
         if cal.isDateInToday(date) { return "Due today" }
         if cal.isDateInTomorrow(date) { return "Due tomorrow" }
         let days = cal.dateComponents([.day], from: .now, to: date).day ?? 0
-        if days <= 7 { return "Due in \(days) days" }
+        if days <= 7 { return String(inflecting: "Due in ^[\(days) day](inflect: true)") }
         return "Due \(date.formatted(.dateTime.day().month(.abbreviated)))"
     }
 
@@ -2695,7 +2599,7 @@ struct HomeView: View {
         if cal.isDateInYesterday(date) { return "Overdue · yesterday" }
         if cal.isDateInToday(date) { return "Overdue · earlier today" }
         let days = cal.dateComponents([.day], from: date, to: .now).day ?? 0
-        if days <= 7 { return "Overdue · \(days) days ago" }
+        if days <= 7 { return String(inflecting: "Overdue · ^[\(days) day](inflect: true) ago") }
         return
             "Overdue · \(date.formatted(.dateTime.day().month(.abbreviated)))"
     }
@@ -2827,130 +2731,27 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Legacy banners (kept for reference / future use)
-    //
-    // The standalone reviewBanner and upcomingSection are no longer
-    // wired into the body — replaced by the unified contextRow above.
-    // Kept defined so future flows (e.g. a dedicated Activity tab) can
-    // re-surface them without rebuilding from scratch.
-
-    private var upcomingSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            SectionHeader(
-                title: "Upcoming",
-                trailing: AnyView(
-                    SeeAllLink {
-                        Haptics.tap()
-                        showingRecurring = true
-                    }
-                )
-            )
-
-            VStack(spacing: 0) {
-                ForEach(
-                    Array(upcomingRecurring.enumerated()),
-                    id: \.element.rule.id
-                ) { idx, entry in
-                    Button {
-                        Haptics.tap()
-                        showingRecurring = true
-                    } label: {
-                        UpcomingRecurringRow(
-                            rule: entry.rule,
-                            dueDate: entry.date,
-                            currencyCode: currencyCode
-                        )
-                        .padding(.horizontal, Spacing.lg)
-                        .padding(.vertical, Spacing.sm + 2)
-                    }
-                    .buttonStyle(.plain)
-
-                    if idx < upcomingRecurring.count - 1 {
-                        Divider().padding(
-                            .leading,
-                            Spacing.lg + 38 + Spacing.md
-                        )
-                    }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.tulaCardSurface)
-            )
-        }
-    }
-
-    // MARK: - Review Banner
-
-    /// Compact callout above Recent when there are uncategorized expenses
-    /// pending triage. Subtle amber styling — it's a nudge, not an alarm.
-    private var reviewBanner: some View {
-        Button {
-            Haptics.tap()
-            navPath.append(HomeDestination.reviewQueue)
-        } label: {
-            HStack(spacing: Spacing.md) {
-                Image(systemName: "tag.slash")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.tulaBrandFallback)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Color.tulaBrandFallback.opacity(0.15),
-                        in: Circle()
-                    )
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(
-                        reviewCount == 1
-                            ? "1 expense to review"
-                            : "\(reviewCount) expenses to review"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    Text("Tap to categorize")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.tulaCardSurface)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
     // MARK: - Recent
 
     /// Recent expenses use a native `List` with `.scrollDisabled(true)` so we
     /// get real `.swipeActions` (same as AllExpensesView) while the list
-    /// behaves as a static block inside the parent scroll view. The fixed
-    /// height matches `rowHeight × count` so there's no internal scroll
-    /// area for the user to hit.
+    /// behaves as a static block inside the parent scroll view. Its height
+    /// is the sum of the rows' *measured* heights, so there's no internal
+    /// scroll area and nothing clips when rows grow with Dynamic Type.
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SectionHeader(
-                title: "Recent",
-                trailing: recentExpenses.isEmpty
-                    ? nil
-                    : AnyView(
-                        SeeAllLink {
-                            navPath.append(
-                                HomeDestination.allExpenses(
-                                    filter: nil,
-                                    searchFocused: false
-                                )
+            SectionHeader(title: "Recent") {
+                if !recentExpenses.isEmpty {
+                    SeeAllLink(sectionName: "recent expenses") {
+                        navPath.append(
+                            HomeDestination.allExpenses(
+                                filter: nil,
+                                searchFocused: false
                             )
-                        }
-                    )
-            )
+                        )
+                    }
+                }
+            }
 
             if recentExpenses.isEmpty {
                 emptyActivityState
@@ -2960,7 +2761,12 @@ struct HomeView: View {
         }
     }
 
-    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 70
+    /// Fallback until a row reports its measured height (first layout pass).
+    @ScaledMetric(relativeTo: .body) private var estimatedRowHeight: CGFloat = 70
+
+    private var recentListHeight: CGFloat {
+        recentExpenses.reduce(0) { $0 + (recentRowHeights[$1.id] ?? estimatedRowHeight) }
+    }
 
     private var recentList: some View {
         List {
@@ -2973,9 +2779,15 @@ struct HomeView: View {
                 } label: {
                     ExpenseRow(expense: expense)
                         .padding(.horizontal, Spacing.lg)
-                        .frame(height: rowHeight)
+                        // Old fixed 70pt row as a floor; grows with Dynamic Type.
+                        .frame(minHeight: estimatedRowHeight)
                 }
                 .buttonStyle(PressableScaleStyle(scale: 0.97))
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    recentRowHeights[expense.id] = height
+                }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 // Separator BELOW each row except the last. We must target
@@ -3011,30 +2823,12 @@ struct HomeView: View {
                 } preview: {
                     ExpenseContextPreview(expense: expense)
                 }
-                .confirmationDialog(
-                    "Delete this expense?",
-                    isPresented: Binding(
-                        get: { expenseToDelete?.id == expense.id },
-                        set: { if !$0 { expenseToDelete = nil } }
-                    ),
-                    titleVisibility: .visible
-                ) {
-                    Button("Delete", role: .destructive) {
-                        delete(expense)
-                        expenseToDelete = nil
-                    }
-                    Button("Cancel", role: .cancel) {
-                        expenseToDelete = nil
-                    }
-                } message: {
-                    Text("This action can't be undone.")
-                }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollDisabled(true)
-        .frame(height: CGFloat(recentExpenses.count) * rowHeight)  // now exact, no scale math
+        .frame(height: recentListHeight)
         .background(Color.tulaCardSurface)
         .clipShape(
             RoundedRectangle(
@@ -3044,6 +2838,27 @@ struct HomeView: View {
         )
         // Soft neutral elevation, matching the hero — cards float consistently.
         .shadow(color: .black.opacity(0.05), radius: 10, y: 4)
+        // One delete dialog for the whole list, driven by `expenseToDelete`,
+        // instead of one per row.
+        .confirmationDialog(
+            "Delete this expense?",
+            isPresented: Binding(
+                get: { expenseToDelete != nil },
+                set: { if !$0 { expenseToDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: expenseToDelete
+        ) { expense in
+            Button("Delete", role: .destructive) {
+                delete(expense)
+                expenseToDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                expenseToDelete = nil
+            }
+        } message: { _ in
+            Text("You can undo this from the confirmation for a few seconds.")
+        }
     }
 
     @State private var shareableImage: UIImage?
@@ -3096,7 +2911,7 @@ struct HomeView: View {
                 currencyCode: currencyCode
             )
         )
-        renderer.scale = UIScreen.main.scale
+        renderer.scale = displayScale
         if let image = renderer.uiImage {
             shareableImage = image
             showingShareSheet = true
@@ -3137,13 +2952,81 @@ struct HomeView: View {
         editingExpense = template
     }
 
+    /// Value snapshot of an expense taken before deletion so the toast's
+    /// Undo can rebuild it. Relationships (category, account, rule) are
+    /// kept by reference — they outlive the expense; line items are
+    /// cascade-deleted with it and so are copied by value.
+    private struct ExpenseSnapshot {
+        let amount: Double
+        let date: Date
+        let merchant: String?
+        let note: String?
+        let source: ExpenseSource
+        let rawInput: String?
+        let tax: Double?
+        let discount: Double?
+        let receiptImageData: Data?
+        let createdAt: Date
+        let category: Category?
+        let account: Account?
+        let recurringRule: RecurringRule?
+        let items: [(name: String, price: Double?)]
+
+        init(_ expense: Expense) {
+            amount = expense.amount
+            date = expense.date
+            merchant = expense.merchant
+            note = expense.note
+            source = expense.source
+            rawInput = expense.rawInput
+            tax = expense.tax
+            discount = expense.discount
+            receiptImageData = expense.receiptImageData
+            createdAt = expense.createdAt
+            category = expense.category
+            account = expense.account
+            recurringRule = expense.recurringRule
+            items = expense.items.map { ($0.name, $0.price) }
+        }
+
+        func restore(in context: ModelContext) {
+            let expense = Expense(
+                amount: amount,
+                date: date,
+                merchant: merchant,
+                note: note,
+                source: source,
+                category: category,
+                account: account
+            )
+            expense.rawInput = rawInput
+            expense.tax = tax
+            expense.discount = discount
+            expense.receiptImageData = receiptImageData
+            expense.createdAt = createdAt
+            expense.recurringRule = recurringRule
+            context.insert(expense)
+            expense.items = items.map { LineItem(name: $0.name, price: $0.price) }
+            context.safeSave()
+        }
+    }
+
+    /// Deletes with Undo. Save/duplicate already offer Undo via the toast;
+    /// delete — the one destructive action — previously did not.
     private func delete(_ expense: Expense) {
         Haptics.warning()
+        let snapshot = ExpenseSnapshot(expense)
+        let modelCtx = context
         context.delete(expense)
         context.safeSave()
         WidgetRefresh.refresh(using: context)
         NotificationManager.refreshDailyReminder(using: context)
-        showToast("Deleted")
+        showToast("Deleted") {
+            snapshot.restore(in: modelCtx)
+            WidgetRefresh.refresh(using: modelCtx)
+            NotificationManager.refreshDailyReminder(using: modelCtx)
+            Haptics.success()
+        }
     }
 
     /// Contextual nudge for brand-new users. Points to the Quick Log bar
@@ -3154,6 +3037,7 @@ struct HomeView: View {
             Image(systemName: "arrow.up")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Color.tulaBrandFallback)
+                .accessibilityHidden(true)
             Text("Type something like \"350 lunch\" above")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -3172,6 +3056,7 @@ struct HomeView: View {
                     Color.tulaBrandFallback
                 )
             }
+            .accessibilityHidden(true)
             VStack(spacing: Spacing.xs) {
                 Text("Nothing logged yet").font(.subheadline.weight(.semibold))
                 Text("Use the + button or Quick Log above")
@@ -3187,77 +3072,6 @@ struct HomeView: View {
             )
             .fill(Color.tulaCardSurface)
         )
-    }
-}
-
-// MARK: - Upcoming Recurring Row
-
-/// One row in Home's "Upcoming" section. Compact tile showing the rule's
-/// icon, name, and the relative due-date string. Amount on the right.
-private struct UpcomingRecurringRow: View {
-    let rule: RecurringRule
-    let dueDate: Date
-    let currencyCode: String
-
-    private var color: Color {
-        if rule.kind == .expense, let cat = rule.category {
-            return Color(hex: cat.colorHex)
-        }
-        return Color.tulaBrandFallback
-    }
-
-    private var iconKey: String {
-        switch rule.kind {
-        case .expense:
-            return rule.category?.iconKey ?? "arrow.triangle.2.circlepath"
-        case .transfer: return "arrow.left.arrow.right"
-        case .cardPayment: return "creditcard"
-        }
-    }
-
-    private var relativeDue: String {
-        let cal = Calendar.current
-        if cal.isDateInToday(dueDate) { return "Today" }
-        if cal.isDateInTomorrow(dueDate) { return "Tomorrow" }
-        let days =
-            cal.dateComponents(
-                [.day],
-                from: cal.startOfDay(for: .now),
-                to: cal.startOfDay(for: dueDate)
-            ).day ?? 0
-        if days <= 7 { return "In \(days) days" }
-        return dueDate.formatted(.dateTime.day().month(.abbreviated))
-    }
-
-    var body: some View {
-        HStack(spacing: Spacing.md) {
-            ZStack {
-                Circle()
-                    .fill(color.opacity(0.18))
-                    .frame(width: 38, height: 38)
-                Image(systemName: iconKey)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(color)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(rule.name)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text("\(relativeDue) · \(rule.cadenceLabel)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: Spacing.xs)
-
-            Text(Currency.format(rule.amount, code: currencyCode))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-        }
     }
 }
 
@@ -3282,6 +3096,18 @@ private struct UpcomingRecurringRow: View {
 ///   commit boundary tactically.
 /// - Haptic feedback fires once when the drag crosses the threshold,
 ///   giving a tactile "this will commit if released" cue.
+///
+/// **Accessibility:** the row is a button (double-tap = `onTap`) and both
+/// swipe actions are exposed as named custom actions, so VoiceOver and
+/// Switch Control users can Log/Skip without performing the drag.
+/// One sentence of context for the hero total, plus the symbol and tint
+/// that lead it.
+private struct HeroInsight {
+    let text: String
+    let symbol: String
+    let tint: Color
+}
+
 private struct SwipeableContextRow<Content: View>: View {
     let leadingLabel: String
     let leadingIcon: String
@@ -3319,6 +3145,9 @@ private struct SwipeableContextRow<Content: View>: View {
                         label: leadingLabel,
                         icon: leadingIcon,
                         color: leadingColor,
+                        // Leading colour is the brand fill → theme-aware
+                        // foreground; trailing is a neutral grey → white.
+                        foreground: Color.onBrand,
                         alignment: .leading
                     )
                     .opacity(offset > 1 ? 1 : 0)
@@ -3329,16 +3158,23 @@ private struct SwipeableContextRow<Content: View>: View {
                         label: trailingLabel,
                         icon: trailingIcon,
                         color: trailingColor,
+                        foreground: .white,
                         alignment: .trailing
                     )
                     .opacity(offset < -1 ? 1 : 0)
                 }
+                .accessibilityHidden(true)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
             .gesture(swipeGesture)
             .onTapGesture {
                 onTap()
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Double tap to log. Swipe up or down for more actions.")
+            .accessibilityAction(named: Text(leadingLabel)) { leadingAction() }
+            .accessibilityAction(named: Text(trailingLabel)) { trailingAction() }
     }
 
     private var swipeGesture: some Gesture {
@@ -3390,6 +3226,7 @@ private struct SwipeableContextRow<Content: View>: View {
         label: String,
         icon: String,
         color: Color,
+        foreground: Color,
         alignment: Alignment
     ) -> some View {
         HStack(spacing: 8) {
@@ -3397,10 +3234,10 @@ private struct SwipeableContextRow<Content: View>: View {
 
             Image(systemName: icon)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(foreground)
             Text(label)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(foreground)
 
             if alignment == .leading { Spacer(minLength: 0) }
         }
@@ -3411,7 +3248,7 @@ private struct SwipeableContextRow<Content: View>: View {
         .frame(width: 130)
         .frame(maxHeight: .infinity, alignment: .center)
         .background(color)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
     }
 }
 
@@ -3429,6 +3266,8 @@ private struct LogAmountSheetView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var amountValue: Double
+    /// Hero amount size, scaled with Dynamic Type relative to `.largeTitle`.
+    @ScaledMetric(relativeTo: .largeTitle) private var heroFontSize: CGFloat = 48
 
     init(
         item: LogConfirmationItem,
@@ -3490,7 +3329,7 @@ private struct LogAmountSheetView: View {
                 value: $amountValue,
                 currencyCode: currencyCode,
                 placeholder: Currency.format(0, code: currencyCode),
-                font: .system(size: 48, weight: .bold, design: .rounded),
+                font: .system(size: heroFontSize, weight: .bold, design: .rounded),
                 alignment: .center
             )
             .frame(maxWidth: .infinity)
@@ -3559,7 +3398,7 @@ private struct LogAmountSheetView: View {
             )
         }
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous)
                 .fill(Color(.secondarySystemGroupedBackground))
         )
         .padding(.horizontal, 16)
@@ -3647,6 +3486,27 @@ private struct CardSlideEffect: GeometryEffect {
     }
 }
 
+/// Staggered entrance for Home sections: slide up + fade once `appeared`
+/// flips. Reads Reduce Motion live — with it on, the slide is dropped and
+/// the content simply crossfades in.
+private struct EntranceReveal: ViewModifier {
+    let appeared: Bool
+    let delay: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: appeared || reduceMotion ? 0 : 16)
+            .opacity(appeared ? 1 : 0)
+            .animation(
+                reduceMotion
+                    ? .easeInOut(duration: 0.2)
+                    : AppAnimation.gentle.delay(delay),
+                value: appeared
+            )
+    }
+}
+
 extension View {
     func hideKeyboard() {
         UIApplication.shared.sendAction(
@@ -3676,18 +3536,27 @@ private struct Toast: View {
     var onUndo: (() -> Void)?
     var body: some View {
         HStack(spacing: Spacing.sm) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityHidden(true)
             Text(message).font(.subheadline.weight(.medium))
             if onUndo != nil {
                 Text("·")
                     .font(.subheadline)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Button {
                     onUndo?()
                 } label: {
                     Text("Undo")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.tulaBrandFallback)
+                        // 44pt hit target that doesn't inflate the toast:
+                        // pad out, claim the area, then give the space back.
+                        .padding(.vertical, 12)
+                        .frame(minWidth: 44)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, -12)
                 }
                 .buttonStyle(.plain)
             }
@@ -3725,6 +3594,7 @@ private struct QuickLogBar: View {
 
     @State private var input: String = ""
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Inline corrections applied to the live single-expense preview without
     /// retyping. Cleared whenever the field is cleared/submitted.
     @State private var categoryOverride: Category?
@@ -3790,7 +3660,7 @@ private struct QuickLogBar: View {
                     .transition(.scale(scale: 0.95).combined(with: .opacity))
             }
         }
-        .animation(AppAnimation.bouncy, value: showPreview)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : AppAnimation.bouncy, value: showPreview)
         // Re-parse only after typing pauses — keeps the field responsive.
         .onChange(of: input) { _, newValue in
             scheduleParse(for: newValue)
@@ -3859,19 +3729,31 @@ private struct QuickLogBar: View {
             x: 0,
             y: 0
         )
-        .scaleEffect(aiActive ? glowPulse : 1.0)
-        .onAppear {
-            // Drive the breathing pulse with a repeating animation
-            // that ticks the scale and shadow alpha between two values.
-            // .easeInOut with autoreverses makes it feel like a slow
-            // exhale rather than a heartbeat — calm, not anxious.
-            withAnimation(
-                .easeInOut(duration: 1.3).repeatForever(autoreverses: true)
-            ) {
+        .scaleEffect(aiActive && !reduceMotion ? glowPulse : 1.0)
+        // The breathing loop runs only while AI is actually active (and
+        // Reduce Motion is off) — not forever from `onAppear`.
+        .onChange(of: aiActive, initial: true) { _, active in
+            updateGlowPulse(active: active)
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            updateGlowPulse(active: aiActive)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: aiActive)
+    }
+
+    /// Starts or stops the breathing pulse. `.easeInOut` with autoreverses
+    /// makes it feel like a slow exhale rather than a heartbeat — calm, not
+    /// anxious. Idle (or Reduce Motion) settles the scale back to 1.0.
+    private func updateGlowPulse(active: Bool) {
+        if active && !reduceMotion {
+            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) {
                 glowPulse = 1.012
             }
+        } else {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                glowPulse = 1.0
+            }
         }
-        .animation(.easeInOut(duration: 0.35), value: aiActive)
     }
 
     /// True when Foundation Models is enriching a submitted expense.
@@ -3919,7 +3801,9 @@ private struct QuickLogBar: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.body)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .transition(.opacity)
@@ -3950,9 +3834,13 @@ private struct QuickLogBar: View {
 
                 Image(systemName: trailingIconName)
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(.white)
+                    // Brand fill → theme-aware foreground; the grey
+                    // "disabled" fill keeps white.
+                    .foregroundStyle(trailingDisabled ? Color.white : Color.onBrand)
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: validDrafts.count)
+                    // Value-triggered bounce; freezing the value under
+                    // Reduce Motion stops it firing.
+                    .symbolEffect(.bounce, value: reduceMotion ? 0 : validDrafts.count)
             }
         }
         .buttonStyle(PressableScaleStyle(scale: 0.92))
@@ -4105,9 +3993,10 @@ private struct QuickLogBar: View {
         return HStack(spacing: 5) {
             Image(systemName: icon).font(.caption2.weight(.semibold))
             Text(text).font(.caption.weight(.semibold)).lineLimit(1)
-            Image(systemName: "chevron.down").font(
-                .system(size: 8, weight: .bold)
-            ).opacity(0.5)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .opacity(0.6)
+                .accessibilityHidden(true)
         }
         .foregroundStyle(color)
         .padding(.horizontal, 10)
@@ -4119,11 +4008,14 @@ private struct QuickLogBar: View {
         Button(action: submit) {
             HStack(spacing: 5) {
                 Text("Save").font(.subheadline.weight(.bold))
-                Image(systemName: "arrow.up").font(.caption2.weight(.bold))
+                Image(systemName: "arrow.up")
+                    .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.onBrand)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
+            .frame(minHeight: 44)
             .background(Capsule().fill(Color.tulaBrandFallback))
         }
         .buttonStyle(PressableScaleStyle(scale: 0.96))
@@ -4142,7 +4034,7 @@ private struct QuickLogBar: View {
                     .foregroundStyle(Color.tulaBrandFallback)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(validDrafts.count) expenses")
+                Text("^[\(validDrafts.count) expense](inflect: true)")
                     .font(.subheadline.weight(.bold))
                 Text(
                     Currency.format(
@@ -4213,16 +4105,24 @@ private struct SpendingCardView: View {
     let expense: Expense
     let currencyCode: String
 
+    /// The card is tinted with the category's user-chosen colour, which
+    /// may be light; pick the foreground by luminance instead of assuming
+    /// white.
+    private var cardColor: Color {
+        Color(hex: expense.category?.colorHex ?? "#B45309")
+    }
+    private var foreground: Color { cardColor.contrastingForeground }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 if let cat = expense.category {
                     Image(systemName: cat.iconKey)
                         .font(.title3.weight(.medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(foreground)
                         .frame(width: 40, height: 40)
                         .background(
-                            Color(hex: cat.colorHex).opacity(0.9),
+                            foreground.opacity(0.18),
                             in: Circle()
                         )
                 }
@@ -4233,42 +4133,37 @@ private struct SpendingCardView: View {
                     )
                 )
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(foreground.opacity(0.8))
             }
 
             Text(Currency.format(expense.amount, code: currencyCode))
                 .font(.system(size: 36, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(foreground)
 
             if let merchant = expense.merchant, !merchant.isEmpty {
                 Text(merchant)
                     .font(.headline)
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(foreground.opacity(0.9))
             }
 
             if let cat = expense.category {
                 Text(cat.name)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(foreground.opacity(0.8))
             }
 
             HStack {
                 Spacer()
                 Text("तुला")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(foreground.opacity(0.5))
             }
         }
         .padding(24)
         .frame(width: 320)
         .background(
             LinearGradient(
-                colors: [
-                    Color(hex: expense.category?.colorHex ?? "#D97706"),
-                    Color(hex: expense.category?.colorHex ?? "#D97706").opacity(
-                        0.7
-                    ),
-                ],
+                colors: [cardColor, cardColor.opacity(0.7)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -4402,7 +4297,7 @@ private struct MerchantRuleConfirmSheet: View {
                 }
             }
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
                     .fill(Color.tulaCardSurface)
             )
             .padding(.horizontal, Spacing.xl)
@@ -4423,11 +4318,13 @@ private struct MerchantRuleConfirmSheet: View {
                         .background(
                             categoryColor,
                             in: RoundedRectangle(
-                                cornerRadius: 14,
+                                cornerRadius: CornerRadius.medium,
                                 style: .continuous
                             )
                         )
-                        .foregroundStyle(.white)
+                        // User-chosen category colour: pick the text colour
+                        // by luminance rather than assuming white.
+                        .foregroundStyle(categoryColor.contrastingForeground)
                 }
 
                 Button {

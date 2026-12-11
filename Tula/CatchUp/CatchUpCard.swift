@@ -6,9 +6,9 @@ import SwiftUI
 /// `Insight`. Both alternatives were rejected deliberately:
 /// `HomeView.otherContexts` renders only `insights.first`, so an
 /// `Insight`-modelled catch-up card would suppress every other insight; and a
-/// new `HomeContext` case falls through `measuredCardHeight`'s `default`
-/// branch and clips at 64pt. Styling still matches `contextRowBody` so the
-/// card reads as part of the same family.
+/// new `HomeContext` case would be folded into the collapsible context stack,
+/// where it would be hidden behind the top card. Styling still matches
+/// `contextRowBody` so the card reads as part of the same family.
 struct CatchUpCard: View {
 
     let state: CatchUpState
@@ -21,8 +21,10 @@ struct CatchUpCard: View {
     /// Width reserved on the trailing edge for the dismiss control. The
     /// dismiss button is a sibling of the main button, not nested inside its
     /// label — a `Button` inside another `Button`'s label does not reliably
-    /// receive taps.
-    private let dismissSlot: CGFloat = 34
+    /// receive taps. 44pt is the HIG minimum touch target.
+    private let dismissSlot: CGFloat = 44
+
+    @ScaledMetric(relativeTo: .subheadline) private var iconDiscSize: CGFloat = 38
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -32,7 +34,7 @@ struct CatchUpCard: View {
             .buttonStyle(PressableScaleStyle(scale: 0.98))
 
             dismissButton
-                .padding(.trailing, Spacing.sm)
+                .padding(.trailing, Spacing.xs)
         }
         .shadow(color: Color(.label).opacity(0.06), radius: 4, y: 2)
     }
@@ -45,12 +47,13 @@ struct CatchUpCard: View {
                 Text(state.headline)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
 
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .multilineTextAlignment(.leading)
             }
 
@@ -58,19 +61,21 @@ struct CatchUpCard: View {
 
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         }
         .padding(.leading, Spacing.md)
-        .padding(.trailing, dismissSlot + Spacing.sm)
+        .padding(.trailing, dismissSlot + Spacing.xs)
         .padding(.vertical, Spacing.md)
         .frame(minHeight: 64, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
                 .fill(Color.tulaCardSurface)
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(state.headline)
+        .accessibilityValue(subtitle)
         .accessibilityHint("Double tap to catch up on missed days")
     }
 
@@ -81,7 +86,7 @@ struct CatchUpCard: View {
         } label: {
             Image(systemName: "xmark")
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .frame(width: dismissSlot, height: dismissSlot)
                 .contentShape(Rectangle())
         }
@@ -93,11 +98,12 @@ struct CatchUpCard: View {
         ZStack {
             Circle()
                 .fill(accent.opacity(0.15))
-                .frame(width: 38, height: 38)
+                .frame(width: iconDiscSize, height: iconDiscSize)
             Image(systemName: "clock.arrow.circlepath")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(accent)
         }
+        .accessibilityHidden(true)
     }
 
     /// Neutral and specific. No loss framing — guilt drives avoidance, which
@@ -108,9 +114,9 @@ struct CatchUpCard: View {
         // frame it as recoverable rather than as already lost.
         if streak >= 3, state.unloggedCount > 0 {
             return base.isEmpty
-                ? "Fill them in to keep your \(streak)-day streak."
-                : base + " · keeps your \(streak)-day streak"
+                ? String(localized: "Fill them in to keep your \(streak)-day streak.")
+                : String(localized: "\(base) · keeps your \(streak)-day streak")
         }
-        return base.isEmpty ? "Tap to catch up." : base
+        return base.isEmpty ? String(localized: "Tap to catch up.") : base
     }
 }

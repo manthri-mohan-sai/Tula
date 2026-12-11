@@ -13,7 +13,9 @@ struct PendingOccurrence: Identifiable, Equatable {
     let ruleID: UUID
     let ruleName: String
     let dueDate: Date
-    let expectedAmount: Double
+    /// Predicted amount; the catch-up sheet lets the user correct it before
+    /// confirming, and the corrected value is what gets logged.
+    var expectedAmount: Double
     let isBill: Bool
 
     var id: String { "\(ruleID.uuidString)_\(Int(dueDate.timeIntervalSince1970))" }

@@ -11,12 +11,19 @@ import PhotosUI
 /// path for "take a photo right now."
 ///
 /// Calls `onPick` with the chosen image, or nil if the user cancelled.
-/// Caller is expected to dismiss the sheet after invocation by setting
-/// the bound state to nil — we don't manage the sheet's lifecycle here.
+/// The picker never dismisses itself: it is the root of a SwiftUI
+/// sheet / fullScreenCover, so the caller flips the presenting state in
+/// `onPick` and SwiftUI tears the picker down. (Dismissing from UIKit as
+/// well made the two dismissals race and let the closing tap bleed into
+/// the toolbar beneath.)
 struct ReceiptPicker: UIViewControllerRepresentable {
 
     let source: AddExpenseView.ReceiptSource
     let onPick: (UIImage?) -> Void
+    /// Called (on the main actor, before the picker appears) when the
+    /// camera was requested but isn't available on this device, so the
+    /// host can tell the user why the photo library opened instead.
+    var onCameraUnavailable: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onPick: onPick)
@@ -36,6 +43,7 @@ struct ReceiptPicker: UIViewControllerRepresentable {
                 picker.allowsEditing = false
                 return picker
             }
+            onCameraUnavailable?()
             return libraryPicker(coordinator: context.coordinator)
         case .library:
             return libraryPicker(coordinator: context.coordinator)
@@ -81,16 +89,11 @@ struct ReceiptPicker: UIViewControllerRepresentable {
         // MARK: UIImagePickerController (camera path)
 
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey : Any]) {
-            let image = info[.originalImage] as? UIImage
-            picker.dismiss(animated: true) { [weak self] in
-                self?.onPick(image)
-            }
+            onPick(info[.originalImage] as? UIImage)
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            picker.dismiss(animated: true) { [weak self] in
-                self?.onPick(nil)
-            }
+            onPick(nil)
         }
 
         // MARK: PHPickerViewController (library path)
@@ -99,28 +102,23 @@ struct ReceiptPicker: UIViewControllerRepresentable {
         // first (works for standard JPEG/PNG and `.compatible`-mode HEIC),
         // fall back to `loadDataRepresentation` for anything else.
         //
-        // **Dismissal**: load BEFORE dismissing — PHPicker's itemProvider
+        // **Dismissal**: load BEFORE reporting — PHPicker's itemProvider
         // is backed by the picker's internal photo storage and gets
-        // invalidated on dismissal. Dismissing first silently breaks
-        // image loading.
+        // invalidated once the host dismisses the sheet in `onPick`.
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            // User tapped Cancel — empty results, dismiss + propagate nil.
+            // User tapped Cancel — empty results, propagate nil.
             guard let provider = results.first?.itemProvider else {
-                picker.dismiss(animated: true) { [weak self] in
-                    self?.onPick(nil)
-                }
+                onPick(nil)
                 return
             }
 
             // Strategy 1: standard UIImage load. Works for the vast
             // majority of photos.
             if provider.canLoadObject(ofClass: UIImage.self) {
-                provider.loadObject(ofClass: UIImage.self) { [weak self, weak picker] object, _ in
+                provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
                     let image = object as? UIImage
                     DispatchQueue.main.async {
-                        picker?.dismiss(animated: true) {
-                            self?.onPick(image)
-                        }
+                        self?.onPick(image)
                     }
                 }
                 return
@@ -131,12 +129,10 @@ struct ReceiptPicker: UIViewControllerRepresentable {
             // through the provider but ARE decodable via UIImage(data:).
             // Try the public.image type which covers most formats.
             let typeID = provider.registeredTypeIdentifiers.first ?? "public.image"
-            provider.loadDataRepresentation(forTypeIdentifier: typeID) { [weak self, weak picker] data, _ in
+            provider.loadDataRepresentation(forTypeIdentifier: typeID) { [weak self] data, _ in
                 let image = data.flatMap { UIImage(data: $0) }
                 DispatchQueue.main.async {
-                    picker?.dismiss(animated: true) {
-                        self?.onPick(image)
-                    }
+                    self?.onPick(image)
                 }
             }
         }

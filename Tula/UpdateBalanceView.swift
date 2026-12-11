@@ -12,6 +12,7 @@ struct UpdateBalanceView: View {
     @Bindable var account: Account
     @State private var targetValue: Double
     @FocusState private var fieldFocused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var amountFontSize: CGFloat = 44
 
     init(account: Account) {
         self.account = account
@@ -65,7 +66,7 @@ struct UpdateBalanceView: View {
                             value: $targetValue,
                             currencyCode: currencyCode,
                             placeholder: "0",
-                            font: .system(size: 44, weight: .bold, design: .rounded),
+                            font: .system(size: amountFontSize, weight: .bold, design: .rounded),
                             alignment: .center
                         )
                         .focused($fieldFocused)
@@ -73,10 +74,16 @@ struct UpdateBalanceView: View {
                     }
 
                     if abs(difference) >= 0.01 {
-                        Text("This sets it to \(balanceDescription(targetValue)).")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                            Image(systemName: difference > 0 ? "arrow.up.right" : "arrow.down.right")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(difference > 0 ? .orange : .green)
+                                .accessibilityHidden(true)
+                            Text("This sets it to \(balanceDescription(targetValue)) — \(difference > 0 ? "up" : "down") by \(Currency.format(abs(difference), code: currencyCode)).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
                     } else {
                         Text("Already matches — nothing to adjust.")
                             .font(.caption)
@@ -98,10 +105,9 @@ struct UpdateBalanceView: View {
                         .disabled(abs(difference) < 0.01)
                 }
             }
-            .onAppear {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    fieldFocused = true
-                }
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                fieldFocused = true
             }
         }
     }

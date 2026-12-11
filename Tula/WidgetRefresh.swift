@@ -14,6 +14,13 @@ import WidgetKit
 /// so it never needs to import RecurringEngine.
 enum WidgetRefresh {
 
+    /// Runtime hook the main app installs at launch to mirror every
+    /// snapshot refresh to the paired Apple Watch (`WatchSyncManager`).
+    /// A closure rather than a direct call because WatchConnectivity is
+    /// unavailable to the share extension, which also compiles this file.
+    /// Nil there, so the extension's refreshes simply skip the watch.
+    static var onRefresh: ((ModelContext) -> Void)?
+
     /// Rebuilds the widget snapshot from current data and writes it to the
     /// App Group. Cheap enough to call after every save — ~milliseconds
     /// for typical expense counts. Triggers a WidgetCenter reload at the
@@ -184,5 +191,6 @@ enum WidgetRefresh {
 
         WidgetStorage.write(snapshot)
         WidgetCenter.shared.reloadAllTimelines()
+        onRefresh?(context)
     }
 }

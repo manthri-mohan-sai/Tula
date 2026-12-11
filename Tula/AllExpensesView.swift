@@ -10,7 +10,7 @@ import SwiftData
 /// Opened from Home → "See all".
 struct AllExpensesView: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
     @Query(sort: \Category.sortOrder) private var allCategories: [Category]
     @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
@@ -52,24 +52,6 @@ struct AllExpensesView: View {
 
     // MARK: - Filtering & Grouping
 
-    /// Combined search + filter pipeline. Filter clauses are ANDed; search
-    /// is the final fuzzy pass over what filters left behind.
-    private var filtered: [Expense] {
-        let afterFilters = allExpenses.filter { filter.matches($0) }
-        let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !trimmed.isEmpty else { return afterFilters }
-        return afterFilters.filter { expense in
-            if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: trimmed) { return true }
-            if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: trimmed) { return true }
-            if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: trimmed) { return true }
-            if let a = expense.account?.name.lowercased(), FuzzyMatcher.searchContains(a, query: trimmed) { return true }
-            if let queryAmount = Double(trimmed), abs(expense.amount - queryAmount) < 0.01 {
-                return true
-            }
-            return false
-        }
-    }
-
     private struct DaySection: Identifiable {
         let id: Date
         let label: String
@@ -77,21 +59,53 @@ struct AllExpensesView: View {
         let total: Double
     }
 
-    private var sections: [DaySection] {
+    /// Everything the body needs, derived in a single pass. Built once per
+    /// render (see `body`) rather than recomputed by each of the several
+    /// call sites that used to read `filtered` / `sections` / `grandTotal`.
+    private struct Snapshot {
+        let filtered: [Expense]
+        let sections: [DaySection]
+        let grandTotal: Double
+        var isEmpty: Bool { filtered.isEmpty }
+    }
+
+    /// Combined search + filter pipeline. Filter clauses are ANDed; search
+    /// is the final fuzzy pass over what filters left behind.
+    private func applyFilters() -> [Expense] {
+        let afterFilters = allExpenses.filter { filter.matches($0) }
+        let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !trimmed.isEmpty else { return afterFilters }
+        let queryAmount = Double(trimmed)
+        return afterFilters.filter { expense in
+            if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: trimmed) { return true }
+            if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: trimmed) { return true }
+            if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: trimmed) { return true }
+            if let a = expense.account?.name.lowercased(), FuzzyMatcher.searchContains(a, query: trimmed) { return true }
+            if let queryAmount, abs(expense.amount - queryAmount) < 0.01 {
+                return true
+            }
+            return false
+        }
+    }
+
+    private func makeSnapshot() -> Snapshot {
+        let filtered = applyFilters()
+        let grandTotal = filtered.reduce(0) { $0 + $1.amount }
         let cal = Calendar.current
+        let sections: [DaySection]
 
         // For amount-based sorts, flatten into a single section
         switch sortOrder {
         case .amountHighest:
             let sorted = filtered.sorted { $0.amount > $1.amount }
-            return sorted.isEmpty ? [] : [DaySection(id: .distantPast, label: "By Amount", expenses: sorted, total: grandTotal)]
+            sections = sorted.isEmpty ? [] : [DaySection(id: .distantPast, label: "By Amount", expenses: sorted, total: grandTotal)]
         case .amountLowest:
             let sorted = filtered.sorted { $0.amount < $1.amount }
-            return sorted.isEmpty ? [] : [DaySection(id: .distantPast, label: "By Amount", expenses: sorted, total: grandTotal)]
+            sections = sorted.isEmpty ? [] : [DaySection(id: .distantPast, label: "By Amount", expenses: sorted, total: grandTotal)]
         case .dateNewest, .dateOldest:
             let dateAscending = sortOrder == .dateOldest
             let groupedByDay = Dictionary(grouping: filtered) { cal.startOfDay(for: $0.date) }
-            return groupedByDay.keys.sorted(by: dateAscending ? (<) : (>)).map { day in
+            sections = groupedByDay.keys.sorted(by: dateAscending ? (<) : (>)).map { day in
                 let dayExpenses = (groupedByDay[day] ?? []).sorted {
                     dateAscending ? $0.date < $1.date : $0.date > $1.date
                 }
@@ -111,10 +125,7 @@ struct AllExpensesView: View {
                 )
             }
         }
-    }
-
-    private var grandTotal: Double {
-        filtered.reduce(0) { $0 + $1.amount }
+        return Snapshot(filtered: filtered, sections: sections, grandTotal: grandTotal)
     }
 
     // MARK: - Body
@@ -126,6 +137,7 @@ struct AllExpensesView: View {
     // blank "destination" page when navigated to as a push.
 
     var body: some View {
+        let snapshot = makeSnapshot()
         VStack(spacing: 0) {
             // Active filter chips — only visible when filters are set.
             // Sits above the list to make it obvious what's narrowing
@@ -136,7 +148,9 @@ struct AllExpensesView: View {
             if filter.hasAnyFilter {
                 ActiveFilterChipBar(
                     filter: $filter,
-                    currencyCode: currencyCode
+                    currencyCode: currencyCode,
+                    allCategories: allCategories,
+                    allAccounts: allAccounts
                 )
                 .padding(.horizontal, Spacing.lg)
                 .padding(.top, Spacing.sm)
@@ -145,16 +159,16 @@ struct AllExpensesView: View {
             }
 
             Group {
-                if filtered.isEmpty {
+                if snapshot.isEmpty {
                     emptyState
                         .frame(maxHeight: .infinity)
                         .background(Color(uiColor: .systemGroupedBackground))
                 } else {
-                    expensesList
+                    expensesList(snapshot.sections)
                 }
             }
         }
-        .animation(.snappy(duration: 0.25), value: filter.hasAnyFilter)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: filter.hasAnyFilter)
         .background {
             VStack(spacing: 0) {
                 LinearGradient(
@@ -168,7 +182,7 @@ struct AllExpensesView: View {
             .ignoresSafeArea()
         }
         .navigationTitle("Activity")
-        .tulaNavigationSubtitle(subtitleText)
+        .tulaNavigationSubtitle(subtitleText(for: snapshot))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: $searchText,
@@ -176,12 +190,10 @@ struct AllExpensesView: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: "Search by merchant, category, amount"
         )
-        .onAppear {
-            if startSearchFocused {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    isSearchPresented = true
-                }
-            }
+        .task {
+            guard startSearchFocused else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            isSearchPresented = true
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -221,14 +233,7 @@ struct AllExpensesView: View {
                 }
                 .tint(.primary)
                 .accessibilityLabel("Sort")
-            }
-            // "Done" only when presented as a sheet (dismiss is meaningful);
-            // when pushed, the default back chevron handles return.
-            if showsDoneButton {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                }
+                .accessibilityValue(sortOrder.rawValue)
             }
         }
         .sensoryFeedback(.impact(flexibility: .solid, intensity: 0.6), trigger: editingExpense)
@@ -242,20 +247,35 @@ struct AllExpensesView: View {
                 accounts: allAccounts.filter { !$0.isArchived }
             )
         }
-    }
-
-    /// Whether to render the "Done" toolbar button. Always false — all
-    /// callers now push this view onto an existing NavigationStack, so
-    /// the back chevron handles return navigation.
-    private var showsDoneButton: Bool {
-        false
+        // One dialog for the whole list, driven by the optional item —
+        // rather than one `confirmationDialog` modifier per row.
+        .confirmationDialog(
+            "Delete this expense?",
+            isPresented: Binding(
+                get: { expenseToDelete != nil },
+                set: { if !$0 { expenseToDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: expenseToDelete
+        ) { expense in
+            Button("Delete", role: .destructive) {
+                delete(expense)
+                expenseToDelete = nil
+            }
+            Button("Cancel", role: .cancel) {
+                expenseToDelete = nil
+            }
+        } message: { _ in
+            Text("This action can't be undone.")
+        }
     }
 
     /// Subtitle showing transaction count + grand total.
-    private var subtitleText: String {
-        guard !filtered.isEmpty else { return "" }
-        let unit = filtered.count == 1 ? "transaction" : "transactions"
-        return "\(filtered.count) \(unit) · \(Currency.format(grandTotal, code: currencyCode))"
+    private func subtitleText(for snapshot: Snapshot) -> String {
+        guard !snapshot.isEmpty else { return "" }
+        let count = snapshot.filtered.count
+        let countText = String(AttributedString(localized: "^[\(count) transaction](inflect: true)").characters)
+        return "\(countText) · \(Currency.format(snapshot.grandTotal, code: currencyCode))"
     }
 
     // MARK: - List
@@ -263,7 +283,7 @@ struct AllExpensesView: View {
     /// Native iOS grouped list. Each day becomes a Section with a header
     /// showing the day label + the day's total. Rows have proper swipe
     /// actions that respect the section's rounded corners.
-    private var expensesList: some View {
+    private func expensesList(_ sections: [DaySection]) -> some View {
         List {
             ForEach(sections) { section in
                 Section {
@@ -314,38 +334,9 @@ struct AllExpensesView: View {
                         } preview: {
                             ExpenseContextPreview(expense: expense)
                         }
-                        .confirmationDialog(
-                            "Delete this expense?",
-                            isPresented: Binding(
-                                get: { expenseToDelete?.id == expense.id },
-                                set: { if !$0 { expenseToDelete = nil } }
-                            ),
-                            titleVisibility: .visible
-                        ) {
-                            Button("Delete", role: .destructive) {
-                                delete(expense)
-                                expenseToDelete = nil
-                            }
-                            Button("Cancel", role: .cancel) {
-                                expenseToDelete = nil
-                            }
-                        } message: {
-                            Text("This action can't be undone.")
-                        }
                     }
                 } header: {
-                    HStack {
-                        Text(section.label)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                            .tracking(0.5)
-                        Spacer()
-                        Text(Currency.format(section.total, code: currencyCode))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
+                    sectionHeader(section)
                 }
             }
         }
@@ -353,6 +344,33 @@ struct AllExpensesView: View {
         .listSectionSpacing(.compact)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
+    }
+
+    /// Day label + day total. Side by side when it fits, stacked at larger
+    /// Dynamic Type sizes so neither value truncates.
+    private func sectionHeader(_ section: DaySection) -> some View {
+        let label = Text(section.label)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(.uppercase)
+            .tracking(0.5)
+        let total = Text(Currency.format(section.total, code: currencyCode))
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        return ViewThatFits(in: .horizontal) {
+            HStack {
+                label
+                Spacer()
+                total
+            }
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                label
+                total
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - Actions

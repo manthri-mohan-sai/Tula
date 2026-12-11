@@ -38,7 +38,15 @@ struct CatchUpSheet: View {
     @State private var staged: [StagedDraft] = []
     @State private var resolvedRecurring: Set<String> = []
     @State private var locallyClosed: Set<String> = []
+    /// User edits to recurring amounts, keyed by occurrence ID.
+    @State private var amountOverrides: [String: Double] = [:]
     @FocusState private var inputFocused: Bool
+    @FocusState private var focusedRecurringID: String?
+
+    /// Day chip minimums. Scaled with Dynamic Type so the two text lines
+    /// inside never clip; the chip grows with its content beyond these.
+    @ScaledMetric(relativeTo: .subheadline) private var chipMinWidth: CGFloat = 60
+    @ScaledMetric(relativeTo: .subheadline) private var chipMinHeight: CGFloat = 76
 
     /// A draft queued for commit, with stable identity for `ForEach` and for
     /// binding into `EditableExpenseCard`.
@@ -49,8 +57,31 @@ struct CatchUpSheet: View {
 
     // MARK: - Derived
 
+    /// Open recurring items with any in-sheet amount edits applied, so
+    /// confirming logs exactly what the user sees.
     private var pendingRecurring: [PendingOccurrence] {
-        state.pendingRecurring.filter { !resolvedRecurring.contains($0.id) }
+        state.pendingRecurring
+            .filter { !resolvedRecurring.contains($0.id) }
+            .map { occurrence in
+                var edited = occurrence
+                if let override = amountOverrides[occurrence.id] {
+                    edited.expectedAmount = override
+                }
+                return edited
+            }
+    }
+
+    private func amountBinding(for occurrence: PendingOccurrence) -> Binding<Double> {
+        Binding(
+            get: { amountOverrides[occurrence.id] ?? occurrence.expectedAmount },
+            set: { amountOverrides[occurrence.id] = $0 }
+        )
+    }
+
+    /// A zero amount would log a ₹0 expense, so confirming is blocked until
+    /// every open item has a real amount.
+    private var hasMissingRecurringAmount: Bool {
+        pendingRecurring.contains { $0.expectedAmount <= 0 }
     }
 
     private var openDays: [CatchUpState.Day] {
@@ -78,16 +109,29 @@ struct CatchUpSheet: View {
         staged.reduce(0) { $0 + $1.draft.amount }
     }
 
+    /// True once everything the sheet opened for has been handled in-session
+    /// — every day closed or logged, every recurring item confirmed/skipped,
+    /// nothing left staged — so the sheet can say so instead of going blank.
+    private var isAllCaughtUp: Bool {
+        pendingRecurring.isEmpty
+            && staged.isEmpty
+            && !openDays.contains(where: \.needsAttention)
+            && state.truncatedOlderDays == 0
+    }
+
     // MARK: - Body
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.xxl) {
+                    if isAllCaughtUp {
+                        allCaughtUpState
+                    }
                     if !pendingRecurring.isEmpty {
                         recurringSection
                     }
-                    if !state.days.isEmpty {
+                    if !state.days.isEmpty, !isAllCaughtUp {
                         daysSection
                     }
                     if !staged.isEmpty {
@@ -114,6 +158,14 @@ struct CatchUpSheet: View {
                         .fontWeight(.semibold)
                         .disabled(staged.isEmpty)
                 }
+                // Decimal pad has no return key; give recurring amount
+                // fields a way to dismiss it.
+                ToolbarItemGroup(placement: .keyboard) {
+                    if focusedRecurringID != nil {
+                        Spacer()
+                        Button("Done") { focusedRecurringID = nil }
+                    }
+                }
             }
             .onAppear(perform: selectFirstOpenDay)
         }
@@ -121,6 +173,23 @@ struct CatchUpSheet: View {
 
     private var saveTitle: String {
         staged.isEmpty ? "Save" : "Save \(staged.count)"
+    }
+
+    /// Shown when the user has worked through every open item in this
+    /// session. Without it the sheet emptied out with no acknowledgement.
+    private var allCaughtUpState: some View {
+        VStack(spacing: Spacing.md) {
+            TulaBalanceView(tilt: 0, breathing: true)
+            Text("All caught up")
+                .font(.headline)
+            Text("Every missed day is accounted for.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.xxl)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Recurring
@@ -157,6 +226,13 @@ struct CatchUpSheet: View {
                 .padding(.vertical, Spacing.md)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(hasMissingRecurringAmount)
+
+            if hasMissingRecurringAmount {
+                Text("Enter an amount for each payment to confirm.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -165,13 +241,13 @@ struct CatchUpSheet: View {
             ZStack {
                 Circle()
                     .fill(Color.accentColor.opacity(0.15))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 40, height: 40)
                 Image(systemName: occurrence.isBill ? "doc.text.fill" : "repeat")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(occurrence.ruleName)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
@@ -182,9 +258,34 @@ struct CatchUpSheet: View {
 
             Spacer(minLength: Spacing.sm)
 
-            Text(Currency.format(occurrence.expectedAmount, code: currencyCode))
-                .font(.subheadline.weight(.semibold))
+            // Tap-to-edit amount: prefilled with the prediction, so variable
+            // bills (electricity, fuel) can be corrected before confirming.
+            HStack(spacing: 2) {
+                Text(Currency.symbol(for: currencyCode))
+                    .foregroundStyle(.secondary)
+                FormattedAmountField(
+                    value: amountBinding(for: occurrence),
+                    currencyCode: currencyCode,
+                    placeholder: "0",
+                    font: .subheadline.weight(.semibold),
+                    accessibilityLabel: "\(occurrence.ruleName) amount"
+                )
                 .monospacedDigit()
+                .fixedSize()
+                .focused($focusedRecurringID, equals: occurrence.id)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, Spacing.sm)
+            .background(
+                Capsule().fill(
+                    occurrence.expectedAmount > 0
+                        ? Color.accentColor.opacity(0.10)
+                        : Color.orange.opacity(0.18)
+                )
+            )
+            .contentShape(Capsule())
+            .onTapGesture { focusedRecurringID = occurrence.id }
 
             Button {
                 Haptics.tap()
@@ -192,14 +293,15 @@ struct CatchUpSheet: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 28, height: 28)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Skip \(occurrence.ruleName)")
         }
-        .padding(.horizontal, Spacing.lg)
+        .padding(.leading, Spacing.lg)
+        .padding(.trailing, Spacing.sm)
         .padding(.vertical, Spacing.md)
     }
 
@@ -210,7 +312,7 @@ struct CatchUpSheet: View {
             SectionHeader(title: "Missed days")
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Spacing.sm) {
+                HStack(spacing: Spacing.md) {
                     ForEach(state.days) { day in
                         dayChip(day)
                     }
@@ -242,7 +344,7 @@ struct CatchUpSheet: View {
             input = ""
             previewDrafts = []
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: Spacing.xs) {
                 Text(day.date, format: .dateTime.weekday(.abbreviated))
                     .font(.caption2.weight(.semibold))
                 Text(day.date, format: .dateTime.day())
@@ -250,13 +352,17 @@ struct CatchUpSheet: View {
                     .monospacedDigit()
                 chipIndicator(resolved: resolved, stagedCount: stagedCount)
             }
-            .frame(width: 52, height: 62)
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, Spacing.md)
+            // Minimums only — the chip grows with Dynamic Type rather than
+            // clipping its two text lines at a fixed 60×76.
+            .frame(minWidth: chipMinWidth, minHeight: chipMinHeight)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous)
                     .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.tulaCardSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous)
                     .stroke(
                         isSelected ? Color.accentColor : Color.clear,
                         lineWidth: 1.5
@@ -268,7 +374,15 @@ struct CatchUpSheet: View {
         .accessibilityLabel(
             day.date.formatted(.dateTime.weekday(.wide).day().month(.wide))
         )
-        .accessibilityValue(resolved ? "Done" : "Unlogged")
+        .accessibilityValue(chipAccessibilityValue(resolved: resolved, stagedCount: stagedCount))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func chipAccessibilityValue(resolved: Bool, stagedCount: Int) -> String {
+        if stagedCount > 0 {
+            return String(inflecting: "^[\(stagedCount) expense](inflect: true) ready to save")
+        }
+        return resolved ? String(localized: "Done") : String(localized: "Unlogged")
     }
 
     @ViewBuilder
@@ -278,9 +392,12 @@ struct CatchUpSheet: View {
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(Color.accentColor)
         } else if resolved {
+            // Secondary rather than system green: a 2.2:1 green glyph fails
+            // the 3:1 UI-component floor, and the chip's "Done" value
+            // already carries the meaning for VoiceOver.
             Image(systemName: "checkmark")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.green)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
         } else {
             Circle()
                 .strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1.2)
@@ -317,8 +434,11 @@ struct CatchUpSheet: View {
                 .accessibilityLabel("Add to this day")
             }
 
-            ForEach(validPreviewDrafts.indices, id: \.self) { index in
-                previewRow(validPreviewDrafts[index])
+            // The preview array is replaced wholesale on every parse, so
+            // identity is derived from position + content rather than a
+            // bare index (which would keep stale rows alive across edits).
+            ForEach(keyedPreviewDrafts, id: \.key) { entry in
+                previewRow(entry.draft)
             }
 
             Button {
@@ -326,13 +446,21 @@ struct CatchUpSheet: View {
                 closeDayAsNoSpend(day)
             } label: {
                 Label("Nothing spent this day", systemImage: "moon.zzz")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .onChange(of: input) { _, newValue in
             scheduleParse(newValue, for: day)
+        }
+    }
+
+    private var keyedPreviewDrafts: [(key: String, draft: ExpenseDraft)] {
+        validPreviewDrafts.enumerated().map { index, draft in
+            ("\(index)-\(draft.amount)-\(draft.merchant ?? "")", draft)
         }
     }
 
@@ -355,7 +483,7 @@ struct CatchUpSheet: View {
             }
         }
         .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.sm)
+        .padding(.vertical, Spacing.md)
         .background(
             RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous)
                 .fill(Color.accentColor.opacity(0.08))
@@ -367,6 +495,7 @@ struct CatchUpSheet: View {
     private var stagedSection: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             SectionHeader(title: "Ready to save")
+                .padding(.bottom, Spacing.xs)
 
             ForEach($staged) { $item in
                 EditableExpenseCard(
@@ -379,7 +508,7 @@ struct CatchUpSheet: View {
             }
 
             HStack {
-                Text("\(staged.count) expense\(staged.count == 1 ? "" : "s")")
+                Text("^[\(staged.count) expense](inflect: true)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -397,7 +526,7 @@ struct CatchUpSheet: View {
             dismiss()
         } label: {
             HStack {
-                Text("\(state.truncatedOlderDays) older days")
+                Text("^[\(state.truncatedOlderDays) older day](inflect: true)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -406,13 +535,16 @@ struct CatchUpSheet: View {
                     .foregroundStyle(Color.accentColor)
             }
             .padding(.horizontal, Spacing.lg)
-            .padding(.vertical, Spacing.md)
+            .padding(.vertical, Spacing.lg)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
                     .fill(Color.tulaCardSurface)
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Dismiss ^[\(state.truncatedOlderDays) older day](inflect: true)")
     }
 
     // MARK: - Actions

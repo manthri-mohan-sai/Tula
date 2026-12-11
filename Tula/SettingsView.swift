@@ -228,7 +228,8 @@ struct SettingsView: View {
             ) { showingCurrencyPicker = true }
 
             NavigationLink {
-                RemindersView()
+                // Pushed onto Settings' stack — don't nest another one.
+                RemindersView(embedInNavigationStack: false)
             } label: {
                 HStack {
                     settingsLabel("Notifications", icon: "bell.badge.fill", color: .red)

@@ -18,6 +18,10 @@ The target was not added by script on purpose: hand-editing `project.pbxproj` to
 | `LoggingStreakTests` | today counts (regression on the old `-1 day` walk), gaps terminate, no-spend days bridge, **backfill repairs the streak**, order independence, lookback bound |
 | `CatchUpDetectorTests` | window clamping to first expense, today excluded, lookback cap and truncation, no-spend resolution, expense-beats-stale-marker, `notBefore` horizon, recurring filters (auto-generated excluded, paused excluded, paid bills excluded) |
 | `UnderBudgetStreakTests` | **regression on the unlogged-day bug** — silent days no longer inflate the streak; over-budget still breaks; no-spend days still count |
+| `BankMessageParserTests` | amount/direction/account/merchant/reference/date extraction, balance and helpline traps |
+| `BankFormatAuditTests` | **SBI amount bug** (no currency marker; masked account never the amount), HDFC/ICICI/Axis/Kotak/PNB/BoB/Canara/Union formats, OTP/statement/mandate/decline/promo rejection, bank email phrasing |
+| `TransactionDedupeTests` | duplicate-alert comparison rules |
+| `MerchantSuggestionEngineTests` | merchant canonicalisation (case/accents/punctuation/bank-alert noise merge, conservative stripping, clean display spelling), prefix-on-any-word matching, frecency ordering, exact-amount boost, rule-over-history and user-over-default category precedence, mode category/account, stable ids |
 | `DateAnchoringTests` | the `relativeTo:` overload resolves against the anchor; the original signature's behaviour is unchanged; `DayKey` round-trips; `NoSpendDayStore` marks, persists, prunes |
 
 ## Notes

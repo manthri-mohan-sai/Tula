@@ -28,7 +28,6 @@ import SwiftUI
 ///   • 0.00 – 0.18s — single dot fades in at center
 ///   • 0.22 – 0.62s — dot splits, drifts apart; beam draws between
 ///   • 0.68 – 1.46s — three damped oscillations finding balance
-///   • 1.46s        — settled; quiet haptic
 ///   • 1.46 – 1.68s — तुला wordmark fades in below
 ///   • 1.68 – 1.92s — dwell
 ///   • 1.92 – 2.14s — convergence: dots return to center
@@ -38,10 +37,18 @@ import SwiftUI
 ///   • 2.46 – 2.90s — portal grows: home view revealed
 ///   • 2.95s        — onComplete fires; overlay removed
 ///
-/// **Tap anywhere** to skip to home immediately.
+/// No haptics: this is a passive splash, and the HIG discourages haptic
+/// feedback the user did not cause.
+///
+/// **Tap anywhere** to skip to home immediately. The whole overlay is one
+/// accessibility button ("Skip intro"); when VoiceOver is running the
+/// animation is bypassed entirely so the user is never left waiting on
+/// unlabeled dots.
 struct LaunchAnimationView: View {
 
     let onComplete: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Dot state
 
@@ -75,6 +82,14 @@ struct LaunchAnimationView: View {
     @State private var dotScale: CGFloat = 1.0
 
     @State private var hasStarted = false
+
+    /// Guards `onComplete` so it fires exactly once — the scheduled
+    /// hand-off and a user skip can otherwise both reach it.
+    @State private var hasCompleted = false
+
+    /// The scheduled hand-off. Cancelled when the user skips so the
+    /// original timeline cannot fire a second completion.
+    @State private var timelineTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
@@ -142,16 +157,18 @@ struct LaunchAnimationView: View {
                 // ─── Layer 3: तुला wordmark + tagline at ~85% ────────
                 // Wordmark on top, tagline beneath. Both fade together
                 // via the same wordmarkOpacity/offset state so they
-                // arrive as one unit, not two staggered elements.
-                VStack(spacing: 6) {
+                // arrive as one unit, not two staggered elements. Text
+                // styles (not fixed sizes) so they follow Dynamic Type;
+                // full white on the darkened launch brand is ≥ 4.5:1.
+                VStack(spacing: Spacing.xs + 2) {
                     Text("तुला")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.white)
                     Text("Balance your spend")
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.caption)
                         .tracking(2)
                         .textCase(.uppercase)
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(.white.opacity(0.85))
                 }
                 .opacity(wordmarkOpacity)
                 .offset(y: wordmarkOffset)
@@ -161,11 +178,26 @@ struct LaunchAnimationView: View {
         .ignoresSafeArea()
         .contentShape(Rectangle())
         .onTapGesture { skip() }
+        // One VoiceOver element for the whole splash: labelled, a button,
+        // and activatable — replaces the previously invisible tap-to-skip.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Skip intro")
+        .accessibilityHint("Tula is starting. Double tap to go straight to your expenses.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { skip() }
         .onAppear {
             guard !hasStarted else { return }
             hasStarted = true
-            runTimeline()
+            if UIAccessibility.isVoiceOverRunning {
+                // Nothing here is informative to a screen-reader user;
+                // hand off immediately rather than making them wait.
+                portalRadius = 1500
+                finish()
+            } else {
+                runTimeline()
+            }
         }
+        .onDisappear { timelineTask?.cancel() }
     }
 
     /// Beam tilt computed from the dots' vertical offsets. Beam pivots
@@ -176,23 +208,39 @@ struct LaunchAnimationView: View {
         .radians(atan2(Double(rightDotY - leftDotY), 160))
     }
 
+    /// Single exit point. Idempotent: the scheduled hand-off and a skip
+    /// can both call this, only the first one reaches `onComplete`.
+    private func finish() {
+        guard !hasCompleted else { return }
+        hasCompleted = true
+        timelineTask?.cancel()
+        timelineTask = nil
+        onComplete()
+    }
+
+    /// Schedules `finish()` after `seconds`, replacing any earlier schedule.
+    private func scheduleFinish(after seconds: Double) {
+        timelineTask?.cancel()
+        timelineTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            finish()
+        }
+    }
+
     private func runTimeline() {
         // Reduce Motion: skip the balance animation entirely.
         // Show the wordmark briefly, then open the portal with a
         // simple crossfade. Total duration ~1.2s.
-        if AppAnimation.reduceMotion {
+        if reduceMotion {
             dotOpacity = 0
             wordmarkOpacity = 1
             wordmarkOffset = 0
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    wordmarkOpacity = 0
-                    portalRadius = 1500
-                }
+            withAnimation(.easeInOut(duration: 0.35).delay(0.8)) {
+                wordmarkOpacity = 0
+                portalRadius = 1500
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                onComplete()
-            }
+            scheduleFinish(after: 1.2)
             return
         }
 
@@ -211,7 +259,7 @@ struct LaunchAnimationView: View {
             beamOpacity = 1.0
         }
 
-        // 0.68 – 1.42s — three damped oscillations
+        // 0.68 – 1.46s — three damped oscillations
         // Softer easing (easeInOut feel) so tilt flows naturally.
         let swings: [(delay: Double, leftY: CGFloat, rightY: CGFloat, dur: Double)] = [
             (0.68, -22,  22, 0.28),
@@ -224,11 +272,6 @@ struct LaunchAnimationView: View {
                 leftDotY = swing.leftY
                 rightDotY = swing.rightY
             }
-        }
-
-        // 1.46s — haptic at equilibrium
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.46) {
-            Haptics.tap()
         }
 
         // 1.46 – 1.68s — तुला wordmark appears
@@ -257,11 +300,6 @@ struct LaunchAnimationView: View {
             dotScale = 1.5
         }
 
-        // Haptic at peak of first overshoot.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.38) {
-            Haptics.impact()
-        }
-
         // 2.46s — PORTAL OPENS with spring physics.
         withAnimation(.easeIn(duration: 0.20).delay(2.46)) {
             dotOpacity = 0
@@ -269,15 +307,17 @@ struct LaunchAnimationView: View {
         withAnimation(.spring(response: 1.0, dampingFraction: 0.82).delay(2.46)) {
             portalRadius = 1500
         }
-        // 3.50s — Hand off.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.50) {
-            onComplete()
-        }
+
+        // 2.95s — Hand off. By now the portal radius comfortably exceeds
+        // the half-diagonal of any iPhone or iPad screen, so the home
+        // view is fully revealed; the spring's long tail is invisible.
+        scheduleFinish(after: 2.95)
     }
 
     /// Skip flow — instantly opens the portal to full size. Total
     /// duration ~0.5s. The dot fades quickly as the portal grows.
     private func skip() {
+        guard !hasCompleted else { return }
         Haptics.tap()
         withAnimation(.easeOut(duration: 0.12)) {
             dotOpacity = 0
@@ -292,9 +332,7 @@ struct LaunchAnimationView: View {
         withAnimation(.easeInOut(duration: 0.45)) {
             portalRadius = 1500
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.50) {
-            onComplete()
-        }
+        scheduleFinish(after: 0.50)
     }
 }
 

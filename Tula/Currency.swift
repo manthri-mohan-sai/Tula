@@ -98,20 +98,31 @@ enum Currency {
     /// Western K/M/B for everything else.
     /// e.g. compact(125000, code: "INR") → "₹1.3L"
     ///      compact(125000, code: "USD") → "$125K"
+    /// One decimal place, dropping a trailing ".0" ("1L", not "1.0L").
+    private static func oneDecimal(_ value: Double) -> String {
+        let rounded = (value * 10).rounded() / 10
+        return rounded == rounded.rounded()
+            ? String(Int(rounded))
+            : String(format: "%.1f", rounded)
+    }
+
     static func compact(_ amount: Double, code: String) -> String {
         let sym = symbol(for: code)
         let abs = Swift.abs(amount)
 
+        // Round, don't truncate: ₹12,999 is "₹13K", not "₹12K". Each tier's
+        // threshold sits where the tier below would round up into it
+        // (₹99,600 → "₹1.0L", not "₹100K").
         if code == "INR" {
-            if abs >= 10_000_000 { return String(format: "%@%.1fCr", sym, amount / 10_000_000) }
-            if abs >= 100_000    { return String(format: "%@%.1fL", sym, amount / 100_000) }
-            if abs >= 1_000      { return "\(sym)\(Int(amount / 1_000))K" }
-            return "\(sym)\(Int(amount))"
+            if abs >= 9_950_000 { return "\(sym)\(oneDecimal(amount / 10_000_000))Cr" }
+            if abs >= 99_500    { return "\(sym)\(oneDecimal(amount / 100_000))L" }
+            if abs >= 1_000     { return "\(sym)\(Int((amount / 1_000).rounded()))K" }
+            return "\(sym)\(Int(amount.rounded()))"
         } else {
-            if abs >= 1_000_000_000 { return String(format: "%@%.1fB", sym, amount / 1_000_000_000) }
-            if abs >= 1_000_000     { return String(format: "%@%.1fM", sym, amount / 1_000_000) }
-            if abs >= 1_000         { return "\(sym)\(Int(amount / 1_000))K" }
-            return "\(sym)\(Int(amount))"
+            if abs >= 999_500_000 { return "\(sym)\(oneDecimal(amount / 1_000_000_000))B" }
+            if abs >= 999_500     { return "\(sym)\(oneDecimal(amount / 1_000_000))M" }
+            if abs >= 1_000       { return "\(sym)\(Int((amount / 1_000).rounded()))K" }
+            return "\(sym)\(Int(amount.rounded()))"
         }
     }
 }

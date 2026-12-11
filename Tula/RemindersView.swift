@@ -3,6 +3,7 @@ import UserNotifications
 
 struct RemindersView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("reminderEnabled") private var reminderEnabled: Bool = false
     @AppStorage("reminderHour") private var reminderHour: Int = 21
@@ -15,6 +16,16 @@ struct RemindersView: View {
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
 
     @State private var authStatus: UNAuthorizationStatus = .notDetermined
+    @State private var showingDeniedAlert = false
+
+    /// When `true` (the default) the view provides its own `NavigationStack`
+    /// and a Done button, for presentation as a sheet. Pass `false` when
+    /// pushing from an existing stack (Settings) to avoid nested bars.
+    let embedInNavigationStack: Bool
+
+    init(embedInNavigationStack: Bool = true) {
+        self.embedInNavigationStack = embedInNavigationStack
+    }
 
     private var reminderTime: Date {
         var c = Calendar.current.dateComponents([.year, .month, .day], from: .now)
@@ -31,130 +42,177 @@ struct RemindersView: View {
     private var permissionDenied: Bool { authStatus == .denied }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle("Log reminder", isOn: $reminderEnabled)
-                        .disabled(permissionDenied)
-                        .onChange(of: reminderEnabled) { _, enabled in
-                            if enabled {
-                                requestAndScheduleReminder()
-                            } else {
-                                NotificationManager.cancelDailyReminder()
-                                Haptics.tap()
-                            }
+        if embedInNavigationStack {
+            NavigationStack {
+                content
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { dismiss() }
                         }
-
-                    if reminderEnabled {
-                        DatePicker(
-                            "Time",
-                            selection: Binding(
-                                get: { reminderTime },
-                                set: { newDate in
-                                    let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
-                                    reminderHour = comps.hour ?? 21
-                                    reminderMinute = comps.minute ?? 0
-                                    NotificationManager.scheduleLogReminder(at: reminderHour, minute: reminderMinute)
-                                }
-                            ),
-                            displayedComponents: .hourAndMinute
-                        )
                     }
-                } header: {
-                    Text("Log Reminder")
-                } footer: {
-                    if reminderEnabled {
-                        Text("A gentle nudge to log any expenses you might have missed.")
-                    } else {
-                        Text("Get reminded to log expenses at a specific time each day.")
-                    }
-                }
+            }
+        } else {
+            content
+        }
+    }
 
-                Section {
-                    Toggle("Daily summary", isOn: $summaryEnabled)
-                        .disabled(permissionDenied)
-                        .onChange(of: summaryEnabled) { _, enabled in
-                            if enabled {
-                                requestAndScheduleSummary()
-                            } else {
-                                NotificationManager.cancelDailySummary()
-                                Haptics.tap()
-                            }
-                        }
+    private var content: some View {
+        Form {
+            if permissionDenied {
+                deniedSection
+            }
 
-                    if summaryEnabled {
-                        DatePicker(
-                            "Time",
-                            selection: Binding(
-                                get: { summaryTime },
-                                set: { newDate in
-                                    let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
-                                    summaryHour = comps.hour ?? 21
-                                    summaryMinute = comps.minute ?? 0
-                                    NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute)
-                                }
-                            ),
-                            displayedComponents: .hourAndMinute
-                        )
-                    }
-                } header: {
-                    Text("Daily Summary")
-                } footer: {
-                    if summaryEnabled {
-                        Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
-                    } else {
-                        Text("Receive a daily summary of what you spent, with smart insights.")
-                    }
-                }
-
-                Section {
-                    Toggle("Budget alerts", isOn: Binding(
-                        get: { budgetAlertsEnabled },
-                        set: { toggleBudgetAlerts(to: $0) }
-                    ))
+            Section {
+                Toggle("Log reminder", isOn: $reminderEnabled)
                     .disabled(permissionDenied)
-                } header: {
-                    Text("Budget Alerts")
-                } footer: {
-                    Text("Get notified when any budget reaches 75% or goes over.")
-                }
-
-                if permissionDenied {
-                    Section {
-                        Button("Open iOS Settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
+                    .onChange(of: reminderEnabled) { _, enabled in
+                        if enabled {
+                            requestAndScheduleReminder()
+                        } else {
+                            NotificationManager.cancelDailyReminder()
+                            Haptics.tap()
                         }
-                    } footer: {
-                        Text("Notifications are off for Tula. Open iOS Settings to enable them.")
-                            .foregroundStyle(.red)
                     }
+
+                if reminderEnabled {
+                    DatePicker(
+                        "Time",
+                        selection: Binding(
+                            get: { reminderTime },
+                            set: { newDate in
+                                let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                                reminderHour = comps.hour ?? 21
+                                reminderMinute = comps.minute ?? 0
+                                NotificationManager.scheduleLogReminder(at: reminderHour, minute: reminderMinute)
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+                }
+            } header: {
+                Text("Log Reminder")
+            } footer: {
+                if reminderEnabled {
+                    Text("A gentle nudge to log any expenses you might have missed.")
+                } else {
+                    Text("Get reminded to log expenses at a specific time each day.")
                 }
             }
-            .navigationTitle("Notifications")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+
+            Section {
+                Toggle("Daily summary", isOn: $summaryEnabled)
+                    .disabled(permissionDenied)
+                    .onChange(of: summaryEnabled) { _, enabled in
+                        if enabled {
+                            requestAndScheduleSummary()
+                        } else {
+                            NotificationManager.cancelDailySummary()
+                            Haptics.tap()
+                        }
+                    }
+
+                if summaryEnabled {
+                    DatePicker(
+                        "Time",
+                        selection: Binding(
+                            get: { summaryTime },
+                            set: { newDate in
+                                let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                                summaryHour = comps.hour ?? 21
+                                summaryMinute = comps.minute ?? 0
+                                NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute)
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+                }
+            } header: {
+                Text("Daily Summary")
+            } footer: {
+                if summaryEnabled {
+                    Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
+                } else {
+                    Text("Receive a daily summary of what you spent, with smart insights.")
                 }
             }
-            .task {
-                authStatus = await NotificationManager.currentStatus()
+
+            Section {
+                Toggle("Budget alerts", isOn: Binding(
+                    get: { budgetAlertsEnabled },
+                    set: { toggleBudgetAlerts(to: $0) }
+                ))
+                .disabled(permissionDenied)
+            } header: {
+                Text("Budget Alerts")
+            } footer: {
+                Text("Get notified when any budget reaches 75% or goes over.")
             }
+        }
+        .navigationTitle("Notifications")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await refreshAuthStatus()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // The user may have flipped the switch in iOS Settings while we
+            // were in the background; re-query so the toggles un-disable.
+            if phase == .active {
+                Task { await refreshAuthStatus() }
+            }
+        }
+        .alert("Notifications are off", isPresented: $showingDeniedAlert) {
+            Button("Open Settings") { openSystemSettings() }
+            Button("Not Now", role: .cancel) { }
+        } message: {
+            Text("Tula can't send reminders until notifications are allowed in iOS Settings.")
+        }
+    }
+
+    /// Shown at the top (not buried below the toggles) so the reason the
+    /// controls are disabled is the first thing the user reads.
+    private var deniedSection: some View {
+        Section {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                Image(systemName: "bell.slash.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text("Notifications are off for Tula. Open iOS Settings to enable them.")
+                    .foregroundStyle(.primary)
+            }
+            .accessibilityElement(children: .combine)
+
+            Button("Open iOS Settings") { openSystemSettings() }
+        }
+    }
+
+    private func openSystemSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    private func refreshAuthStatus() async {
+        authStatus = await NotificationManager.currentStatus()
+    }
+
+    /// Surfaces a denial instead of silently snapping the toggle off.
+    private func handleDenied() {
+        Haptics.warning()
+        if authStatus == .denied {
+            showingDeniedAlert = true
         }
     }
 
     private func requestAndScheduleReminder() {
         Task {
             let granted = await NotificationManager.requestAuthorization()
-            authStatus = await NotificationManager.currentStatus()
+            await refreshAuthStatus()
             if granted {
                 NotificationManager.scheduleLogReminder(at: reminderHour, minute: reminderMinute)
                 Haptics.success()
             } else {
                 reminderEnabled = false
-                Haptics.warning()
+                handleDenied()
             }
         }
     }
@@ -163,12 +221,12 @@ struct RemindersView: View {
         if newValue {
             Task {
                 let granted = await NotificationManager.requestAuthorization()
-                authStatus = await NotificationManager.currentStatus()
+                await refreshAuthStatus()
                 if granted {
                     budgetAlertsEnabled = true
                     Haptics.success()
                 } else {
-                    Haptics.warning()
+                    handleDenied()
                 }
             }
         } else {
@@ -181,13 +239,13 @@ struct RemindersView: View {
     private func requestAndScheduleSummary() {
         Task {
             let granted = await NotificationManager.requestAuthorization()
-            authStatus = await NotificationManager.currentStatus()
+            await refreshAuthStatus()
             if granted {
                 NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute)
                 Haptics.success()
             } else {
                 summaryEnabled = false
-                Haptics.warning()
+                handleDenied()
             }
         }
     }

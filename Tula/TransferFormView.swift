@@ -29,6 +29,8 @@ struct TransferFormView: View {
     @State private var selectedReason: MoneyInReason?
 
     @FocusState private var amountFocused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var amountFontSize: CGFloat = 52
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isEditing: Bool { existingTransfer != nil }
 
@@ -139,6 +141,8 @@ struct TransferFormView: View {
                                 }
                                 dismiss()
                             }
+                        } message: {
+                            Text("Both account balances will recalculate without this transfer. This can't be undone.")
                         }
                     }
                 }
@@ -148,10 +152,9 @@ struct TransferFormView: View {
                         .fontWeight(.semibold)
                 }
             }
-            .onAppear {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    if amount == 0 { amountFocused = true }
-                }
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                if amount == 0 { amountFocused = true }
             }
         }
     }
@@ -163,17 +166,18 @@ struct TransferFormView: View {
             Text(Currency.symbol(for: currencyCode))
                 .font(.title2.weight(.medium))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
 
             FormattedAmountField(
                 value: $amount,
                 currencyCode: currencyCode,
                 placeholder: "0",
-                font: .system(size: 52, weight: .bold, design: .rounded),
+                font: .system(size: amountFontSize, weight: .bold, design: .rounded),
                 alignment: .center
             )
             .focused($amountFocused)
             .frame(maxWidth: .infinity)
-            .foregroundStyle(amount > 0 ? .primary : .tertiary)
+            .foregroundStyle(amount > 0 ? .primary : .secondary)
         }
         .padding(.vertical, Spacing.sm)
     }
@@ -223,7 +227,7 @@ struct TransferFormView: View {
             } label: {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(canSwap ? Color.tulaBrandFallback : Color.secondary.opacity(0.3))
+                    .foregroundStyle(canSwap ? Color.tulaBrandFallback : Color.secondary)
                     .frame(width: 36, height: 36)
                     .background(
                         Circle()
@@ -231,8 +235,11 @@ struct TransferFormView: View {
                                   ? Color.tulaBrandFallback.opacity(0.1)
                                   : Color.secondary.opacity(0.06))
                     )
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
             .disabled(!canSwap)
+            .accessibilityLabel("Swap from and to accounts")
             Spacer()
         }
         .padding(.vertical, Spacing.xs)
@@ -263,38 +270,42 @@ struct TransferFormView: View {
                               selection: Binding<Account?>,
                               isLocked: Bool,
                               allowsDeselection: Bool = false) -> some View {
-        let ordered: [Account] = {
-            guard let selectedID = selection.wrappedValue?.id,
-                  let idx = accounts.firstIndex(where: { $0.id == selectedID }) else {
-                return accounts
-            }
-            var result = accounts
-            let pick = result.remove(at: idx)
-            result.insert(pick, at: 0)
-            return result
-        }()
-
-        return ScrollViewReader { proxy in
+        // Keep the list in its stable order — reordering the selected chip
+        // to the front made the strip jump under the user's finger. We
+        // scroll the selection into view instead.
+        ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Spacing.sm) {
-                    ForEach(ordered) { account in
-                        AccountChip(
-                            account: account,
-                            isSelected: selection.wrappedValue?.id == account.id
-                        )
-                        .id(account.id)
-                        .onTapGesture {
+                    ForEach(accounts) { account in
+                        let isSelected = selection.wrappedValue?.id == account.id
+                        let isDisabled = isLocked && !isSelected
+                        Button {
                             guard !isLocked else { return }
                             Haptics.selection()
-                            withAnimation(AppAnimation.snappy) {
-                                if allowsDeselection && selection.wrappedValue?.id == account.id {
+                            withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+                                if allowsDeselection && isSelected {
                                     selection.wrappedValue = nil
                                 } else {
                                     selection.wrappedValue = account
                                 }
                             }
+                        } label: {
+                            AccountChip(account: account, isSelected: isSelected)
+                                .frame(minHeight: 44)
+                                .contentShape(Capsule())
                         }
-                        .opacity(isLocked && selection.wrappedValue?.id != account.id ? 0.4 : 1)
+                        .buttonStyle(.plain)
+                        // Only the non-selected chips are disabled: a disabled
+                        // plain button dims its label, which would wash out
+                        // the locked (selected) account on top of the 0.4
+                        // opacity applied to the others.
+                        .disabled(isDisabled)
+                        .id(account.id)
+                        .opacity(isDisabled ? 0.4 : 1)
+                        .accessibilityLabel(account.name)
+                        .accessibilityValue(Currency.format(account.derivedBalance, code: currencyCode))
+                        .accessibilityHint(isLocked ? "Fixed for this transfer" : "")
+                        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                         .transition(.asymmetric(
                             insertion: .opacity.combined(with: .move(edge: .leading)),
                             removal: .opacity
@@ -305,10 +316,15 @@ struct TransferFormView: View {
                 .padding(.vertical, 12)
             }
             .scrollClipDisabled()
+            .onAppear {
+                if let id = selection.wrappedValue?.id {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
             .onChange(of: selection.wrappedValue?.id) { _, newID in
                 guard let id = newID else { return }
-                withAnimation(.snappy(duration: 0.4)) {
-                    proxy.scrollTo(id, anchor: .leading)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.4)) {
+                    proxy.scrollTo(id, anchor: .center)
                 }
             }
         }
@@ -320,12 +336,7 @@ struct TransferFormView: View {
         Card(padding: Spacing.lg, cornerRadius: CornerRadius.medium) {
             VStack(spacing: Spacing.md) {
                 if presetKind == .topUp {
-                    HStack {
-                        Text("Reason")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 80, alignment: .leading)
-                        Spacer()
+                    LabeledContent {
                         Menu {
                             Button {
                                 if let old = selectedReason, note == old.notePrefix { note = "" }
@@ -357,31 +368,39 @@ struct TransferFormView: View {
                                 Text(selectedReason?.label ?? "Optional")
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.caption2.weight(.medium))
+                                    .accessibilityHidden(true)
                             }
                             .font(.subheadline)
-                            .foregroundStyle(selectedReason != nil ? Color.primary : Color.primary.opacity(0.55))
+                            .foregroundStyle(selectedReason != nil ? Color.primary : Color.secondary)
+                            .frame(minHeight: 44)
                         }
+                        .accessibilityLabel("Reason")
+                        .accessibilityValue(selectedReason?.label ?? "None")
+                    } label: {
+                        Text("Reason")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                     Divider()
                 }
-                HStack {
+                LabeledContent {
+                    TextField("Optional", text: $note)
+                        .multilineTextAlignment(.trailing)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Note")
+                } label: {
                     Text("Note")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .frame(width: 80, alignment: .leading)
-                    TextField("Optional", text: $note)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 Divider()
-                HStack {
+                LabeledContent {
+                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                        .labelsHidden()
+                } label: {
                     Text("Date")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .frame(width: 80, alignment: .leading)
-                    DatePicker("", selection: $date, displayedComponents: .date)
-                        .labelsHidden()
-                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }

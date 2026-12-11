@@ -42,6 +42,17 @@ final class MotionManager {
     /// Pitch (forward/back tilt), normalized. Smoothed.
     var pitchOffset: Double = 0
 
+    /// Change in roll/pitch relative to how the phone is being held right
+    /// now. The baseline drifts slowly toward the current attitude, so a
+    /// card tilts when the phone moves and settles flat when it's held
+    /// still — at any reading angle — instead of staying tipped.
+    var rollDelta: Double { rollOffset - rollBaseline }
+    var pitchDelta: Double { pitchOffset - pitchBaseline }
+
+    private var rollBaseline: Double = 0
+    private var pitchBaseline: Double = 0
+    private var hasBaseline = false
+
     private init() {}
 
     /// Begin motion updates. Reference-counted — every `start()` call
@@ -62,6 +73,18 @@ final class MotionManager {
             // 0.85/0.15 split balances "responsive" against "no jitter."
             self.rollOffset = self.rollOffset * 0.85 + targetRoll * 0.15
             self.pitchOffset = self.pitchOffset * 0.85 + targetPitch * 0.15
+            if !self.hasBaseline {
+                // First sample: start flat at the current grip.
+                self.rollOffset = targetRoll
+                self.pitchOffset = targetPitch
+                self.rollBaseline = targetRoll
+                self.pitchBaseline = targetPitch
+                self.hasBaseline = true
+            } else {
+                // ~1.5 s time constant at 30 Hz.
+                self.rollBaseline = self.rollBaseline * 0.978 + self.rollOffset * 0.022
+                self.pitchBaseline = self.pitchBaseline * 0.978 + self.pitchOffset * 0.022
+            }
         }
     }
 
@@ -75,6 +98,9 @@ final class MotionManager {
             // tilt doesn't end with a frozen offset.
             rollOffset = 0
             pitchOffset = 0
+            rollBaseline = 0
+            pitchBaseline = 0
+            hasBaseline = false
         }
     }
 }

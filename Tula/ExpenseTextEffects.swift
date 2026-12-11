@@ -23,6 +23,7 @@ struct ScrambleText: View {
     var charset: String = ""
 
     @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Text(text)
@@ -30,15 +31,16 @@ struct ScrambleText: View {
             .foregroundStyle(color)
             .monospacedDigit()
             .opacity(shown ? 1 : 0)
-            .blur(radius: shown ? 0 : 5)
-            .offset(y: shown ? 0 : 4)
+            // Reduce Motion: plain fade, no blur/rise.
+            .blur(radius: shown || reduceMotion ? 0 : 5)
+            .offset(y: shown || reduceMotion ? 0 : 4)
             .onAppear { reveal() }
             .onChange(of: text) { _, _ in reveal() }
     }
 
     private func reveal() {
         shown = false
-        withAnimation(.easeOut(duration: duration)) { shown = true }
+        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : duration)) { shown = true }
     }
 }
 
@@ -51,11 +53,15 @@ struct ShimmerModifier: ViewModifier {
     var tint: Color = .white
 
     @State private var phase: CGFloat = -1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if active {
+                // A continuously sweeping band is exactly the kind of motion
+                // Reduce Motion asks us to drop — the host still shows its
+                // own "working" affordance.
+                if active && !reduceMotion {
                     GeometryReader { geo in
                         let width = geo.size.width
                         LinearGradient(
@@ -76,7 +82,7 @@ struct ShimmerModifier: ViewModifier {
     }
 
     private func startIfNeeded() {
-        guard active else { return }
+        guard active, !reduceMotion else { return }
         phase = -1
         withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) {
             phase = 1
@@ -99,27 +105,42 @@ extension View {
 struct RollingAmount: View {
     let value: Double
     let currencyCode: String
-    var font: Font = .system(size: 48, weight: .heavy, design: .rounded)
+    /// Explicit font override. When nil, a 48pt heavy rounded face that
+    /// scales with Dynamic Type (relative to `.largeTitle`) is used.
+    var font: Font? = nil
     var color: Color = .primary
     /// Count-up time on first appearance.
     var rollIn: Double = 0.6
 
     @State private var shown: Double = 0
     @State private var didAppear = false
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 48
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Text(Currency.format(shown, code: currencyCode))
-            .font(font)
+            .font(font ?? .system(size: heroSize, weight: .heavy, design: .rounded))
             .foregroundStyle(color)
             .monospacedDigit()
             .contentTransition(.numericText(value: shown))
+            // VoiceOver reads the settled value, never the intermediate
+            // count-up frames.
+            .accessibilityLabel(Currency.format(value, code: currencyCode))
             .onAppear {
                 guard !didAppear else { return }
                 didAppear = true
-                withAnimation(.easeOut(duration: rollIn)) { shown = value }
+                if reduceMotion {
+                    shown = value
+                } else {
+                    withAnimation(.easeOut(duration: rollIn)) { shown = value }
+                }
             }
             .onChange(of: value) { _, newValue in
-                withAnimation(.snappy) { shown = newValue }
+                if reduceMotion {
+                    shown = newValue
+                } else {
+                    withAnimation(.snappy) { shown = newValue }
+                }
             }
     }
 }

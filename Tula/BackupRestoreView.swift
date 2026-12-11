@@ -38,6 +38,9 @@ struct BackupRestoreView: View {
     @State private var showingRestoreConfirm = false
     @State private var restoreSuccess: Bool = false
 
+    private var isBusy: Bool { isExporting || isRestoring }
+    private var busyMessage: String { isExporting ? "Creating backup…" : "Restoring…" }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -55,22 +58,30 @@ struct BackupRestoreView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .disabled(isExporting || isRestoring)
+            .disabled(isBusy)
             .overlay {
-                if isExporting || isRestoring {
+                if isBusy {
                     ZStack {
                         Color(.systemBackground).opacity(0.6)
                             .ignoresSafeArea()
                         VStack(spacing: 12) {
                             ProgressView()
                                 .controlSize(.large)
-                            Text(isExporting ? "Creating backup…" : "Restoring…")
+                            Text(busyMessage)
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(24)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(busyMessage)
+                        .accessibilityAddTraits(.updatesFrequently)
                     }
+                }
+            }
+            .onChange(of: isBusy) { _, busy in
+                if busy {
+                    AccessibilityNotification.Announcement(busyMessage).post()
                 }
             }
             .sheet(item: $exportShareItem) { item in
@@ -85,6 +96,7 @@ struct BackupRestoreView: View {
             }
             .alert("Restore Backup", isPresented: $showingPassphrasePrompt) {
                 SecureField("Passphrase", text: $restorePassphrase)
+                    .textContentType(.password)
                 Button("Restore", role: .destructive) { attemptRestore() }
                 Button("Cancel", role: .cancel) {
                     restorePassphrase = ""
@@ -110,10 +122,13 @@ struct BackupRestoreView: View {
 
     private var exportSection: some View {
         Section {
+            // `.password` rather than `.newPassword`: this is an app-level
+            // backup passphrase, not an account credential, so the system
+            // strong-password suggestion UI is noise here.
             SecureField("Passphrase", text: $passphrase)
-                .textContentType(.newPassword)
+                .textContentType(.password)
             SecureField("Confirm passphrase", text: $confirmPassphrase)
-                .textContentType(.newPassword)
+                .textContentType(.password)
 
             // Live validation hint — replaces the silent "button is
             // disabled, why?" puzzle with an explicit reason. Only
@@ -123,10 +138,12 @@ struct BackupRestoreView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
                         .font(.caption)
+                        .accessibilityHidden(true)
                     Text(hint)
                         .font(.caption)
                 }
                 .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
             }
 
             Toggle(isOn: $includeAttachments) {
@@ -146,14 +163,13 @@ struct BackupRestoreView: View {
                     Text("Create Encrypted Backup")
                 }
                 .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
                 .foregroundStyle(canExport ? Color.tulaBrandFallback : .secondary)
             }
             .disabled(!canExport || isExporting)
 
             if let error = exportError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                errorRow(error)
             }
         } header: {
             Text("Export")
@@ -185,6 +201,21 @@ struct BackupRestoreView: View {
         return nil
     }
 
+    /// Error text stays `.primary` for legibility; the red lives on the
+    /// glyph so the state is still conveyed by colour *and* icon.
+    private func errorRow(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.primary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func runExport() {
         isExporting = true
         Task {
@@ -213,16 +244,17 @@ struct BackupRestoreView: View {
             } label: {
                 HStack {
                     Image(systemName: "arrow.down.doc.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
                     Text("Restore from Backup")
+                        .foregroundStyle(.primary)
                 }
                 .frame(maxWidth: .infinity)
-                .foregroundStyle(.orange)
+                .frame(minHeight: 44)
             }
 
             if let error = restoreError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                errorRow(error)
             }
         } header: {
             Text("Restore")

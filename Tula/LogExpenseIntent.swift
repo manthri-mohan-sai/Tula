@@ -334,6 +334,5 @@ struct TulaShortcuts: AppShortcutsProvider {
             shortTitle: "Monthly Spend",
             systemImageName: "chart.bar.fill"
         )
-
     }
 }

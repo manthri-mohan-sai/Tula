@@ -823,6 +823,10 @@ private struct InsightCard: View {
         .padding(.horizontal, Spacing.md)
         .padding(.vertical, Spacing.sm + 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .tulaGlass(cornerRadius: CornerRadius.medium)
+        // Content tile, not a floating control — opaque card surface per HIG.
+        .background(
+            RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                .fill(Color.tulaCardSurface)
+        )
     }
 }

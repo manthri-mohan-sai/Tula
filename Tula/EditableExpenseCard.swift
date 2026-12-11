@@ -58,6 +58,20 @@ struct EditableExpenseCard: View {
     @State private var merchantText = ""
     @FocusState private var amountFocused: Bool
     @FocusState private var merchantFocused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 48
+    @ScaledMetric(relativeTo: .title) private var categoryGlyphSize: CGFloat = 26
+
+    /// Items paired with a stable identity. `id: \.offset` made SwiftUI
+    /// reuse the row at a given position after a removal, so deleting one
+    /// chip animated the wrong one away.
+    private struct IndexedItem: Identifiable {
+        let index: Int
+        let text: String
+        var id: String { "\(index)-\(text)" }
+    }
+    private var indexedItems: [IndexedItem] {
+        draft.items.enumerated().map { IndexedItem(index: $0.offset, text: $0.element) }
+    }
 
     private var activeAccounts: [Account] { accounts.filter { !$0.isArchived } }
     private var activeCategories: [Category] { categories.filter { !$0.isArchived } }
@@ -83,14 +97,16 @@ struct EditableExpenseCard: View {
     private var itemsSection: some View {
         if !draft.items.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("ITEMS")
+                Text("Items")
                     .font(.caption2.weight(.bold))
+                    .textCase(.uppercase)
                     .tracking(1.2)
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(Array(draft.items.enumerated()), id: \.offset) { index, item in
-                            itemChip(item, at: index)
+                        ForEach(indexedItems) { item in
+                            itemChip(item.text, at: item.index)
                         }
                     }
                 }
@@ -101,23 +117,27 @@ struct EditableExpenseCard: View {
     }
 
     private func itemChip(_ item: String, at index: Int) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
             Text(item.capitalized)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.white.opacity(0.9))
+                .padding(.leading, 12)
             Button {
                 Haptics.selection()
-                if draft.items.indices.contains(index) { draft.items.remove(at: index) }
+                // Guard against a stale index if the list changed under us.
+                if draft.items.indices.contains(index), draft.items[index] == item {
+                    draft.items.remove(at: index)
+                }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove \(item)")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
         .background(Capsule().fill(.white.opacity(0.08)))
     }
 
@@ -135,9 +155,15 @@ struct EditableExpenseCard: View {
                 .font(.caption2.weight(.bold))
                 .monospacedDigit()
         }
-        .foregroundStyle(needsReview ? Color.orange.opacity(0.9) : Color.green.opacity(0.8))
+        .foregroundStyle(needsReview ? Color.orange : Color.green)
         .padding(.horizontal, Spacing.lg)
         .padding(.top, Spacing.md)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            needsReview
+                ? "Confidence \(Int((draft.confidence.overall * 100).rounded())) percent. Tap highlighted fields to confirm."
+                : "High confidence, \(Int((draft.confidence.overall * 100).rounded())) percent."
+        )
     }
 
     // MARK: Category banner
@@ -151,23 +177,26 @@ struct EditableExpenseCard: View {
                     Circle().fill(catColor.opacity(0.15)).frame(width: 56, height: 56)
                     Circle().fill(catColor.opacity(0.06)).frame(width: 72, height: 72).blur(radius: 10)
                     Image(systemName: draft.category?.iconKey ?? "questionmark.circle.fill")
-                        .font(.system(size: 26, weight: .medium))
+                        .font(.system(size: categoryGlyphSize, weight: .medium))
                         .foregroundStyle(catColor)
                 }
                 .reviewRing(active: draft.confidence.category < .high)
 
                 HStack(spacing: 4) {
-                    Text(draft.category?.name.uppercased() ?? "PICK CATEGORY")
+                    Text(draft.category?.name ?? "Pick category")
                         .font(.caption.weight(.bold))
+                        .textCase(.uppercase)
                         .tracking(1.5)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.caption2.weight(.bold))
                 }
-                .foregroundStyle(catColor.opacity(0.85))
+                .foregroundStyle(catColor)
             }
         }
         .padding(.top, Spacing.lg)
         .padding(.bottom, Spacing.md)
+        .accessibilityLabel("Category, \(draft.category?.name ?? "not set"). Tap to change.")
+        .accessibilityHint(draft.confidence.category < .high ? "Low confidence, please verify" : "")
     }
 
     private var categoryMenuItems: some View {
@@ -183,44 +212,71 @@ struct EditableExpenseCard: View {
 
     // MARK: Amount
 
+    /// One TextField that is always in the hierarchy. While not editing it
+    /// is transparent and the formatted amount (with roll-in) is drawn on
+    /// top; tapping anywhere focuses the field, which flips `editingAmount`
+    /// and swaps the styling. Keeping a single identity means focus is
+    /// never lost mid-transition, and the keyboard toolbar below gives the
+    /// decimal pad a way to resign.
     private var amountField: some View {
-        Group {
-            if editingAmount {
-                TextField("0", text: $amountText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.center)
-                    .font(.system(size: 48, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.tulaBrandFallback)
-                    .focused($amountFocused)
-                    .onSubmit(commitAmount)
-                    .onChange(of: amountFocused) { _, focused in
-                        if !focused { commitAmount() }
+        ZStack {
+            TextField("0", text: $amountText)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.center)
+                .font(.system(size: heroSize, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .focused($amountFocused)
+                .opacity(editingAmount ? 1 : 0)
+                .onSubmit(commitAmount)
+                .onChange(of: amountFocused) { _, focused in
+                    if focused {
+                        beginEditingAmount()
+                    } else {
+                        commitAmount()
                     }
-            } else {
-                Button {
-                    Haptics.tap()
-                    amountText = draft.amount > 0 ? trimmedAmount(draft.amount) : ""
-                    editingAmount = true
-                    amountFocused = true
-                } label: {
-                    Group {
-                        if animateIn {
-                            RollingAmount(value: draft.amount, currencyCode: currencyCode,
-                                          color: Color.tulaBrandFallback)
-                        } else {
-                            Text(Currency.format(draft.amount, code: currencyCode))
-                                .font(.system(size: 48, weight: .heavy, design: .rounded))
-                                .foregroundStyle(Color.tulaBrandFallback)
-                                .monospacedDigit()
+                }
+                .accessibilityLabel("Amount")
+                .accessibilityValue(Currency.format(draft.amount, code: currencyCode))
+                .accessibilityHint(draft.confidence.amount < .high ? "Low confidence, please verify" : "Double tap to edit")
+                .toolbar {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        if amountFocused {
+                            Spacer()
+                            Button("Done") { amountFocused = false }
                         }
                     }
-                    .reviewRing(active: draft.confidence.amount < .high)
                 }
-                .buttonStyle(.plain)
+
+            if !editingAmount {
+                Group {
+                    if animateIn {
+                        RollingAmount(value: draft.amount, currencyCode: currencyCode,
+                                      color: Color.tulaBrandFallback)
+                    } else {
+                        Text(Currency.format(draft.amount, code: currencyCode))
+                            .font(.system(size: heroSize, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color.tulaBrandFallback)
+                            .monospacedDigit()
+                    }
+                }
+                .reviewRing(active: draft.confidence.amount < .high)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !editingAmount else { return }
+            Haptics.tap()
+            amountFocused = true
         }
         .shadow(color: Color.tulaBrandFallback.opacity(0.25), radius: 18, y: 4)
         .padding(.vertical, Spacing.lg)
+    }
+
+    private func beginEditingAmount() {
+        amountText = draft.amount > 0 ? trimmedAmount(draft.amount) : ""
+        editingAmount = true
     }
 
     // MARK: Details
@@ -237,7 +293,7 @@ struct EditableExpenseCard: View {
     private var merchantRow: some View {
         HStack(spacing: Spacing.sm) {
             rowIcon("mappin.circle.fill", color: .blue.opacity(0.7))
-            Text("Merchant").font(.subheadline).foregroundStyle(.white.opacity(0.55))
+            Text("Merchant").font(.subheadline).foregroundStyle(.white.opacity(0.65))
             Spacer()
             if editingMerchant {
                 TextField("Merchant", text: $merchantText)
@@ -258,22 +314,23 @@ struct EditableExpenseCard: View {
                 } label: {
                     Text(draft.merchant?.isEmpty == false ? draft.merchant! : "Add merchant")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(draft.merchant?.isEmpty == false ? .white : .white.opacity(0.45))
+                        .foregroundStyle(draft.merchant?.isEmpty == false ? .white : .white.opacity(0.6))
                         .reviewRing(active: draft.confidence.merchant < .high && draft.merchant?.isEmpty == false)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Merchant, \(draft.merchant ?? "not set"). Tap to edit.")
+                .accessibilityHint(draft.confidence.merchant < .high && draft.merchant?.isEmpty == false ? "Low confidence, please verify" : "")
             }
         }
         .padding(.horizontal, Spacing.lg)
-        .frame(minHeight: 36)
+        .frame(minHeight: 44)
     }
 
     private var accountRow: some View {
         HStack(spacing: Spacing.sm) {
             rowIcon(draft.account.map(Self.icon(for:)) ?? "creditcard",
-                    color: draft.account.map { Color(hex: $0.colorHex) } ?? .white.opacity(0.45))
-            Text("Account").font(.subheadline).foregroundStyle(.white.opacity(0.55))
+                    color: draft.account.map { Color(hex: $0.colorHex) } ?? .white.opacity(0.6))
+            Text("Account").font(.subheadline).foregroundStyle(.white.opacity(0.65))
             Spacer()
             Menu {
                 ForEach(activeAccounts, id: \.id) { account in
@@ -288,23 +345,24 @@ struct EditableExpenseCard: View {
                 HStack(spacing: 4) {
                     Text(draft.account?.name ?? "Select account")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(draft.account == nil ? .white.opacity(0.45) : .white)
+                        .foregroundStyle(draft.account == nil ? .white.opacity(0.6) : .white)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
                 .reviewRing(active: draft.confidence.account < .high)
             }
             .accessibilityLabel("Account, \(draft.account?.name ?? "not set"). Tap to change.")
+            .accessibilityHint(draft.confidence.account < .high ? "Low confidence, please verify" : "")
         }
         .padding(.horizontal, Spacing.lg)
-        .frame(minHeight: 36)
+        .frame(minHeight: 44)
     }
 
     private var dateRow: some View {
         HStack(spacing: Spacing.sm) {
-            rowIcon("calendar", color: .white.opacity(0.55))
-            Text("Date").font(.subheadline).foregroundStyle(.white.opacity(0.55))
+            rowIcon("calendar", color: .white.opacity(0.65))
+            Text("Date").font(.subheadline).foregroundStyle(.white.opacity(0.65))
             Spacer()
             Button {
                 Haptics.tap()
@@ -315,15 +373,15 @@ struct EditableExpenseCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Date, \(dateLabel). Tap to change.")
         }
         .padding(.horizontal, Spacing.lg)
-        .frame(minHeight: 36)
+        .frame(minHeight: 44)
         .sheet(isPresented: $showDatePicker) { datePickerSheet }
     }
 
@@ -332,16 +390,13 @@ struct EditableExpenseCard: View {
         let cal = Calendar.current
         if cal.isDateInToday(draft.date) { return "Today" }
         if cal.isDateInYesterday(draft.date) { return "Yesterday" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "d MMM yyyy"
-        return formatter.string(from: draft.date)
+        return draft.date.formatted(.dateTime.day().month(.abbreviated).year())
     }
 
     /// Graphical date picker on a standard (readable) sheet background.
     private var datePickerSheet: some View {
         NavigationStack {
-            DatePicker("Date", selection: $draft.date,
-                       in: ...Date.now, displayedComponents: .date)
+            DatePicker("Date", selection: $draft.date, displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .tint(Color.tulaBrandFallback)
                 .padding()
@@ -425,9 +480,19 @@ struct EditableExpenseCard: View {
 
 /// Amber pulsing outline that marks a field the parser wasn't sure about.
 /// Draws attention without blocking — the value is still usable as-is.
+/// The ring is the *visual* channel only; every field that wears it also
+/// exposes a "Low confidence, please verify" accessibility hint so the
+/// information isn't carried by colour + motion alone.
 private struct ReviewRing: ViewModifier {
     var active: Bool
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var ringOpacity: Double {
+        guard active else { return 0 }
+        if reduceMotion { return 0.6 }      // steady, no pulse
+        return pulse ? 0.7 : 0.3
+    }
 
     func body(content: Content) -> some View {
         content
@@ -435,10 +500,10 @@ private struct ReviewRing: ViewModifier {
             .padding(.vertical, active ? 4 : 0)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.orange.opacity(active ? (pulse ? 0.7 : 0.3) : 0), lineWidth: 1.5)
+                    .strokeBorder(Color.orange.opacity(ringOpacity), lineWidth: 1.5)
             )
             .onAppear {
-                guard active else { return }
+                guard active, !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
                     pulse = true
                 }
@@ -486,9 +551,9 @@ struct ResultActionBar: View {
                     Image(systemName: "checkmark").font(.caption.weight(.bold))
                     Text(saveTitle).font(.headline.weight(.semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(canSave ? Color.onBrand : .white.opacity(0.6))
                 .frame(maxWidth: .infinity)
-                .frame(height: 54)
+                .frame(minHeight: 54)
                 .background(canSave ? Color.tulaBrandFallback : Color.tulaBrandFallback.opacity(0.2),
                            in: Capsule())
                 .shadow(color: canSave ? Color.tulaBrandFallback.opacity(0.4) : .clear, radius: 18, y: 6)
@@ -503,9 +568,9 @@ struct ResultActionBar: View {
                 Image(systemName: icon).font(.subheadline.weight(.medium))
                 Text(title).font(.caption2.weight(.medium))
             }
-            .foregroundStyle(.white.opacity(0.6))
+            .foregroundStyle(.white.opacity(0.7))
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(minHeight: 54)
             .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
         }
     }

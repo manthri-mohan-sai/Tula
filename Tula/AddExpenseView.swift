@@ -17,12 +17,6 @@ struct AddExpenseView: View {
     @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
     @Query private var allMerchantRules: [MerchantRule]
 
-    /// Recent expenses, descending by date. Powers the predictive chip
-    /// strip — we look back across the last 100 expenses and surface
-    /// the user's habitual (amount, merchant, category) tuples when
-    /// the current amount entry matches a frequent value.
-    @Query(sort: \Expense.date, order: .reverse) private var recentExpensesForPredictions: [Expense]
-
     @AppStorage("lastUsedAccountID") private var lastUsedAccountID: String = ""
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
 
@@ -38,6 +32,9 @@ struct AddExpenseView: View {
     @State private var tax: Double = 0
     @State private var discount: Double = 0
     @State private var categoryManuallySet: Bool
+    /// Set when the user (or a receipt's card match) picked the account,
+    /// so a merchant suggestion never overrides a deliberate choice.
+    @State private var accountManuallySet: Bool = false
     @State private var showingDeleteConfirm = false
     @State private var categoriesExpanded = false
     @State private var savingInProgress: Bool = false
@@ -64,6 +61,24 @@ struct AddExpenseView: View {
     /// Tracks which predictive chip (if any) is currently animating its
     /// "I notice this matches your history" pulse.
     @State private var pulsingChipID: String? = nil
+
+    /// Merchant ranking for the suggestion chips. Built once per
+    /// presentation from a history snapshot rather than a live `@Query`,
+    /// so typing never re-walks (or re-faults) the whole expense table.
+    @State private var suggestionEngine = MerchantSuggestionEngine(history: [], rules: [])
+    @State private var suggestionHistoryLoaded = false
+    /// Cached query result; recomputed only when merchant text, amount or
+    /// merchant-field focus changes.
+    @State private var merchantSuggestions: [MerchantSuggestionEngine.Suggestion] = []
+    /// Key of the chip last tapped. Hidden while the merchant field still
+    /// holds that merchant, so the strip doesn't offer what was just chosen.
+    @State private var appliedSuggestionKey: String? = nil
+    @FocusState private var merchantFocused: Bool
+
+    /// Most recent expenses snapshotted for suggestions and the
+    /// time-of-day default category. Older history barely moves a
+    /// 30-day-half-life frecency score.
+    private static let suggestionHistoryLimit = 1500
 
     /// Receipt photo state. `receiptImage` is the working in-memory copy
     /// shown in the thumbnail; we only store the compressed Data on save.
@@ -128,6 +143,7 @@ struct AddExpenseView: View {
             _tax = State(initialValue: e.tax ?? 0)
             _discount = State(initialValue: e.discount ?? 0)
             _categoryManuallySet = State(initialValue: true)
+            _accountManuallySet = State(initialValue: true)
             // Decode stored receipt blob into a UIImage so the thumbnail
             // renders immediately when the form opens in edit mode.
             // Decoding is cheap (~50ms for a 200KB JPEG) and synchronous
@@ -178,11 +194,13 @@ struct AddExpenseView: View {
                     amountHero
                         .padding(.top, Spacing.lg)
 
-                    // Predictive chips: when the amount entered matches
-                    // recent expense patterns, surface chips that one-tap
-                    // fill merchant + category + item. The "Tula moment" —
-                    // a glow-and-breathe entrance signals "I recognized this."
-                    if !predictiveSuggestions.isEmpty {
+                    // Predictive chips: past merchants matching the amount
+                    // or the typed merchant, one tap to fill merchant +
+                    // category + account. The "Tula moment" — a glow-and-
+                    // breathe entrance signals "I recognized this." While
+                    // the merchant field is focused the strip moves under
+                    // it (see `detailsCard`) so it stays above the keyboard.
+                    if !merchantFocused && !merchantSuggestions.isEmpty {
                         predictiveChipsStrip
                             .padding(.horizontal, Spacing.xl)
                     }
@@ -278,7 +296,8 @@ struct AddExpenseView: View {
                 }
             }
             .onAppear {
-                setupDefaults()
+                let recentHistory = loadSuggestionHistoryIfNeeded()
+                setupDefaults(recentExpenses: recentHistory)
                 if openCameraOnAppear {
                     // Scan mode: open camera after the sheet finishes
                     // presenting. Don't focus the amount field — the
@@ -296,8 +315,13 @@ struct AddExpenseView: View {
             }
             .onChange(of: merchant) { _, newValue in
                 applyMerchantRule(for: newValue)
+                refreshMerchantSuggestions()
+            }
+            .onChange(of: merchantFocused) {
+                refreshMerchantSuggestions()
             }
             .onChange(of: amount) { old, new in
+                refreshMerchantSuggestions()
                 guard splitModeActive, !splitRows.isEmpty else { return }
                 splitRows[0].amount = max(0, splitRows[0].amount + (new - old))
             }
@@ -367,100 +391,91 @@ struct AddExpenseView: View {
 
     // MARK: - Predictive Suggestions
     //
-    // Surfaces the user's most-probable expense completions based on past
-    // behavior. Three sources, in priority order:
+    // Surfaces the user's most-probable merchant based on past behaviour,
+    // ranked by `MerchantSuggestionEngine`:
     //
-    // 1. **Exact amount match**: when the user types an amount they've
-    //    spent before, recent expenses at that exact amount are surfaced
-    //    first — "you spent ₹350 at Swiggy last week, same thing?"
-    // 2. **Frequent merchants in recent activity**: when no amount match,
-    //    surface the top-3 merchants by visit count over the last 60 days.
-    //    Predicts "you're probably going to log Mayur Mess again."
-    // 3. Empty when neither produces signal — chips simply don't appear.
+    // - **Typing a merchant**: merchants with a word starting with the
+    //   typed text, best match first, then frecency.
+    // - **Amount entered**: merchants paid that exact amount before come
+    //   first — "you spent ₹350 at Swiggy last week, same thing?"
+    // - **Merchant field focused, nothing typed**: most frecent merchants.
     //
-    // Tapping a chip fills merchant + category + item in sequence with a
-    // wave animation. The amount stays as the user entered it (we don't
-    // overwrite — they've already committed to that number).
+    // Tapping a chip fills merchant + category + account (category and
+    // account only when the user hasn't chosen them). The amount stays as
+    // the user entered it — they've already committed to that number.
 
-    /// Suggestion shown as a chip. Carries enough info to fill the form
-    /// from a single tap, plus a stable ID for SwiftUI ForEach + animation.
-    ///
-    /// **ID stability**: derived deterministically from merchant + isExactAmountMatch
-    /// rather than fresh UUID per recompute. Without this, SwiftUI's
-    /// ForEach diff would treat every chip as "removed and re-added" on
-    /// any state change — re-triggering the breathing animation on
-    /// every keystroke, which would feel like spam, not delight.
-    struct PredictiveSuggestion: Identifiable {
-        let id: String
-        let merchant: String
-        let category: Category?
-        let item: String?
-        let recentAmount: Double?
-        let visitCount: Int
-        let isExactAmountMatch: Bool
+    /// Snapshots recent expenses and merchant rules into the suggestion
+    /// engine, once per presentation. Returns the fetched expenses so
+    /// `setupDefaults` can reuse them instead of fetching again.
+    private func loadSuggestionHistoryIfNeeded() -> [Expense] {
+        guard !suggestionHistoryLoaded else { return [] }
+        suggestionHistoryLoaded = true
+
+        var descriptor = FetchDescriptor<Expense>(
+            sortBy: [SortDescriptor(\.date, order: .reverse)]
+        )
+        descriptor.fetchLimit = Self.suggestionHistoryLimit
+        let recent = (try? context.fetch(descriptor)) ?? []
+
+        let editingID = existingExpense?.id
+        let history: [MerchantSuggestionEngine.HistoryEntry] = recent.compactMap { expense in
+            guard expense.id != editingID,
+                  let name = expense.merchant,
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            return MerchantSuggestionEngine.HistoryEntry(
+                merchant: name,
+                categoryID: expense.category?.id,
+                accountID: expense.account?.id,
+                amount: expense.amount,
+                date: expense.date,
+                note: expense.note
+            )
+        }
+        let rules: [MerchantSuggestionEngine.RuleEntry] = allMerchantRules.map { rule in
+            MerchantSuggestionEngine.RuleEntry(
+                pattern: rule.pattern,
+                categoryID: rule.category?.id,
+                accountID: rule.account?.id,
+                isUserDefined: rule.isUserDefined
+            )
+        }
+        suggestionEngine = MerchantSuggestionEngine(history: history, rules: rules)
+        refreshMerchantSuggestions()
+        return recent
     }
 
-    /// Top predictive suggestions for the current form state. Cached
-    /// implicitly via SwiftUI's view diffing — recomputes only when the
-    /// amount changes (driving the dependency).
-    private var predictiveSuggestions: [PredictiveSuggestion] {
-        guard amount > 0 else { return [] }
-        let cutoff = Calendar.current.date(byAdding: .day, value: -60, to: .now) ?? .now
-        let pool = recentExpensesForPredictions
-            .filter { $0.date >= cutoff }
-            .prefix(100)
-
-        // Phase 1: exact amount matches first. Group by merchant so
-        // 3 visits to Swiggy at ₹350 surface as one chip, not three.
-        let exactMatches = pool
-            .filter { abs($0.amount - amount) < 0.5 && ($0.merchant?.isEmpty == false) }
-        let exactByMerchant = Dictionary(grouping: exactMatches) { $0.merchant ?? "" }
-        var suggestions: [PredictiveSuggestion] = exactByMerchant
-            .compactMap { (merchant, expenses) -> PredictiveSuggestion? in
-                guard let first = expenses.first else { return nil }
-                return PredictiveSuggestion(
-                    // Stable ID: merchant + match-type tag. Same merchant
-                    // at the same amount across renders produces the same
-                    // string, so SwiftUI treats this as the same chip and
-                    // doesn't re-trigger the breathing animation.
-                    id: "exact-\(merchant)",
-                    merchant: merchant,
-                    category: first.category,
-                    item: first.note,
-                    recentAmount: first.amount,
-                    visitCount: expenses.count,
-                    isExactAmountMatch: true
-                )
-            }
-            .sorted { $0.visitCount > $1.visitCount }
-
-        // Phase 2: fill remaining slots (cap 3 chips total) with top
-        // frequent merchants that aren't already in exact matches.
-        if suggestions.count < 3 {
-            let frequentByMerchant = Dictionary(grouping: pool.filter { ($0.merchant?.isEmpty == false) }) {
-                $0.merchant ?? ""
-            }
-            let existingMerchants = Set(suggestions.map { $0.merchant.lowercased() })
-            let frequent = frequentByMerchant
-                .filter { !existingMerchants.contains($0.key.lowercased()) }
-                .map { (merchant, expenses) -> PredictiveSuggestion in
-                    let first = expenses.first
-                    return PredictiveSuggestion(
-                        id: "frequent-\(merchant)",
-                        merchant: merchant,
-                        category: first?.category,
-                        item: nil,  // amount-agnostic suggestions skip item
-                        recentAmount: nil,
-                        visitCount: expenses.count,
-                        isExactAmountMatch: false
-                    )
-                }
-                .sorted { $0.visitCount > $1.visitCount }
-                .prefix(3 - suggestions.count)
-            suggestions.append(contentsOf: frequent)
+    /// Re-queries the engine for the current merchant text and amount.
+    /// Hidden in the resting state (nothing typed, no amount) and when
+    /// reviewing an existing expense, unless the merchant field is focused.
+    private func refreshMerchantSuggestions() {
+        let typed = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let applied = appliedSuggestionKey,
+           MerchantSuggestionEngine.canonicalKey(typed) != applied {
+            appliedSuggestionKey = nil
         }
 
-        return Array(suggestions.prefix(3))
+        let wantsSuggestions = merchantFocused || (!isEditing && (!typed.isEmpty || amount > 0))
+        var results: [MerchantSuggestionEngine.Suggestion] = []
+        if wantsSuggestions {
+            let hiddenKey = appliedSuggestionKey
+            results = suggestionEngine
+                .suggestions(matching: typed, amount: amount > 0 ? amount : nil)
+                .filter { $0.id != hiddenKey }
+        }
+        if results != merchantSuggestions {
+            merchantSuggestions = results
+        }
+    }
+
+    private func activeCategory(withID id: UUID?) -> Category? {
+        guard let id else { return nil }
+        return allCategories.first { $0.id == id && !$0.isArchived }
+    }
+
+    private func activeAccount(withID id: UUID?) -> Account? {
+        guard let id else { return nil }
+        return allAccounts.first { $0.id == id && !$0.isArchived }
     }
 
     /// Predictive chips strip. Title bar with ✨ glyph + horizontal scroll
@@ -481,7 +496,7 @@ struct AddExpenseView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: Spacing.sm) {
-                    ForEach(predictiveSuggestions) { suggestion in
+                    ForEach(merchantSuggestions) { suggestion in
                         predictiveChip(for: suggestion)
                     }
                 }
@@ -489,24 +504,30 @@ struct AddExpenseView: View {
                 .padding(.horizontal, 2)
             }
             .scrollClipDisabled()
+            // The form dismisses the keyboard on scroll; swiping through
+            // chips while typing a merchant must not.
+            .scrollDismissesKeyboard(.never)
         }
         .transition(.asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.95, anchor: .top)),
             removal: .opacity
         ))
-        // Animation key: use the count of suggestions + a hash of the
-        // merchant set. Cheaper for SwiftUI's diffing than mapping the
-        // UUIDs into an array, and avoids any type-inference quirks with
-        // `.animation(_:value:)` and arrays of identifiable IDs.
-        .animation(.snappy(duration: 0.3), value: predictiveSuggestions.count)
+        .animation(.snappy(duration: 0.3), value: merchantSuggestionIDs)
+    }
+
+    private var merchantSuggestionIDs: [String] {
+        merchantSuggestions.map { $0.id }
     }
 
     /// Contextual header text — "Recent at ₹350" when amount matches,
-    /// "Frequent merchants" when surfacing the fallback list. The label
-    /// teaches the user what the chips mean without being preachy.
+    /// "Matching merchants" while typing, "Frequent merchants" otherwise.
+    /// The label teaches the user what the chips mean without being preachy.
     private var predictiveHeaderText: String {
-        if predictiveSuggestions.contains(where: { $0.isExactAmountMatch }) {
+        if merchantSuggestions.contains(where: { $0.isExactAmountMatch }) {
             return "Recent at \(Currency.format(amount, code: currencyCode))"
+        }
+        if !merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Matching merchants"
         }
         return "Frequent merchants"
     }
@@ -515,7 +536,7 @@ struct AddExpenseView: View {
     /// helper because inlining `pulsingChipID == suggestion.id` repeatedly
     /// inside complex SwiftUI view builders sometimes confuses the type
     /// checker — making this a typed `Bool` function removes ambiguity.
-    private func isChipPulsing(_ suggestion: PredictiveSuggestion) -> Bool {
+    private func isChipPulsing(_ suggestion: MerchantSuggestionEngine.Suggestion) -> Bool {
         guard let active = pulsingChipID else { return false }
         return active == suggestion.id
     }
@@ -523,18 +544,19 @@ struct AddExpenseView: View {
     /// Single predictive chip. The exact-match variant breathes with a
     /// soft amber glow; the frequent-merchant variant is calm and gray.
     /// Tap fills the form in sequence.
-    private func predictiveChip(for suggestion: PredictiveSuggestion) -> some View {
+    private func predictiveChip(for suggestion: MerchantSuggestionEngine.Suggestion) -> some View {
         let pulsing = isChipPulsing(suggestion)
+        let category = activeCategory(withID: suggestion.categoryID)
         return Button {
             applyPredictiveSuggestion(suggestion)
         } label: {
             HStack(spacing: 6) {
-                if let category = suggestion.category {
+                if let category {
                     Image(systemName: category.iconKey)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color(hex: category.colorHex))
                 }
-                Text(suggestion.merchant)
+                Text(suggestion.displayName)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -588,28 +610,37 @@ struct AddExpenseView: View {
     }
 
     /// Apply a predictive suggestion to the form. Fills merchant first,
-    /// then category, then item with a cascading delay — produces a
-    /// satisfying "wave" effect that confirms the action visibly. The
-    /// amount stays unchanged (user already entered it deliberately).
-    private func applyPredictiveSuggestion(_ suggestion: PredictiveSuggestion) {
+    /// then category + account, then item with a cascading delay —
+    /// produces a satisfying "wave" effect that confirms the action
+    /// visibly. Category and account are filled only when the user hasn't
+    /// picked them; the item only when empty. The amount stays unchanged.
+    private func applyPredictiveSuggestion(_ suggestion: MerchantSuggestionEngine.Suggestion) {
         Haptics.success()
+        let category = activeCategory(withID: suggestion.categoryID)
+        let account = activeAccount(withID: suggestion.accountID)
+        appliedSuggestionKey = suggestion.id
         // Wave-fill: each field animates in 80ms after the previous.
         // The total delay (~250ms) is short enough to feel instant but
         // long enough that the user perceives the form completing itself.
         withAnimation(.snappy(duration: 0.2)) {
-            merchant = suggestion.merchant
+            merchant = suggestion.displayName
         }
+        // `onChange(of: merchant)` doesn't fire when the text already
+        // equals the display name; refresh so the chosen chip still hides.
+        refreshMerchantSuggestions()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             withAnimation(.snappy(duration: 0.2)) {
-                if let category = suggestion.category {
+                if !categoryManuallySet, let category {
                     selectedCategory = category
-                    categoryManuallySet = true
+                }
+                if !accountManuallySet, !splitModeActive, let account {
+                    selectedAccount = account
                 }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             withAnimation(.snappy(duration: 0.2)) {
-                if let item = suggestion.item, !item.isEmpty {
+                if note.isEmpty, let item = suggestion.note, !item.isEmpty {
                     note = item
                 }
             }
@@ -1021,6 +1052,7 @@ struct AddExpenseView: View {
                         .id(account.id)
                         .onTapGesture {
                             Haptics.selection()
+                            accountManuallySet = true
                             withAnimation(AppAnimation.bouncy) {
                                 selectedAccount = account
                             }
@@ -1125,6 +1157,12 @@ struct AddExpenseView: View {
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .multilineTextAlignment(.trailing)
+                        .focused($merchantFocused)
+                }
+                if merchantFocused && !merchantSuggestions.isEmpty {
+                    predictiveChipsStrip
+                        .padding(.horizontal, Spacing.lg)
+                        .padding(.bottom, Spacing.sm)
                 }
                 Divider().padding(.leading, 48)
                 detailRow(label: "Item", icon: "text.alignleft") {
@@ -1779,6 +1817,7 @@ struct AddExpenseView: View {
                     cardLast4: smartResult?.cardLast4,
                     rawText: isDirectImageMode ? nil : regexResult?.rawText
                 ) {
+                    accountManuallySet = true
                     withAnimation(.snappy(duration: 0.25)) {
                         selectedAccount = matched
                     }
@@ -2026,7 +2065,7 @@ struct AddExpenseView: View {
 
     // MARK: - Logic
 
-    private func setupDefaults() {
+    private func setupDefaults(recentExpenses: [Expense]) {
         if isEditing { return }
         if selectedAccount == nil {
             if !lastUsedAccountID.isEmpty,
@@ -2041,14 +2080,14 @@ struct AddExpenseView: View {
         // time of day based on the user's history. Only if no category
         // was already set (e.g. from a merchant rule or receipt parse).
         if selectedCategory == nil && !categoryManuallySet {
-            selectedCategory = timeBasedDefaultCategory()
+            selectedCategory = timeBasedDefaultCategory(recentExpenses: recentExpenses)
         }
     }
 
     /// Returns the user's most commonly used category for the current
     /// time-of-day bucket, based on recent expense history. Returns nil
     /// if no clear pattern exists (fewer than 3 data points).
-    private func timeBasedDefaultCategory() -> Category? {
+    private func timeBasedDefaultCategory(recentExpenses: [Expense]) -> Category? {
         let hour = Calendar.current.component(.hour, from: .now)
         let bucket: ClosedRange<Int>
         switch hour {
@@ -2058,7 +2097,7 @@ struct AddExpenseView: View {
         case 18...22: bucket = 18...22  // Evening/Dinner
         default:      return nil        // Late night — no default
         }
-        let recent = Array(recentExpensesForPredictions.prefix(200))
+        let recent = Array(recentExpenses.prefix(200))
         let matching = recent.filter { expense in
             let h = Calendar.current.component(.hour, from: expense.date)
             return bucket.contains(h) && expense.category != nil
@@ -2071,20 +2110,22 @@ struct AddExpenseView: View {
         return topEntry.value.first?.category
     }
 
+    /// Live category prediction while the merchant is typed: merchant rule
+    /// first (user rules before defaults), else the known merchant's
+    /// most-used category. Shares the engine with the suggestion chips so
+    /// typing a name and tapping its chip always pick the same category.
     private func applyMerchantRule(for input: String) {
         guard !categoryManuallySet else { return }
-        let needle = input.lowercased().trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
             selectedCategory = nil
             return
         }
-        let userRules = allMerchantRules.filter { $0.isUserDefined }
-        let defaultRules = allMerchantRules.filter { !$0.isUserDefined }
-        for rule in userRules + defaultRules {
-            if needle.contains(rule.pattern) {
-                withAnimation(AppAnimation.snappy) { selectedCategory = rule.category }
-                return
-            }
+        guard let category = activeCategory(
+            withID: suggestionEngine.predictedCategoryID(forMerchant: trimmed)
+        ) else { return }
+        if selectedCategory?.id != category.id {
+            withAnimation(AppAnimation.snappy) { selectedCategory = category }
         }
     }
 

@@ -24,44 +24,64 @@ struct EMISetupSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var descriptionText = ""
-    @State private var totalText = ""
+    @State private var total: Double = 0
     @State private var months = 3
     @State private var hasInterest = false
-    @State private var interestText = ""
-    @State private var processingFeeText = ""
+    @State private var interestAmount: Double = 0
+    @State private var processingFee: Double = 0
     @State private var firstDate = Date()
     @State private var category: Category?
     @State private var account: Account?
+    @State private var didHydrate = false
 
-    private var total: Double { Double(totalText) ?? 0 }
-    private var interest: Double { hasInterest ? (Double(interestText) ?? 0) : 0 }
-    private var processingFee: Double { Double(processingFeeText) ?? 0 }
+    private var interest: Double { hasInterest ? interestAmount : 0 }
     private var perMonth: Double {
         EMIPlanner.installmentAmount(total: total, interest: interest, months: months)
     }
     private var isValid: Bool { total > 0 && months >= 2 && account != nil }
+
+    /// Why "Create" is disabled, so the user is never left guessing.
+    private var disabledReason: String? {
+        if total <= 0 { return "Enter the total amount to continue." }
+        if account == nil { return "Choose an account to continue." }
+        return nil
+    }
+
+    private func moneyRow(_ label: String, value: Binding<Double>) -> some View {
+        HStack {
+            Text(label)
+                .accessibilityHidden(true)
+            Spacer(minLength: Spacing.md)
+            // Not `.combine`: merging a TextField into a combined element
+            // breaks VoiceOver editing. The field carries the label itself.
+            FormattedAmountField(
+                value: value,
+                currencyCode: currencyCode,
+                placeholder: "0",
+                accessibilityLabel: label
+            )
+                .frame(minWidth: 96)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Purchase") {
                     TextField("Description (e.g. Car Insurance)", text: $descriptionText)
-                    TextField("Total amount", text: $totalText)
-                        .keyboardType(.decimalPad)
+                    moneyRow("Total amount", value: $total)
                 }
 
                 Section("Plan") {
-                    Stepper("Tenure: \(months) months", value: $months, in: 2...36)
+                    Stepper("Tenure: ^[\(months) month](inflect: true)", value: $months, in: 2...36)
                     DatePicker("First payment",
                                selection: $firstDate,
                                displayedComponents: .date)
                     Toggle("Add interest", isOn: $hasInterest)
                     if hasInterest {
-                        TextField("Total interest over tenure", text: $interestText)
-                            .keyboardType(.decimalPad)
+                        moneyRow("Total interest over tenure", value: $interestAmount)
                     }
-                    TextField("Processing fee (one-time)", text: $processingFeeText)
-                        .keyboardType(.decimalPad)
+                    moneyRow("Processing fee (one-time)", value: $processingFee)
                 }
 
                 Section("Category & Account") {
@@ -78,28 +98,34 @@ struct EMISetupSheet: View {
                         }
                     }
                     if account?.kind == .creditCard {
-                        Text("On a credit card the full amount is billed now, but "
-                             + "Tula tracks the EMI as a monthly spend so your "
-                             + "cash-flow stays accurate. Log your card bill "
-                             + "payment separately as a transfer.")
-                            .font(.caption2)
+                        Text("On a credit card the full amount is billed now, but Tula tracks the EMI as a monthly spend so your cash-flow stays accurate. Log your card bill payment separately as a transfer.")
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 if isValid {
                     Section {
-                        Text("\(months) monthly payments of "
-                             + "\(Currency.format(perMonth, code: currencyCode)) "
-                             + "starting \(firstDate.formatted(date: .abbreviated, time: .omitted))."
-                             + (processingFee > 0
-                                ? " Plus a one-time \(Currency.format(processingFee, code: currencyCode)) processing fee."
-                                : ""))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        let perMonthText = Currency.format(perMonth, code: currencyCode)
+                        let startText = firstDate.formatted(date: .abbreviated, time: .omitted)
+                        if processingFee > 0 {
+                            let feeText = Currency.format(processingFee, code: currencyCode)
+                            Text("^[\(months) monthly payment](inflect: true) of \(perMonthText) starting \(startText). Plus a one-time \(feeText) processing fee.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("^[\(months) monthly payment](inflect: true) of \(perMonthText) starting \(startText).")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     } footer: {
-                        Text("Each payment is logged automatically on its due "
-                             + "date, so your balance updates month by month.")
+                        Text("Each payment is logged automatically on its due date, so your balance updates month by month.")
+                    }
+                } else if let disabledReason {
+                    Section {
+                        EmptyView()
+                    } footer: {
+                        Label(disabledReason, systemImage: "info.circle")
                     }
                 }
             }
@@ -115,12 +141,12 @@ struct EMISetupSheet: View {
                 }
             }
             .onAppear {
-                if initialAmount > 0, totalText.isEmpty {
-                    totalText = String(format: "%.0f", initialAmount)
-                }
-                if descriptionText.isEmpty { descriptionText = initialDescription }
-                if category == nil { category = initialCategory }
-                if account == nil { account = initialAccount ?? accounts.first }
+                guard !didHydrate else { return }
+                didHydrate = true
+                if initialAmount > 0 { total = initialAmount }
+                descriptionText = initialDescription
+                category = initialCategory
+                account = initialAccount ?? accounts.first
             }
         }
     }

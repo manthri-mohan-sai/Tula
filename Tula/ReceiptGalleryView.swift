@@ -7,17 +7,27 @@ import SwiftData
 struct ReceiptGalleryView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Only expenses that actually carry a receipt — the predicate keeps
+    /// the store from faulting every expense (and its image blob) just
+    /// to filter most of them out again.
+    @Query(
+        filter: #Predicate<Expense> { $0.receiptImageData != nil },
+        sort: \Expense.date, order: .reverse
+    ) private var allReceipts: [Expense]
     @PrimaryCurrency private var currencyCode
 
     @State private var searchText: String = ""
     @State private var editingExpense: Expense?
+    /// Decoded, downscaled thumbnails keyed by expense id. Filled by each
+    /// cell's `.task(id:)` so a JPEG is decoded once, off the main thread,
+    /// rather than on every body pass / search keystroke.
+    @State private var thumbnails: [UUID: UIImage] = [:]
 
     private var receipts: [Expense] {
-        let withReceipts = allExpenses.filter { $0.receiptImageData != nil }
         let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !trimmed.isEmpty else { return withReceipts }
-        return withReceipts.filter { expense in
+        guard !trimmed.isEmpty else { return allReceipts }
+        return allReceipts.filter { expense in
             if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: trimmed) { return true }
             if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: trimmed) { return true }
             if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: trimmed) { return true }
@@ -44,11 +54,12 @@ struct ReceiptGalleryView: View {
             }
     }
 
-    private let columns = [
-        GridItem(.flexible(), spacing: Spacing.sm),
-        GridItem(.flexible(), spacing: Spacing.sm),
-        GridItem(.flexible(), spacing: Spacing.sm)
-    ]
+    /// Three columns normally; two once the user is at an accessibility
+    /// text size so the caption has room to wrap instead of truncating.
+    private var columns: [GridItem] {
+        let count = dynamicTypeSize.isAccessibilitySize ? 2 : 3
+        return Array(repeating: GridItem(.flexible(), spacing: Spacing.sm), count: count)
+    }
 
     var body: some View {
         Group {
@@ -68,11 +79,13 @@ struct ReceiptGalleryView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                     Spacer()
-                                    Text("\(section.receipts.count)")
+                                    Text("^[\(section.receipts.count) receipt](inflect: true)")
                                         .font(.caption.weight(.medium))
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, Spacing.xs)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isHeader)
 
                                 LazyVGrid(columns: columns, spacing: Spacing.sm) {
                                     ForEach(section.receipts) { expense in
@@ -105,37 +118,70 @@ struct ReceiptGalleryView: View {
     }
 
     private func receiptThumbnail(_ expense: Expense) -> some View {
-        Button {
+        let caption = expense.merchant ?? expense.date.formatted(.dateTime.day().month(.abbreviated))
+        let amountText = Currency.format(expense.amount, code: currencyCode)
+        return Button {
             editingExpense = expense
         } label: {
             ZStack(alignment: .bottom) {
-                if let data = expense.receiptImageData,
-                   let image = UIImage(data: data) {
+                if let image = thumbnails[expense.id] {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(height: 150)
+                        // maxWidth pins the fill image to the grid cell's
+                        // width; height alone lets it report its overflow.
+                        .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150)
                         .clipped()
                 } else {
                     Rectangle()
                         .fill(Color.tulaCardSurface)
                         .frame(height: 150)
+                        .overlay {
+                            Image(systemName: "doc.text.image")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                        }
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(Currency.format(expense.amount, code: currencyCode))
+                    Text(amountText)
                         .font(.caption.weight(.bold))
-                    Text(expense.merchant ?? expense.date.formatted(.dateTime.day().month(.abbreviated)))
-                        .font(.system(size: 9))
-                        .lineLimit(1)
+                    Text(caption)
+                        .font(.caption2)
+                        .lineLimit(2)
                 }
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
-                .background(.ultraThinMaterial)
+                // Dark scrim under the material so the white caption stays
+                // legible regardless of how bright the photo behind it is.
+                .background(.ultraThinMaterial.opacity(0.9))
+                .background(Color.black.opacity(0.45))
+                .environment(\.colorScheme, .dark)
             }
             .clipShape(RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Receipt, \(caption), \(amountText), \(expense.date.formatted(date: .abbreviated, time: .omitted))")
+        .accessibilityHint("Opens the expense")
+        .task(id: expense.id) {
+            guard thumbnails[expense.id] == nil, let data = expense.receiptImageData else { return }
+            // `byPreparingThumbnail` decodes + downsamples off the main
+            // thread; the cell only ever holds a ~300pt image, not the
+            // full receipt JPEG.
+            let scale = await MainActor.run { UITraitCollection.current.displayScale }
+            guard let full = UIImage(data: data), full.size.width > 0, full.size.height > 0 else { return }
+            // `byPreparingThumbnail` stretches to exactly the size given, so
+            // keep the receipt's aspect ratio (short side ≈ 300pt) or tall
+            // receipts get squashed into a square.
+            let shortSide = min(full.size.width, full.size.height)
+            let factor = min(1, (300 * scale) / shortSide)
+            let target = CGSize(width: (full.size.width * factor).rounded(),
+                                height: (full.size.height * factor).rounded())
+            if let thumb = await full.byPreparingThumbnail(ofSize: target) {
+                thumbnails[expense.id] = thumb
+            }
+        }
     }
 
     private var emptyState: some View {
@@ -148,6 +194,7 @@ struct ReceiptGalleryView: View {
                     .font(.largeTitle)
                     .foregroundStyle(Color.tulaBrandFallback)
             }
+            .accessibilityHidden(true)
             Text("No receipts yet")
                 .font(.headline)
             Text("Attach a photo when adding an expense to see it here.")

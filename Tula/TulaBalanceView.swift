@@ -6,7 +6,9 @@ import SwiftUI
 /// - **Empty states**: breathing animation, scales in perfect balance
 /// - **Budget balance**: tilt reflects spent vs remaining
 ///
-/// SwiftUI shapes for crisp rendering. Respects Reduce Motion.
+/// SwiftUI shapes for crisp rendering. Respects Reduce Motion (live, via
+/// the environment). Hidden from VoiceOver when purely decorative; exposed
+/// as a single labelled element when it carries side labels or a tilt.
 struct TulaBalanceView: View {
     /// -1.0 (fully left-heavy) to +1.0 (fully right-heavy). 0 = balanced.
     var tilt: Double = 0
@@ -23,12 +25,21 @@ struct TulaBalanceView: View {
     var tintColor: Color = .tulaBrandFallback
 
     @State private var breathePhase: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Layout Constants
 
     private let dotRadius: CGFloat = 9
     private let beamHalfLength: CGFloat = 60
     private let beamThickness: CGFloat = 2.5
+
+    /// The view is informative (not decorative) when it has side labels or
+    /// is tilted to show a spent/remaining ratio.
+    private var isInformational: Bool {
+        leftLabel != nil || rightLabel != nil || abs(tilt) > 0.001
+    }
+
+    private var shouldBreathe: Bool { breathing && !reduceMotion }
 
     // MARK: - Body
 
@@ -37,30 +48,43 @@ struct TulaBalanceView: View {
             balanceGraphic
             if showLabel {
                 Text("तुला")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
         }
         .scaleEffect(scale * (breathePhase ? 1.04 : 1.0))
         .animation(
-            breathing && !AppAnimation.reduceMotion
+            shouldBreathe
                 ? .easeInOut(duration: 3).repeatForever(autoreverses: true)
                 : .default,
             value: breathePhase
         )
-        .onAppear {
-            if breathing && !AppAnimation.reduceMotion {
-                breathePhase = true
-            }
+        .onAppear { breathePhase = shouldBreathe }
+        // Stop the repeat-forever loop when scrolled off-screen or when
+        // Reduce Motion flips on while visible.
+        .onDisappear { breathePhase = false }
+        .onChange(of: shouldBreathe) { _, newValue in
+            breathePhase = newValue
         }
-        .onChange(of: breathing) { _, newValue in
-            if newValue && !AppAnimation.reduceMotion {
-                breathePhase = true
-            } else {
-                breathePhase = false
-            }
+        .accessibilityHidden(!isInformational)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue(accessibilityValueText)
+    }
+
+    private var accessibilityLabelText: String {
+        switch (leftLabel, rightLabel) {
+        case let (l?, r?): return "Balance of \(l) and \(r)"
+        default: return "Balance"
         }
-        .accessibilityHidden(true)
+    }
+
+    private var accessibilityValueText: String {
+        let clamped = min(max(tilt, -1), 1)
+        if abs(clamped) < 0.05 { return "Balanced" }
+        let side = clamped < 0 ? (leftLabel ?? "left") : (rightLabel ?? "right")
+        let strength = abs(clamped) > 0.66 ? "heavily" : (abs(clamped) > 0.33 ? "moderately" : "slightly")
+        return "Tilted \(strength) toward \(side)"
     }
 
     private var balanceGraphic: some View {
@@ -82,8 +106,8 @@ struct TulaBalanceView: View {
                         .frame(width: dotRadius * 2, height: dotRadius * 2)
                     if let leftLabel {
                         Text(leftLabel)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(tintColor.opacity(0.8))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .offset(x: -beamHalfLength)
@@ -95,14 +119,14 @@ struct TulaBalanceView: View {
                         .frame(width: dotRadius * 2, height: dotRadius * 2)
                     if let rightLabel {
                         Text(rightLabel)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(tintColor.opacity(0.8))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .offset(x: beamHalfLength)
             }
             .rotationEffect(angle)
-            .animation(AppAnimation.gentle, value: tilt)
+            .animation(reduceMotion ? nil : AppAnimation.gentle, value: tilt)
 
             // Fulcrum triangle
             Triangle()

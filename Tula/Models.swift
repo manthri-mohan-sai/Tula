@@ -252,6 +252,9 @@ enum ExpenseSource: String, Codable {
     case recurring    // Auto-created by a RecurringRule
     case imported     // Imported from a CSV file
     case automation   // Parsed from a bank/card alert via Shortcuts
+    case watch        // Quick-logged from the Apple Watch app
+    /// Retired "Pay through Tula" flow. Kept so rows saved by test builds still decode.
+    case upiPay
 }
 
 // MARK: - Transfer

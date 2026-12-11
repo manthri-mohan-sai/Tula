@@ -5,9 +5,12 @@ import SwiftData
 /// Three pre-filled account types — tap to create instantly.
 struct OnboardingAccountSetup: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
 
     @State private var createdKinds: Set<AccountKind> = []
+
+    @ScaledMetric(relativeTo: .title3) private var iconDiameter: CGFloat = 44
 
     var hasCreatedAccount: Bool {
         !createdKinds.isEmpty
@@ -32,11 +35,12 @@ struct OnboardingAccountSetup: View {
                         ZStack {
                             Circle()
                                 .fill(Color(hex: option.color).opacity(0.15))
-                                .frame(width: 44, height: 44)
+                                .frame(width: iconDiameter, height: iconDiameter)
                             Image(systemName: option.icon)
                                 .font(.title3.weight(.medium))
                                 .foregroundStyle(Color(hex: option.color))
                         }
+                        .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(option.name)
@@ -54,9 +58,11 @@ struct OnboardingAccountSetup: View {
                                 .font(.title3)
                                 .foregroundStyle(.green)
                                 .transition(.scale.combined(with: .opacity))
+                                .accessibilityHidden(true)
                         }
                     }
                     .padding(Spacing.md)
+                    .frame(minHeight: 44)
                     .background(
                         RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
                             .fill(Color.tulaCardSurface)
@@ -70,17 +76,16 @@ struct OnboardingAccountSetup: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .scaleEffect(isCreated ? 0.98 : 1.0)
-                .animation(AppAnimation.bouncy, value: isCreated)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("\(option.name)")
+                .scaleEffect(isCreated && !reduceMotion ? 0.98 : 1.0)
+                .animation(reduceMotion ? nil : AppAnimation.bouncy, value: isCreated)
+                .accessibilityLabel(option.name)
                 .accessibilityValue(isCreated ? "Created" : "Not created")
-                .accessibilityHint(isCreated ? "" : "Double tap to create this account")
+                .accessibilityHint(isCreated ? "" : "Creates this account")
             }
 
             Text("Add more in Settings later")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .padding(.top, Spacing.xs)
         }
         .padding(.horizontal, Spacing.lg)
@@ -99,7 +104,7 @@ struct OnboardingAccountSetup: View {
         context.safeSave()
 
         Haptics.success()
-        _ = withAnimation(AppAnimation.bouncy) {
+        _ = withAnimation(AppAnimation.adaptive(AppAnimation.bouncy)) {
             createdKinds.insert(option.kind)
         }
     }
