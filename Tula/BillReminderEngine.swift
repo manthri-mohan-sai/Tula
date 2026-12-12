@@ -95,6 +95,7 @@ enum BillReminderEngine {
         let calendar = Calendar.current
         let now = Date.now
         let currencyCode = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
+        let scope = PrivacyScopeStore.load()
 
         for rule in rules where rule.isBill && !rule.isPaused {
             guard let dueDate = nextBillDueDate(for: rule, now: now) else { continue }
@@ -130,6 +131,8 @@ enum BillReminderEngine {
                     content.title = "\(rule.name) due in \(offset) days"
                     content.body = "\(amountStr) · Heads up on your upcoming bill."
                 }
+
+                NotificationPrivacy.apply(to: content, kind: .bill, containsPrivate: scope.isPrivate(rule))
 
                 content.userInfo = [
                     "ruleID": rule.id.uuidString,

@@ -162,6 +162,9 @@ final class MonthlyReportCenter {
             content.body = "Your \(monthName) report is ready — see where your money went."
         }
         content.sound = .default
+        // The report itself never carries private items, but the total can
+        // still be hidden (Hide numbers, App lock).
+        NotificationPrivacy.apply(to: content, kind: .report)
 
         let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)

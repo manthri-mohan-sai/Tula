@@ -170,6 +170,8 @@ enum NotificationManager {
             let (title, body) = dailySummaryContent(using: context)
             content.title = title
             content.body = body
+            NotificationPrivacy.apply(to: content, kind: .summary,
+                                      containsPrivate: todayHasPrivate(using: context))
         } else {
             content.title = "Your daily spending summary"
             content.body = "Tap to see how your day went."
@@ -210,6 +212,16 @@ enum NotificationManager {
         } else {
             cancelMonthlySummary()
         }
+    }
+
+    /// Today's or this month's expenses include something private: the
+    /// summary would name it (top category, single merchant).
+    private static func todayHasPrivate(using context: ModelContext, since start: Date? = nil) -> Bool {
+        let from = start ?? Calendar.current.startOfDay(for: .now)
+        let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= from })
+        let expenses = (try? context.fetch(descriptor)) ?? []
+        let scope = PrivacyScope.make(in: context)
+        return expenses.contains { scope.isPrivate($0) }
     }
 
     private static func dailySummaryContent(using context: ModelContext) -> (title: String, body: String) {
@@ -463,6 +475,8 @@ enum NotificationManager {
                 body += diff > 0 ? " Up \(pct)% from last month." : " Down \(pct)% from last month."
             }
             content.body = body
+            NotificationPrivacy.apply(to: content, kind: .summary,
+                                      containsPrivate: todayHasPrivate(using: context, since: monthStart))
         } else {
             content.title = "\(monthName) Summary"
             content.body = "No expenses logged this month. Tap to catch up."
@@ -566,6 +580,8 @@ enum NotificationManager {
             ? "You've spent \(percent)% of your \(budget.period.shortLabel) budget."
             : "You've spent \(percent)% — keep an eye on \(budget.displayName.lowercased()) spend."
         content.sound = level.sound
+        NotificationPrivacy.apply(to: content, kind: .budget,
+                                  containsPrivate: PrivacyScopeStore.load().isPrivate(budget))
 
 
         // Fire-immediately style notification — no trigger means it
@@ -635,6 +651,7 @@ enum NotificationManager {
             identifier: confirmCategoryID,
             actions: [logAction, skipAction],
             intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: NotificationPrivacy.hiddenPreviewPlaceholder,
             options: []
         )
 
@@ -648,6 +665,7 @@ enum NotificationManager {
             identifier: billCategoryID,
             actions: [payAction],
             intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: NotificationPrivacy.hiddenPreviewPlaceholder,
             options: []
         )
 
@@ -686,7 +704,8 @@ enum NotificationManager {
     /// replaced — safe to call repeatedly across app launches.
     nonisolated static func scheduleConfirmation(ruleID: UUID, ruleName: String,
                                        amount: Double, currencyCode: String,
-                                       dueDate: Date, isBill: Bool = false) {
+                                       dueDate: Date, isBill: Bool = false,
+                                       isPrivate: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = ruleName
         let amountStr = Currency.format(amount, code: currencyCode)
@@ -695,6 +714,7 @@ enum NotificationManager {
             : "\(amountStr) · Did you have this?"
         content.sound = .default
         content.categoryIdentifier = confirmCategoryID
+        NotificationPrivacy.apply(to: content, kind: isBill ? .bill : .expense, containsPrivate: isPrivate)
 
         content.userInfo = [
             "ruleID": ruleID.uuidString,

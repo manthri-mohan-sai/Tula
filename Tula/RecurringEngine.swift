@@ -153,7 +153,8 @@ enum RecurringEngine {
                     amount: rule.amount,
                     currencyCode: code,
                     dueDate: nextDate,
-                    isBill: rule.isBill
+                    isBill: rule.isBill,
+                    isPrivate: PrivacyScopeStore.load().isPrivate(rule)
                 )
                 scheduled += 1
             }
