@@ -1780,7 +1780,9 @@ struct AddExpenseView: View {
             return
         }
         scanLockedForPlan = false
-        let allowOnDeviceFallback = plans.access(.onDeviceScanFallback).isGranted
+        // Cloud failures are reported, not papered over with an on-device
+        // read: wrong amounts are worse than none.
+        let allowOnDeviceFallback = false
 
         receiptOCRInFlight = true
         canRetryAIGate = false
@@ -1881,6 +1883,9 @@ struct AddExpenseView: View {
                 regexResult = initialRegex
             }
             let directMode = isDirectImageMode && !fallBackOnDevice
+            // On-device text recognition only ever supplements a cloud read;
+            // on its own its amounts and merchants are too unreliable to fill.
+            let fillRegex = smartResult == nil ? nil : regexResult
 
             await MainActor.run {
                 receiptOCRInFlight = false
@@ -1894,7 +1899,7 @@ struct AddExpenseView: View {
                    !forceCloudAI {
                     scanErrorMessage = "\(gateResult.reason) Tap Try Again if this is a receipt."
                     canRetryAIGate = true
-                } else if smartResult == nil && (directMode || regexResult == nil) {
+                } else if smartResult == nil {
                     scanErrorMessage = CloudAIParser.lastParseError
                         ?? "Couldn't read this receipt. Enter details manually."
                     canRetryAIGate = false
@@ -1908,12 +1913,12 @@ struct AddExpenseView: View {
                 if directMode {
                     mergedAmount = smartResult?.amount
                 } else {
-                    let isStructuredDoc = regexResult?.documentType == .upi
-                        || regexResult?.documentType == .orderSummary
-                    if isStructuredDoc, let rgx = regexResult?.amount, rgx > 0 {
+                    let isStructuredDoc = fillRegex?.documentType == .upi
+                        || fillRegex?.documentType == .orderSummary
+                    if isStructuredDoc, let rgx = fillRegex?.amount, rgx > 0 {
                         mergedAmount = rgx
                     } else {
-                        mergedAmount = smartResult?.amount ?? regexResult?.amount
+                        mergedAmount = smartResult?.amount ?? fillRegex?.amount
                     }
                 }
                 if let parsedAmount = mergedAmount, parsedAmount > 0,
@@ -1928,12 +1933,12 @@ struct AddExpenseView: View {
                 if directMode {
                     mergedMerchant = smartResult?.merchant
                 } else {
-                    let isStructuredDoc = regexResult?.documentType == .upi
-                        || regexResult?.documentType == .orderSummary
-                    if isStructuredDoc, let rgx = regexResult?.merchant, !rgx.isEmpty {
+                    let isStructuredDoc = fillRegex?.documentType == .upi
+                        || fillRegex?.documentType == .orderSummary
+                    if isStructuredDoc, let rgx = fillRegex?.merchant, !rgx.isEmpty {
                         mergedMerchant = rgx
                     } else {
-                        mergedMerchant = smartResult?.merchant ?? regexResult?.merchant
+                        mergedMerchant = smartResult?.merchant ?? fillRegex?.merchant
                     }
                 }
                 if let m = mergedMerchant, !m.isEmpty,
@@ -1948,7 +1953,7 @@ struct AddExpenseView: View {
                 if directMode {
                     resolvedDate = parseFMDate(smartResult?.date, time: smartResult?.time)
                 } else {
-                    resolvedDate = regexResult?.date ?? parseFMDate(smartResult?.date, time: smartResult?.time)
+                    resolvedDate = fillRegex?.date ?? parseFMDate(smartResult?.date, time: smartResult?.time)
                 }
                 if let parsedDate = resolvedDate, date == beforeDate,
                    Calendar.current.isDateInToday(date) {
@@ -1988,7 +1993,7 @@ struct AddExpenseView: View {
                 if let smart = smartResult, !smart.items.isEmpty {
                     itemsForNote = formatSmartItems(smart.items, total: amount)
                 } else if !directMode {
-                    itemsForNote = regexResult?.formattedNote(currencyCode: currencyCode)
+                    itemsForNote = fillRegex?.formattedNote(currencyCode: currencyCode)
                 } else {
                     itemsForNote = nil
                 }
@@ -2057,7 +2062,7 @@ struct AddExpenseView: View {
                 if let matched = resolveAccountFromReceipt(
                     paymentMode: smartResult?.paymentMode,
                     cardLast4: smartResult?.cardLast4,
-                    rawText: directMode ? nil : regexResult?.rawText
+                    rawText: directMode ? nil : fillRegex?.rawText
                 ) {
                     accountManuallySet = true
                     withAnimation(.snappy(duration: 0.25)) {

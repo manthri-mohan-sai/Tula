@@ -305,7 +305,8 @@ enum SmartExpenseParser {
                     return result
                 }
             case .onDeviceModel:
-                return await parseReceiptOnDevice(trimmed, categories: categories, documentType: documentType)
+                // Receipts are never read on device (see parseReceiptImage).
+                return nil
             }
         }
         return nil
@@ -583,14 +584,9 @@ enum SmartExpenseParser {
                     return result
                 }
             case .onDeviceModel:
-                // Cloud unavailable or failed. On-device OCR, then Apple FM
-                // over the text (FM is text-only).
-                guard let uiImage = UIImage(data: imageData) else { return nil }
-                let ocrResult = await ReceiptStorage.parse(uiImage)
-                guard !ocrResult.rawText.isEmpty else { return nil }
-                return await parseReceiptOnDevice(ocrResult.rawText,
-                                                  categories: categories,
-                                                  documentType: ocrResult.documentType)
+                // No on-device receipt reading: its results were too often
+                // wrong, and no answer beats a wrong one the user may save.
+                return nil
             }
         }
         return nil
