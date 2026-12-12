@@ -24,14 +24,11 @@ enum AILimitCopy {
             if scans {
                 return "\(limits.scanPerMonth) receipt scans used · resets on the 1st"
             }
-            if task == .ask, limits.askPerMonth > 0 {
-                return "\(limits.askPerMonth) Ask Tula questions used · resets on the 1st"
-            }
             return "\(limits.aiCreditsPerMonth) AI entries used · resets on the 1st"
         }
     }
 
-    /// "12 of 30 this month · 1 of 3 today", or the fair-use line on Pro.
+    /// "12 of 30 this month · 1 of 3 today".
     static func scansLine(_ e: Entitlements) -> String {
         let today = dailyPart(used: e.usage.today.scans, cap: e.limits.scanPerDay)
         guard e.limits.scanPerMonth >= 0 else {
@@ -59,7 +56,7 @@ enum AILimitCopy {
     static func scansOffer(_ limits: PlanLimits) -> String {
         switch limits.scanPerMonth {
         case 0: return "Not included"
-        case ..<0: return "Fair use, up to \(limits.scanPerDay) a day"
+        case ..<0: return "Up to \(limits.scanPerDay) a day"
         default: return "\(limits.scanPerMonth) a month, \(limits.scanPerDay) a day"
         }
     }

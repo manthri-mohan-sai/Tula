@@ -23,14 +23,13 @@ import Foundation
 
 /// `ai` callable task names (CONTRACT.md).
 nonisolated enum TulaAITask: String, Sendable, CaseIterable {
-    case parseText, parseVoice, receipt, ask, review
+    case parseText, parseVoice, receipt, review
 
     /// Feature that entitles the task on Tula AI.
     var requiredFeature: PlanFeature {
         switch self {
         case .parseText, .parseVoice: return .tulaAi
         case .receipt: return .scanCloud
-        case .ask: return .askTula
         case .review: return .aiReview
         }
     }
@@ -239,7 +238,7 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
     struct Account: Equatable, Sendable { let name: String; let kind: String; let last4: String? }
     struct Page: Equatable, Sendable { let base64: String; let mime: String }
 
-    /// parseText | parseVoice | parseVoiceMulti | receipt | ask
+    /// parseText | parseVoice | parseVoiceMulti | receipt
     var task: String
     var text: String?
     var categories: [String]
@@ -268,8 +267,7 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
                 if let last4 = account.last4, last4.count == 4, last4.allSatisfy(\.isNumber) { entry["last4"] = last4 }
                 return entry
             },
-            // Ask Tula matches merchant names in questions, so it may send more.
-            "merchants": Array(context.merchants.prefix(task == TulaAITask.ask.rawValue ? 40 : 12)).map { String($0.prefix(60)) },
+            "merchants": Array(context.merchants.prefix(12)).map { String($0.prefix(60)) },
             "corrections": Array(context.corrections.prefix(15)).map { ["from": String($0.from.prefix(60)), "to": String($0.to.prefix(60))] },
             "ranges": Array(context.ranges.prefix(10)).map { ["merchant": String($0.merchant.prefix(60)), "low": $0.low, "high": $0.high] },
         ]
@@ -534,18 +532,15 @@ nonisolated enum TulaAIQuota {
 nonisolated struct AIUsageCounters: Equatable, Sendable {
     var expensesFilled: Int
     var receiptsRead: Int
-    var questionsAnswered: Int
 
     private static let expensesKey = "aiCounters.expensesFilled"
     private static let receiptsKey = "aiCounters.receiptsRead"
-    private static let questionsKey = "aiCounters.questionsAnswered"
 
     static func load() -> AIUsageCounters {
         let defaults = UserDefaults(suiteName: AIAppGroup.id)
         return AIUsageCounters(
             expensesFilled: defaults?.integer(forKey: expensesKey) ?? 0,
-            receiptsRead: defaults?.integer(forKey: receiptsKey) ?? 0,
-            questionsAnswered: defaults?.integer(forKey: questionsKey) ?? 0
+            receiptsRead: defaults?.integer(forKey: receiptsKey) ?? 0
         )
     }
 
@@ -555,7 +550,6 @@ nonisolated struct AIUsageCounters: Equatable, Sendable {
         switch task {
         case .parseText, .parseVoice: key = expensesKey
         case .receipt: key = receiptsKey
-        case .ask: key = questionsKey
         case .review: return
         }
         defaults.set(defaults.integer(forKey: key) + count, forKey: key)
@@ -563,7 +557,7 @@ nonisolated struct AIUsageCounters: Equatable, Sendable {
 
     static func reset() {
         let defaults = UserDefaults(suiteName: AIAppGroup.id)
-        for key in [expensesKey, receiptsKey, questionsKey] {
+        for key in [expensesKey, receiptsKey] {
             defaults?.removeObject(forKey: key)
         }
     }

@@ -148,7 +148,7 @@ struct PlanSettingsView: View {
                 title: "Tula Free",
                 subtitle: "Logging, bank alerts and Catch Up included",
                 progress: nil,
-                body: "Plus adds unlimited budgets, full history, PDF reports and Tula AI for receipts and entries. Pro adds fair-use scans, Ask Tula and private expenses.",
+                body: "Plus adds unlimited budgets, full history, PDF reports and Tula AI for receipts and entries. Pro adds 100 scans a month and private expenses.",
                 cta: "Compare plans",
                 ctaIsPrimary: false,
                 ctaAction: .comparePlans
@@ -275,7 +275,7 @@ struct PlanSettingsView: View {
     private var promoCard: some View {
         let pro = purchases.package(.proYearly)
         let introPrice = pro?.intro?.localizedPrice ?? "₹899"
-        let regular = pro?.localizedPrice ?? "₹1,299"
+        let regular = pro?.localizedPrice ?? "₹999"
         let perDay = pro.flatMap { package in
             package.intro.map { PerDayFraming.under(yearlyPrice: $0.price, currencyCode: package.currencyCode) }
         } ?? "under ₹2.5/day"

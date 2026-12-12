@@ -229,7 +229,7 @@ struct TulaAITransportTests {
         #expect(TulaAIQuota.markExhausted(for: .parseText, error: .fairUseReached, now: day))
         #expect(TulaAIQuota.isExhausted(.scans, now: day.addingTimeInterval(5 * 86_400)))
         #expect(TulaAIQuota.isExhausted(.credits, now: day.addingTimeInterval(5 * 86_400)))
-        #expect(!TulaAIQuota.markExhausted(for: .ask, error: .unavailable, now: day))
+        #expect(!TulaAIQuota.markExhausted(for: .parseText, error: .unavailable, now: day))
     }
 
     @Test("receipt without an image never reaches Tula AI")

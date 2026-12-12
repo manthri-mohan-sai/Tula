@@ -137,12 +137,10 @@ struct PlansPaywallView: View {
         case .pro:
             let pro = PlanLimits.pro
             return [
-                Benefit(icon: "doc.text.viewfinder", title: "Receipt scans, fair use",
+                Benefit(icon: "doc.text.viewfinder", title: "\(pro.scanPerMonth) receipt scans a month",
                         detail: "Up to \(pro.scanPerDay) a day, with line items and multi-page bills"),
                 Benefit(icon: "sparkles", title: "\(pro.aiCreditsPerMonth) AI entries a month",
                         detail: "\"chai 40, auto 120 yesterday\" just works, typed or spoken"),
-                Benefit(icon: "bubble.left.and.text.bubble.right.fill", title: "Ask Tula",
-                        detail: "\"Food this month vs last?\" Worked out on your phone"),
                 Benefit(icon: "lock.fill", title: "Private expenses and vault",
                         detail: "Hidden from lists, widgets, reports and AI"),
                 Benefit(icon: "checkmark.seal.fill", title: "Everything in Plus",

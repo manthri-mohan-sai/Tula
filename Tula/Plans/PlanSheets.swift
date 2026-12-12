@@ -36,7 +36,6 @@ struct TrialEndingSheet: View {
         [
             Stat(value: counters.expensesFilled, label: "expenses filled"),
             Stat(value: counters.receiptsRead, label: "receipts read"),
-            Stat(value: counters.questionsAnswered, label: "questions answered"),
         ].filter { $0.value > 0 }
     }
 

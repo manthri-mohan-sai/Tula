@@ -48,7 +48,6 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     case scanCloud
     case receiptItems
     case tulaAi
-    case askTula
     case aiReview
     /// Mark expenses, categories and merchants private; "include private
     /// items" options for export and the monthly report.
@@ -60,7 +59,7 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
         switch self {
         case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud, .receiptItems, .tulaAi:
             return .plus
-        case .askTula, .aiReview, .privateExpenses, .privateVault:
+        case .aiReview, .privateExpenses, .privateVault:
             return .pro
         }
     }
@@ -93,24 +92,22 @@ nonisolated struct PlanLimits: Codable, Equatable, Sendable {
     var budgets: Int
     var recurring: Int
     var statsMonths: Int
-    /// -1 on Pro: fair use, bounded by `scanPerDay` and a hidden monthly budget.
+    /// Monthly scans; the daily cap and a hidden monthly budget bound them too.
     var scanPerMonth: Int
     var scanPerDay: Int
-    /// AI actions: text and voice entries plus Ask Tula questions.
+    /// AI actions: text and voice entries.
     var aiCreditsPerMonth: Int
     var aiPerDay: Int
-    /// -1 = only bounded by `aiCreditsPerMonth`.
-    var askPerMonth: Int
 
     static let free = PlanLimits(accounts: 3, budgets: 3, recurring: 5, statsMonths: 3,
-                                 scanPerMonth: 0, scanPerDay: 0, aiCreditsPerMonth: 0, aiPerDay: 0, askPerMonth: 0)
+                                 scanPerMonth: 0, scanPerDay: 0, aiCreditsPerMonth: 0, aiPerDay: 0)
     static let plus = PlanLimits(accounts: -1, budgets: -1, recurring: -1, statsMonths: -1,
-                                 scanPerMonth: 30, scanPerDay: 3, aiCreditsPerMonth: 40, aiPerDay: 5, askPerMonth: 0)
+                                 scanPerMonth: 30, scanPerDay: 3, aiCreditsPerMonth: 40, aiPerDay: 5)
     static let pro = PlanLimits(accounts: -1, budgets: -1, recurring: -1, statsMonths: -1,
-                                scanPerMonth: -1, scanPerDay: 5, aiCreditsPerMonth: 100, aiPerDay: 15, askPerMonth: -1)
+                                scanPerMonth: 100, scanPerDay: 5, aiCreditsPerMonth: 100, aiPerDay: 15)
     /// Pro while it comes from the free trial.
     static let trial = PlanLimits(accounts: -1, budgets: -1, recurring: -1, statsMonths: -1,
-                                  scanPerMonth: 10, scanPerDay: 5, aiCreditsPerMonth: 30, aiPerDay: 15, askPerMonth: 3)
+                                  scanPerMonth: 10, scanPerDay: 5, aiCreditsPerMonth: 30, aiPerDay: 15)
 
     static func defaults(for plan: PlanTier) -> PlanLimits {
         switch plan {
@@ -121,7 +118,7 @@ nonisolated struct PlanLimits: Codable, Equatable, Sendable {
     }
 
     init(accounts: Int, budgets: Int, recurring: Int, statsMonths: Int,
-         scanPerMonth: Int, scanPerDay: Int, aiCreditsPerMonth: Int, aiPerDay: Int, askPerMonth: Int) {
+         scanPerMonth: Int, scanPerDay: Int, aiCreditsPerMonth: Int, aiPerDay: Int) {
         self.accounts = accounts
         self.budgets = budgets
         self.recurring = recurring
@@ -130,7 +127,6 @@ nonisolated struct PlanLimits: Codable, Equatable, Sendable {
         self.scanPerDay = scanPerDay
         self.aiCreditsPerMonth = aiCreditsPerMonth
         self.aiPerDay = aiPerDay
-        self.askPerMonth = askPerMonth
     }
 
     /// Missing keys fall back to the Free value so a partial payload can
@@ -147,7 +143,6 @@ nonisolated struct PlanLimits: Codable, Equatable, Sendable {
         // Servers before contract v2.2 sent no daily caps: treat as uncapped per day.
         scanPerDay = try c.decodeIfPresent(Int.self, forKey: .scanPerDay) ?? (scanPerMonth == 0 ? 0 : -1)
         aiPerDay = try c.decodeIfPresent(Int.self, forKey: .aiPerDay) ?? (aiCreditsPerMonth == 0 ? 0 : -1)
-        askPerMonth = try c.decodeIfPresent(Int.self, forKey: .askPerMonth) ?? 0
     }
 
     func value(for resource: LimitedResource) -> Int {
@@ -170,7 +165,6 @@ nonisolated struct PlanUsage: Codable, Equatable, Sendable {
     var month: String
     var scans: Int
     var aiCredits: Int
-    var asks: Int
     /// Current UTC day (the server's daily caps reset at 00:00 UTC).
     var today: Today
     /// Share of the hidden monthly AI allowance used, 0-100.
@@ -180,11 +174,10 @@ nonisolated struct PlanUsage: Codable, Equatable, Sendable {
     /// Meters for the hidden allowance appear from this percentage.
     static let fairUseMeterFrom = 70
 
-    init(month: String, scans: Int, aiCredits: Int, asks: Int = 0, today: Today = .zero, fairUsePct: Int = 0) {
+    init(month: String, scans: Int, aiCredits: Int, today: Today = .zero, fairUsePct: Int = 0) {
         self.month = month
         self.scans = scans
         self.aiCredits = aiCredits
-        self.asks = asks
         self.today = today
         self.fairUsePct = fairUsePct
     }
@@ -194,7 +187,6 @@ nonisolated struct PlanUsage: Codable, Equatable, Sendable {
         month = try c.decodeIfPresent(String.self, forKey: .month) ?? ""
         scans = try c.decodeIfPresent(Int.self, forKey: .scans) ?? 0
         aiCredits = try c.decodeIfPresent(Int.self, forKey: .aiCredits) ?? 0
-        asks = try c.decodeIfPresent(Int.self, forKey: .asks) ?? 0
         today = try c.decodeIfPresent(Today.self, forKey: .today) ?? .zero
         fairUsePct = try c.decodeIfPresent(Int.self, forKey: .fairUsePct) ?? 0
     }
@@ -332,7 +324,7 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
         case .free: return []
         case .plus: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi]
         case .pro: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi,
-                           .askTula, .aiReview, .privateExpenses, .privateVault]
+                           .aiReview, .privateExpenses, .privateVault]
         }
     }
 

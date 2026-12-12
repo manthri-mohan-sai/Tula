@@ -289,7 +289,7 @@ struct AIDataDisclosureView: View {
                 Text("Rule-based parsing, voice transcription and receipt OCR run on your iPhone. Nothing leaves it.")
             }
             Section("Tula AI (Plus and Pro)") {
-                Text("What you type or dictate to log an expense, receipt images, Ask Tula questions, and your category, account and frequent merchant names go to Google (Vertex AI), which processes them on Tula's behalf. Ask Tula's answers are worked out on your iPhone; your expenses are not sent.")
+                Text("What you type or dictate to log an expense, receipt images, and your category, account and frequent merchant names go to Google (Vertex AI), which processes them on Tula's behalf. Your other expenses are not sent.")
             }
             Section("Your own key") {
                 Text("The same data goes directly from your iPhone to the provider you chose (Google Gemini or OpenAI) under your own account with them.")

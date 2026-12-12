@@ -57,12 +57,11 @@ struct PlanComparisonCard: View {
             ]),
             RowGroup(title: "Tula AI", rows: [
                 Row(title: "Receipt scans with line items", free: .no,
-                    plus: .text("\(plus.scanPerMonth)/mo"), pro: .text("Fair use")),
+                    plus: .text("\(plus.scanPerMonth)/mo"), pro: .text("\(pro.scanPerMonth)/mo")),
                 Row(title: "Scans per day", free: .no,
                     plus: .text("\(plus.scanPerDay)"), pro: .text("\(pro.scanPerDay)")),
                 Row(title: "Typed and spoken entries", free: .no,
                     plus: .text("\(plus.aiCreditsPerMonth)/mo"), pro: .text("\(pro.aiCreditsPerMonth)/mo")),
-                Row(title: "Ask Tula (in the entries)", free: .no, plus: .no, pro: .yes),
                 Row(title: "Monthly AI review", free: .no, plus: .no, pro: .text("Soon")),
                 Row(title: "Your own AI key, unlimited", free: .no, plus: .yes, pro: .yes),
             ]),
@@ -108,7 +107,7 @@ struct PlanComparisonCard: View {
                         }
                     }
                 }
-                Text("Fair use: scans are limited per day, plus a monthly allowance that normal use doesn't reach. If you get close, Settings › AI shows how much is left.")
+                Text("AI scans and entries also have a monthly fair-use allowance that normal use doesn't reach. If you get close, Settings › AI shows how much is left.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

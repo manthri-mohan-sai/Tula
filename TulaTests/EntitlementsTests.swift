@@ -17,8 +17,8 @@ struct EntitlementsTests {
             "expiresAt": 1_767_225_600_000,
             "trial": ["eligible": false, "endsAt": 1_767_225_600_000, "used": true, "promoEndsAt": NSNull()],
             "limits": ["accounts": -1, "budgets": -1, "recurring": -1, "statsMonths": -1,
-                       "scanPerMonth": 10, "scanPerDay": 5, "aiCreditsPerMonth": 30, "aiPerDay": 15, "askPerMonth": 3],
-            "usage": ["month": "2027-01", "scans": 2, "aiCredits": 21, "asks": 1,
+                       "scanPerMonth": 10, "scanPerDay": 5, "aiCreditsPerMonth": 30, "aiPerDay": 15],
+            "usage": ["month": "2027-01", "scans": 2, "aiCredits": 21,
                       "today": ["scans": 1, "aiCredits": 4], "fairUsePct": 72],
             "features": ["byok", "pdfExport", "scanCloud", "receiptItems", "tulaAi", "askTula", "aiReview",
                          "privateExpenses", "privateVault"],
@@ -32,7 +32,7 @@ struct EntitlementsTests {
         #expect(entitlements.trial.used)
         #expect(entitlements.trial.promoEndsAt == nil)
         #expect(entitlements.limits == .trial)
-        #expect(entitlements.usage == PlanUsage(month: "2027-01", scans: 2, aiCredits: 21, asks: 1,
+        #expect(entitlements.usage == PlanUsage(month: "2027-01", scans: 2, aiCredits: 21,
                                                 today: .init(scans: 1, aiCredits: 4), fairUsePct: 72))
         #expect(entitlements.usage.showsFairUseMeter)
         #expect(entitlements.features == Entitlements.defaultFeatures(for: .pro))
@@ -87,17 +87,16 @@ struct EntitlementsTests {
         #expect(free.access(.pdfExport) == .locked(requires: .plus))
         #expect(free.access(.scanCloud) == .locked(requires: .plus))
         #expect(free.access(.tulaAi) == .locked(requires: .plus))
-        #expect(free.access(.askTula) == .locked(requires: .pro))
+        #expect(free.access(.privateVault) == .locked(requires: .pro))
     }
 
-    @Test("Plus unlocks BYOK, PDF, scans with line items and AI entry, not Ask Tula or themes")
+    @Test("Plus unlocks BYOK, PDF, scans with line items and AI entry, not privacy or themes")
     func plusAccess() {
         let plus = Entitlements.local(plan: .plus, source: .store)
         for feature in [PlanFeature.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi] {
             #expect(plus.access(feature) == .granted)
         }
         #expect(plus.access(.themes) != .granted)
-        #expect(plus.access(.askTula) == .locked(requires: .pro))
         #expect(plus.access(.privateVault) == .locked(requires: .pro))
     }
 
@@ -115,16 +114,14 @@ struct EntitlementsTests {
         let limits = try Entitlements.decode(jsonObject: json).limits
         #expect(limits.scanPerDay == -1)
         #expect(limits.aiPerDay == 0)
-        #expect(limits.askPerMonth == 0)
     }
 
     @Test("an ai reply's month totals move today's counts by the difference")
     func usageMerge() {
-        let current = PlanUsage(month: "2027-01", scans: 4, aiCredits: 10, asks: 2, today: .init(scans: 1, aiCredits: 3), fairUsePct: 40)
+        let current = PlanUsage(month: "2027-01", scans: 4, aiCredits: 10, today: .init(scans: 1, aiCredits: 3), fairUsePct: 40)
         let merged = current.merging(PlanUsage(month: "2027-01", scans: 5, aiCredits: 10))
         #expect(merged.scans == 5)
         #expect(merged.today == .init(scans: 2, aiCredits: 3))
-        #expect(merged.asks == 2)
         #expect(merged.fairUsePct == 40)
     }
 

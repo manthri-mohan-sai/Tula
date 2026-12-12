@@ -463,7 +463,7 @@ struct PrivacyPlanTests {
                                   limits: .pro, usage: .empty, features: [.tulaAi],
                                   tulaId: nil, serverTime: nil)
         #expect(server.access(.privateExpenses) == .granted)
-        #expect(server.access(.askTula) == .locked(requires: .pro))
+        #expect(server.access(.aiReview) == .locked(requires: .pro))
     }
 
     @Test("App lock modes")
