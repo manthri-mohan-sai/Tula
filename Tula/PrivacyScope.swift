@@ -249,6 +249,11 @@ extension PrivacyScope {
                   merchant: rule.merchant ?? rule.name)
     }
 
+    nonisolated func isVaultRule(_ rule: RecurringRule) -> Bool {
+        [rule.account?.id, rule.fromAccount?.id, rule.toAccount?.id]
+            .contains { id in id.map { vaultAccountIDs.contains($0) } ?? false }
+    }
+
     nonisolated func isPrivate(_ budget: Budget) -> Bool {
         if budget.isVault { return true }
         guard let id = budget.category?.id else { return false }

@@ -13,9 +13,34 @@ struct AddExpenseView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @PrimaryCurrency private var currencyCode
 
-    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
+    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
     @Query private var allMerchantRules: [MerchantRule]
+    private let privacy = PrivacySession.shared
+
+    /// Opened from the vault: pickers offer vault accounts only.
+    let vaultAccount: Account?
+
+    /// Vault expenses are added and edited only from the vault.
+    private var isVaultForm: Bool {
+        vaultAccount != nil || existingExpense?.account?.isVault == true
+    }
+
+    /// Editing a private expense, or working in the vault: private names
+    /// may show, and parsing stays on device (`PrivateAIGuard`).
+    private var isPrivateForm: Bool {
+        isVaultForm || existingExpense.map { privacy.isPrivate($0) } == true
+    }
+
+    private var allCategories: [Category] {
+        if isPrivateForm || privacy.privateRevealed { return queriedCategories }
+        return queriedCategories.filter { !$0.isPrivate || $0.id == selectedCategory?.id }
+    }
+
+    private var allAccounts: [Account] {
+        if isVaultForm { return queriedAccounts.filter(\.isVault) }
+        return queriedAccounts.filter { !$0.isVault }
+    }
 
     @AppStorage("lastUsedAccountID") private var lastUsedAccountID: String = ""
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
@@ -39,6 +64,8 @@ struct AddExpenseView: View {
     @State private var categoriesExpanded = false
     @State private var savingInProgress: Bool = false
     @State private var showingEMISheet = false
+    /// Holds `PrivateAIGuard` while a private / vault form is on screen.
+    @State private var aiGuardHeld = false
 
     /// Drives the items-breakdown sheet that opens when the user taps
     /// the "View items" chip below the Item field. Sheet is read-only —
@@ -125,9 +152,10 @@ struct AddExpenseView: View {
 
     @FocusState private var amountFocused: Bool
 
-    init(existingExpense: Expense? = nil, openCameraOnAppear: Bool = false) {
+    init(existingExpense: Expense? = nil, openCameraOnAppear: Bool = false, vaultAccount: Account? = nil) {
         self.existingExpense = existingExpense
         self.openCameraOnAppear = openCameraOnAppear
+        self.vaultAccount = vaultAccount
         if let e = existingExpense {
             _amount = State(initialValue: e.amount)
             _selectedCategory = State(initialValue: e.category)
@@ -160,7 +188,8 @@ struct AddExpenseView: View {
         } else {
             _amount = State(initialValue: 0)
             _selectedCategory = State(initialValue: nil)
-            _selectedAccount = State(initialValue: nil)
+            _selectedAccount = State(initialValue: vaultAccount)
+            _accountManuallySet = State(initialValue: vaultAccount != nil)
             _merchant = State(initialValue: "")
             _note = State(initialValue: "")
             _date = State(initialValue: .now)
@@ -299,7 +328,17 @@ struct AddExpenseView: View {
                     .accessibilityHint("Saves this expense")
                 }
             }
+            .onDisappear {
+                if aiGuardHeld {
+                    PrivateAIGuard.end()
+                    aiGuardHeld = false
+                }
+            }
             .onAppear {
+                if isPrivateForm && !aiGuardHeld {
+                    PrivateAIGuard.begin()
+                    aiGuardHeld = true
+                }
                 let recentHistory = loadSuggestionHistoryIfNeeded()
                 setupDefaults(recentExpenses: recentHistory)
                 if openCameraOnAppear {
@@ -422,8 +461,10 @@ struct AddExpenseView: View {
         let recent = (try? context.fetch(descriptor)) ?? []
 
         let editingID = existingExpense?.id
+        // Suggestions never surface private merchants outside a private form.
         let history: [MerchantSuggestionEngine.HistoryEntry] = recent.compactMap { expense in
             guard expense.id != editingID,
+                  isPrivateForm || !privacy.isHiddenFromMainViews(expense),
                   let name = expense.merchant,
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }

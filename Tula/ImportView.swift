@@ -487,7 +487,7 @@ struct ImportView: View {
             switch format {
             case .tulaExport:
                 parsedRows = ImportManager.parseTulaFormat(csvContent)
-                ImportManager.markDuplicates(&parsedRows, existing: existingExpenses)
+                ImportManager.markDuplicates(&parsedRows, existing: PrivacySession.shared.visible(existingExpenses))
                 step = .preview
             case .generic:
                 headers = ImportManager.readHeaders(csvContent)
@@ -527,7 +527,7 @@ struct ImportView: View {
 
     private func parseGenericWithMapping() {
         parsedRows = ImportManager.parseGeneric(csvContent, mapping: mapping)
-        ImportManager.markDuplicates(&parsedRows, existing: existingExpenses)
+        ImportManager.markDuplicates(&parsedRows, existing: PrivacySession.shared.visible(existingExpenses))
         if parsedRows.isEmpty {
             errorMessage = "No rows could be parsed with that mapping. Check that the Date and Amount columns are right."
             Haptics.warning()

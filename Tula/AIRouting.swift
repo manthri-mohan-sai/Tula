@@ -82,12 +82,18 @@ nonisolated struct AIRoutingContext: Equatable, Sendable {
     var byokOverridesTulaAI: Bool
     /// Apple's on-device model is enabled by the user and ready.
     var onDeviceModelAvailable: Bool
+    /// Private expense, vault item, or text naming a private merchant: never
+    /// leaves the device, whatever the plan.
+    var onDeviceOnly: Bool = false
 }
 
 nonisolated enum AIRouter {
     /// Ordered fallback chain. Empty means "rules only".
     static func routes(for task: TulaAITask, context: AIRoutingContext) -> [AIRoute] {
         guard context.plan > .free else { return [] }
+        if context.onDeviceOnly {
+            return context.onDeviceModelAvailable ? [.onDeviceModel] : []
+        }
 
         let tulaAI: AIRoute? = (context.features.contains(task.requiredFeature)
             && context.tulaAIReachable
@@ -109,6 +115,39 @@ nonisolated enum AIRouter {
             chain.append(.onDeviceModel)
         }
         return chain
+    }
+}
+
+// MARK: - Private items stay on device
+
+/// Held while a private expense or the vault is being edited, so every
+/// parse started from that screen routes on device only. A counter, so
+/// nested forms balance out.
+nonisolated enum PrivateAIGuard {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var depth = 0
+
+    static func begin() {
+        lock.lock(); defer { lock.unlock() }
+        depth += 1
+    }
+
+    static func end() {
+        lock.lock(); defer { lock.unlock() }
+        depth = max(0, depth - 1)
+    }
+
+    static var isActive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return depth > 0
+    }
+
+    /// True when `text` should be parsed on device only: a private form is
+    /// open, or the text names a private merchant.
+    static func requiresOnDevice(for text: String?, scope: PrivacyScope = PrivacyScopeStore.load()) -> Bool {
+        if isActive { return true }
+        guard let text, !text.isEmpty else { return false }
+        return scope.mentionsPrivateMerchant(text)
     }
 }
 

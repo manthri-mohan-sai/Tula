@@ -24,8 +24,13 @@ enum StatsPeriod: String, CaseIterable, Identifiable {
 
 struct StatsView: View {
     @Environment(\.modelContext) private var context
+    /// Every expense, private ones included: totals, charts and heat-maps
+    /// are aggregates, so private spend counts there. Anything itemised
+    /// (categories, merchants, day details) uses `rangeVisibleExpenses`.
     @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    private let privacy = PrivacySession.shared
+    private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
     @PrimaryCurrency private var currencyCode
     @AppStorage("themePresetID") private var themePresetID: String = "saffron"
 
@@ -127,6 +132,8 @@ struct StatsView: View {
         return allExpenses.filter { $0.date >= range.start && $0.date < range.end }
     }
 
+    private var rangeVisibleExpenses: [Expense] { privacy.visible(rangeExpenses) }
+
     private var previousRangeExpenses: [Expense] {
         let range = previousRange
         return allExpenses.filter { $0.date >= range.start && $0.date < range.end }
@@ -183,9 +190,15 @@ struct StatsView: View {
         return totals.max(by: { $0.amount < $1.amount })
     }
 
+    /// Private spend is one "Private" row (`PrivateSlice.category`).
     private var categoryBreakdown: [(category: Category, amount: Double)] {
         var totals: [UUID: (Category, Double)] = [:]
+        var privateTotal = 0.0
         for expense in rangeExpenses {
+            if privacy.isHiddenFromMainViews(expense) {
+                privateTotal += expense.amount
+                continue
+            }
             guard let cat = expense.category else { continue }
             if let existing = totals[cat.id] {
                 totals[cat.id] = (cat, existing.1 + expense.amount)
@@ -193,13 +206,16 @@ struct StatsView: View {
                 totals[cat.id] = (cat, expense.amount)
             }
         }
+        if privateTotal > 0 {
+            totals[PrivateAggregate.sliceID] = (PrivateSlice.category, privateTotal)
+        }
         return totals.values
             .sorted { $0.1 > $1.1 }
             .map { (category: $0.0, amount: $0.1) }
     }
 
     private var topMerchants: [(name: String, count: Int, amount: Double)] {
-        let withMerchants = rangeExpenses.compactMap { e -> (String, Double)? in
+        let withMerchants = rangeVisibleExpenses.compactMap { e -> (String, Double)? in
             guard let m = e.merchant, !m.isEmpty else { return nil }
             return (m, e.amount)
         }
@@ -387,10 +403,9 @@ struct StatsView: View {
         let end = isMonthly
             ? (cal.date(byAdding: .month, value: 1, to: start) ?? start)
             : (cal.date(byAdding: .day, value: 1, to: start) ?? start)
-        let dayExpenses = rangeExpenses
-            .filter { $0.date >= start && $0.date < end }
-            .sorted { $0.amount > $1.amount }
-        let total = dayExpenses.reduce(0) { $0 + $1.amount }
+        let dayAll = rangeExpenses.filter { $0.date >= start && $0.date < end }
+        let dayExpenses = privacy.visible(dayAll).sorted { $0.amount > $1.amount }
+        let total = dayAll.reduce(0) { $0 + $1.amount }
         let biggest = dayExpenses.first
 
         let dateLabel: String = isMonthly
@@ -758,7 +773,7 @@ struct StatsView: View {
     /// insight tiles so the user can peek before committing to drill-down.
     private func topExpenses(for filter: ExpenseFilter, limit: Int = 3) -> [Expense] {
         Array(
-            rangeExpenses
+            rangeVisibleExpenses
                 .filter { filter.matches($0) }
                 .sorted { $0.amount > $1.amount }
                 .prefix(limit)
@@ -1106,7 +1121,7 @@ struct StatsView: View {
     private func barColorForDate(_ date: Date) -> Color {
         let cal = Calendar.current
         let next = cal.date(byAdding: .month, value: 1, to: date) ?? date
-        let monthExpenses = rangeExpenses.filter { $0.date >= date && $0.date < next }
+        let monthExpenses = rangeVisibleExpenses.filter { $0.date >= date && $0.date < next }
         var categoryTotals: [String: Double] = [:]
         for expense in monthExpenses {
             let hex = expense.category?.colorHex ?? "#888888"
@@ -1414,7 +1429,7 @@ struct StatsView: View {
     @ViewBuilder
     private func calendarDayDetail(for date: Date) -> some View {
         let cal = Calendar.current
-        let dayExpenses = rangeExpenses
+        let dayExpenses = rangeVisibleExpenses
             .filter { cal.isDate($0.date, inSameDayAs: date) }
             .sorted { $0.amount > $1.amount }
         let dayTotal = dayExpenses.reduce(0) { $0 + $1.amount }
@@ -1660,6 +1675,10 @@ struct StatsView: View {
                     ForEach(Array(categoryBreakdown.enumerated()), id: \.element.category.id) { index, item in
                         Button {
                             Haptics.tap()
+                            if item.category.id == PrivateAggregate.sliceID {
+                                Task { await privacy.setPrivateRevealed(true) }
+                                return
+                            }
                             var f = periodRangeFilter
                             f.categoryIDs = [item.category.id]
                             navPath.append(f)

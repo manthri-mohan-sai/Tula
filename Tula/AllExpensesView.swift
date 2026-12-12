@@ -11,9 +11,15 @@ import SwiftData
 struct AllExpensesView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
-    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: \Expense.date, order: .reverse) private var queriedExpenses: [Expense]
+    @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
+    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    private let privacy = PrivacySession.shared
+
+    /// Search and filters only ever see what may be itemised.
+    private var allExpenses: [Expense] { privacy.visible(queriedExpenses) }
+    private var allCategories: [Category] { privacy.visibleCategories(queriedCategories) }
+    private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
     @PrimaryCurrency private var currencyCode
 
     @State private var searchText: String = ""
@@ -285,6 +291,14 @@ struct AllExpensesView: View {
     /// actions that respect the section's rounded corners.
     private func expensesList(_ sections: [DaySection]) -> some View {
         List {
+            let hidden = privacy.privateAggregate(queriedExpenses.filter { filter.matches($0) })
+            if !hidden.isEmpty {
+                Section {
+                    PrivateAggregateRow(aggregate: hidden)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
             ForEach(sections) { section in
                 Section {
                     ForEach(section.expenses) { expense in
@@ -327,6 +341,7 @@ struct AllExpensesView: View {
                             Button { duplicate(expense) } label: {
                                 Label("Duplicate", systemImage: "plus.square.on.square")
                             }
+                            PrivateExpenseMenuItems(expense: expense)
                             Divider()
                             Button(role: .destructive) { expenseToDelete = expense } label: {
                                 Label("Delete", systemImage: "trash")

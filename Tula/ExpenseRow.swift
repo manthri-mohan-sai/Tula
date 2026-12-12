@@ -237,6 +237,14 @@ struct ExpenseRow: View {
     /// a 44pt hit area instead.
     @ViewBuilder
     private var statusChips: some View {
+        // Only reachable while revealed (or inside the vault): private rows
+        // are filtered out of lists otherwise.
+        if PrivacySession.shared.isPrivate(expense) {
+            Image(systemName: "lock.fill")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Private")
+        }
         if let emi = expense.emiLabel {
             Text(emi)
                 .font(.caption2.weight(.semibold))

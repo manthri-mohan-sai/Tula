@@ -6,8 +6,10 @@ import SwiftData
 struct AccountsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
     @PrimaryCurrency private var currencyCode
+    /// Vault accounts are managed inside the vault.
+    private var allAccounts: [Account] { PrivacySession.shared.visibleAccounts(queriedAccounts) }
 
     @State private var showingAddAccount = false
     @State private var editingAccount: Account?

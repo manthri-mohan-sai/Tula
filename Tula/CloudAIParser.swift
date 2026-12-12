@@ -20,6 +20,22 @@ private let aiLog = Logger(subsystem: "com.app.Tula", category: "CloudAI")
 
 enum CloudAIParser {
 
+    // MARK: Privacy
+
+    /// Private categories never reach a cloud prompt.
+    private static func cloudSafe(_ categories: [CategoryEntry]) -> [CategoryEntry] {
+        let scope = PrivacyScopeStore.load()
+        guard !scope.privateCategoryNames.isEmpty else { return categories }
+        return categories.filter { !scope.isPrivateCategoryName($0.name) }
+    }
+
+    /// Vault accounts never reach a cloud prompt.
+    private static func cloudSafe(_ accounts: [AccountEntry]) -> [AccountEntry] {
+        let scope = PrivacyScopeStore.load()
+        guard !scope.vaultAccountNames.isEmpty else { return accounts }
+        return accounts.filter { !scope.isVaultAccountName($0.name) }
+    }
+
     @MainActor static var lastParseError: String?
 
     /// Where a cloud request goes: the user's own key, or Tula AI (the `ai`
@@ -40,6 +56,8 @@ enum CloudAIParser {
                       contextBlock: String = "",
                       config: CloudAIConfig? = nil,
                       backend: Backend? = nil) async -> SmartParseResult? {
+        let categories = cloudSafe(categories)
+        let accounts = cloudSafe(accounts)
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
         if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty {
             aiLog.error("parse: API key is empty, model=\(cfg.model)")
@@ -313,6 +331,8 @@ enum CloudAIParser {
         config: CloudAIConfig? = nil,
         backend: Backend? = nil
     ) async -> [SmartParseResult]? {
+        let categories = cloudSafe(categories)
+        let accounts = cloudSafe(accounts)
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
         if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty { return nil }
         aiLog.info("parseVoiceMulti: starting, input=\(input.prefix(80))")
@@ -438,6 +458,7 @@ enum CloudAIParser {
                               contextBlock: String = "",
                               config: CloudAIConfig? = nil,
                               backend: Backend? = nil) async -> ReceiptSmartParseResult? {
+        let categories = cloudSafe(categories)
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
         if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty { return nil }
 
@@ -483,6 +504,7 @@ enum CloudAIParser {
                                    config: CloudAIConfig? = nil,
                                    skipResize: Bool = false,
                                    backend: Backend? = nil) async -> ReceiptSmartParseResult? {
+        let categories = cloudSafe(categories)
         let parseStart = Date()
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
         if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty {

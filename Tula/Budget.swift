@@ -52,7 +52,7 @@ final class Budget {
 
     /// User-visible name: category name if scoped, "Overall" otherwise.
     var displayName: String {
-        category?.name ?? "Overall"
+        category?.name ?? (isVault ? "Vault" : "Overall")
     }
 }
 
@@ -123,6 +123,8 @@ extension Budget {
         let window = currentPeriodWindow(now: now)
         return expenses
             .filter { $0.date >= window.start && $0.date < window.end }
+            // A vault budget measures vault spend only.
+            .filter { !isVault || $0.account?.isVault == true }
             .filter { exp in
                 guard let cat = category else { return true }  // Overall: all expenses count
                 return exp.category?.id == cat.id

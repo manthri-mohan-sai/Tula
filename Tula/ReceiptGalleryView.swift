@@ -25,9 +25,10 @@ struct ReceiptGalleryView: View {
     @State private var thumbnails: [UUID: UIImage] = [:]
 
     private var receipts: [Expense] {
+        let shown = PrivacySession.shared.visible(allReceipts)
         let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !trimmed.isEmpty else { return allReceipts }
-        return allReceipts.filter { expense in
+        guard !trimmed.isEmpty else { return shown }
+        return shown.filter { expense in
             if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: trimmed) { return true }
             if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: trimmed) { return true }
             if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: trimmed) { return true }

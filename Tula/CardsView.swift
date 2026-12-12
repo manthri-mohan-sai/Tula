@@ -25,8 +25,12 @@ import SwiftData
 struct CardsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
-    @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
+    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: \Expense.date, order: .reverse) private var queriedExpenses: [Expense]
+    private let privacy = PrivacySession.shared
+    /// Vault accounts live only in the vault.
+    private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
+    private var allExpenses: [Expense] { privacy.visible(queriedExpenses) }
     @PrimaryCurrency private var currencyCode
 
     @Namespace private var cardNamespace

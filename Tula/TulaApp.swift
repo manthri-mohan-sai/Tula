@@ -341,6 +341,7 @@ struct RootTabView: View {
     /// Tula AI consent). Re-evaluated on launch, foreground and dismissal.
     @State private var planSheet: RootPlanSheet?
     @State private var planSheetTick = 0
+    @State private var showingPrivacyPaywall = false
 
     enum RootPlanSheet: Identifiable {
         case updatedTerms
@@ -449,6 +450,10 @@ struct RootTabView: View {
         .onOpenURL { url in
             if !launchAnimationDone { launchAnimationDone = true }
             handleDeepLink(url)
+        }
+        .paywallSheet(isPresented: $showingPrivacyPaywall, highlight: .pro)
+        .onReceive(NotificationCenter.default.publisher(for: .tulaShowPrivacyPaywall)) { _ in
+            showingPrivacyPaywall = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .tulaDeviceShaken)) { _ in
             guard PrivacySettings.shakeToHide, !PrivacySession.shared.isLocked else { return }

@@ -60,8 +60,10 @@ enum SmartExpenseParser {
     }
 
     /// Ordered backends for `task` on the current plan (see `AIRouter`).
-    static func routes(for task: TulaAITask) -> [AIRoute] {
-        AIRouter.routes(for: task, context: routingContext(for: task))
+    /// `input` is checked for private merchants: such text, and anything
+    /// parsed while a private / vault form is open, stays on device.
+    static func routes(for task: TulaAITask, input: String? = nil) -> [AIRoute] {
+        AIRouter.routes(for: task, context: routingContext(for: task, input: input))
     }
 
     #if DEBUG
@@ -78,9 +80,9 @@ enum SmartExpenseParser {
     }
     #endif
 
-    private static func routingContext(for task: TulaAITask) -> AIRoutingContext {
+    private static func routingContext(for task: TulaAITask, input: String? = nil) -> AIRoutingContext {
         let entitlements = EntitlementsMirror.current()
-        return AIRoutingContext(
+        var context = AIRoutingContext(
             plan: entitlements.plan,
             features: entitlements.features,
             tulaAIReachable: TulaAIBridge.transport != nil,
@@ -90,6 +92,8 @@ enum SmartExpenseParser {
             byokOverridesTulaAI: ByokPreferences.overridesTulaAI,
             onDeviceModelAvailable: isFMAvailable
         )
+        context.onDeviceOnly = PrivateAIGuard.requiresOnDevice(for: input)
+        return context
     }
 
     /// The user's own-key provider: the one selected in Settings first, then
@@ -178,7 +182,7 @@ enum SmartExpenseParser {
     static func parse(_ input: String,
                       categories: [CategoryEntry],
                       contextBlock: String = "") async -> SmartParseResult? {
-        for route in routes(for: .parseText) {
+        for route in routes(for: .parseText, input: input) {
             let result: SmartParseResult?
             switch route {
             case .tulaAI:
@@ -213,7 +217,7 @@ enum SmartExpenseParser {
                             categories: [CategoryEntry],
                             accounts: [AccountEntry],
                             contextBlock: String = "") async -> SmartParseResult? {
-        for route in routes(for: .parseVoice) {
+        for route in routes(for: .parseVoice, input: input) {
             let result: SmartParseResult?
             switch route {
             case .tulaAI:
@@ -242,7 +246,7 @@ enum SmartExpenseParser {
         accounts: [AccountEntry],
         contextBlock: String = ""
     ) async -> [SmartParseResult]? {
-        for route in routes(for: .parseVoice) {
+        for route in routes(for: .parseVoice, input: input) {
             let result: [SmartParseResult]?
             switch route {
             case .tulaAI:
@@ -290,7 +294,7 @@ enum SmartExpenseParser {
         guard !trimmed.isEmpty, !categories.isEmpty else { return nil }
         // Cloud routes first; a failure (offline, timeout, quota) falls
         // through to the next route and finally to the on-device model.
-        for route in routes(for: .receipt) {
+        for route in routes(for: .receipt, input: trimmed) {
             switch route {
             case .tulaAI:
                 // The `ai` receipt task only accepts images; OCR text skips

@@ -17,13 +17,23 @@ struct CategoriesView: View {
     @State private var showingAdd = false
     @State private var editingCategory: Category?
     @State private var editMode: EditMode = .inactive
+    @State private var showingPaywall = false
+
+    private let privacy = PrivacySession.shared
+
+    /// Private categories are listed only while private items are revealed.
+    private var shownCategories: [Category] { privacy.visibleCategories(allCategories) }
 
     private var activeCategories: [Category] {
-        allCategories.filter { !$0.isArchived }
+        shownCategories.filter { !$0.isArchived }
     }
 
     private var archivedCategories: [Category] {
-        allCategories.filter { $0.isArchived }
+        shownCategories.filter { $0.isArchived }
+    }
+
+    private var hiddenPrivateCount: Int {
+        allCategories.count - shownCategories.count
     }
 
     var body: some View {
@@ -41,8 +51,36 @@ struct CategoriesView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                Task {
+                                    await PrivacyActions.setCategoryPrivate(
+                                        cat, !cat.isPrivate, context: context,
+                                        onNeedsPro: { showingPaywall = true })
+                                }
+                            } label: {
+                                if cat.isPrivate {
+                                    Label("Remove from private", systemImage: "lock.open")
+                                } else {
+                                    Label("Mark private", systemImage: "lock")
+                                }
+                            }
+                        }
                     }
                     .onMove(perform: moveActive)
+                }
+
+                if hiddenPrivateCount > 0 {
+                    Section {
+                        Button {
+                            Task { await privacy.setPrivateRevealed(true) }
+                        } label: {
+                            Label(hiddenPrivateCount == 1 ? "1 private category" : "\(hiddenPrivateCount) private categories",
+                                  systemImage: "lock.fill")
+                        }
+                    } footer: {
+                        Text("Unlock to show and edit private categories.")
+                    }
                 }
 
                 if !archivedCategories.isEmpty {
@@ -112,6 +150,7 @@ struct CategoriesView: View {
             .sheet(item: $editingCategory) { cat in
                 CategoryFormView(category: cat)
             }
+            .paywallSheet(isPresented: $showingPaywall, highlight: .pro)
         }
     }
 

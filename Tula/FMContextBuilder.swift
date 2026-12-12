@@ -32,28 +32,31 @@ enum FMContextBuilder {
                       now: Date = .now,
                       calendar: Calendar = .current) -> String {
         var sections: [String] = []
+        // Private expenses, merchants, categories and vault accounts never
+        // enter the context — it can be sent to a cloud model.
+        let scope = PrivacyScope.make(in: modelContext)
 
         sections.append(timeContext(now: now, calendar: calendar))
 
-        if let merchants = topMerchants(in: modelContext) {
+        if let merchants = topMerchants(in: modelContext, scope: scope) {
             sections.append(merchants)
         }
-        if let categories = topCategoryPatterns(in: modelContext, calendar: calendar) {
+        if let categories = topCategoryPatterns(in: modelContext, scope: scope, calendar: calendar) {
             sections.append(categories)
         }
-        if let recent = recentActivity(in: modelContext, now: now, calendar: calendar) {
+        if let recent = recentActivity(in: modelContext, scope: scope, now: now, calendar: calendar) {
             sections.append(recent)
         }
-        if let amountRanges = merchantAmountRanges(in: modelContext) {
+        if let amountRanges = merchantAmountRanges(in: modelContext, scope: scope) {
             sections.append(amountRanges)
         }
-        if let corrections = correctionHints() {
+        if let corrections = correctionHints(scope: scope) {
             sections.append(corrections)
         }
-        if let affinities = userCategoryAffinities() {
+        if let affinities = userCategoryAffinities(scope: scope) {
             sections.append(affinities)
         }
-        if let velocity = spendingVelocity(in: modelContext, now: now, calendar: calendar) {
+        if let velocity = spendingVelocity(in: modelContext, scope: scope, now: now, calendar: calendar) {
             sections.append(velocity)
         }
         if let payments = paymentAccounts(in: modelContext) {
@@ -165,11 +168,11 @@ enum FMContextBuilder {
     ///
     /// Returns nil when there are no expenses (new install) — no point
     /// emitting an empty list.
-    private static func topMerchants(in context: ModelContext) -> String? {
+    private static func topMerchants(in context: ModelContext, scope: PrivacyScope) -> String? {
         let descriptor = FetchDescriptor<Expense>()
-        guard let expenses = try? context.fetch(descriptor), !expenses.isEmpty else {
-            return nil
-        }
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        let expenses = fetched.filter { !scope.isPrivate($0) }
+        guard !expenses.isEmpty else { return nil }
 
         var counts: [String: Int] = [:]
         for expense in expenses {
@@ -205,11 +208,12 @@ enum FMContextBuilder {
     /// **Output**: "Categories user typically uses this hour of day: X, Y, Z"
     /// when there's a strong pattern, nil otherwise.
     private static func topCategoryPatterns(in context: ModelContext,
+                                              scope: PrivacyScope,
                                               calendar: Calendar) -> String? {
         let descriptor = FetchDescriptor<Expense>()
-        guard let expenses = try? context.fetch(descriptor), expenses.count >= 5 else {
-            return nil
-        }
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        let expenses = fetched.filter { !scope.isPrivate($0) }
+        guard expenses.count >= 5 else { return nil }
 
         // Get current hour for filtering.
         let currentHour = calendar.component(.hour, from: .now)
@@ -249,6 +253,7 @@ enum FMContextBuilder {
     /// **Window**: only the last 4 hours. Beyond that the context isn't
     /// useful for the current input.
     private static func recentActivity(in context: ModelContext,
+                                         scope: PrivacyScope,
                                          now: Date,
                                          calendar: Calendar) -> String? {
         let fourHoursAgo = calendar.date(byAdding: .hour, value: -4, to: now) ?? now
@@ -256,11 +261,11 @@ enum FMContextBuilder {
             predicate: #Predicate { $0.date >= fourHoursAgo },
             sortBy: [SortDescriptor(\.date, order: .reverse)]
         )
-        descriptor.fetchLimit = 3
+        descriptor.fetchLimit = 12
 
-        guard let recent = try? context.fetch(descriptor), !recent.isEmpty else {
-            return nil
-        }
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        let recent = Array(fetched.filter { !scope.isPrivate($0) }.prefix(3))
+        guard !recent.isEmpty else { return nil }
 
         let timeFmt = DateFormatter()
         timeFmt.dateFormat = "h:mm a"
@@ -290,10 +295,11 @@ enum FMContextBuilder {
     /// Uses p10-p90 percentile range across all historical expenses per
     /// merchant. Only includes merchants with 3+ data points (enough for
     /// a meaningful range). Returns nil when not enough data exists.
-    private static func merchantAmountRanges(in context: ModelContext) -> String? {
+    private static func merchantAmountRanges(in context: ModelContext, scope: PrivacyScope) -> String? {
         let descriptor = FetchDescriptor<Expense>()
-        guard let expenses = try? context.fetch(descriptor),
-              expenses.count >= 10 else { return nil }
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        let expenses = fetched.filter { !scope.isPrivate($0) }
+        guard expenses.count >= 10 else { return nil }
 
         var merchantAmounts: [String: [Double]] = [:]
         for expense in expenses {
@@ -339,10 +345,8 @@ enum FMContextBuilder {
     /// Key shared with UserLearningEngine — both read/write the same store.
     nonisolated private static let merchantMapKey = "merchantCorrectionMap"
 
-    nonisolated private static func correctionHints() -> String? {
-        guard let dict = UserDefaults.standard.dictionary(
-            forKey: merchantMapKey) as? [String: String],
-              !dict.isEmpty else { return nil }
+    nonisolated private static func correctionHints(scope: PrivacyScope) -> String? {
+        guard let dict = publicCorrections(scope: scope), !dict.isEmpty else { return nil }
 
         let entries = dict.prefix(20)
             .map { "\"\($0.key)\" → \"\($0.value)\"" }
@@ -358,10 +362,16 @@ enum FMContextBuilder {
 
     /// Surfaces the user's learned merchant→category preferences so the
     /// FM applies the same mapping the user has historically chosen.
-    nonisolated private static func userCategoryAffinities() -> String? {
-        guard let dict = UserDefaults.standard.dictionary(
-            forKey: merchantMapKey) as? [String: String],
-              !dict.isEmpty else { return nil }
+    /// Learned corrections minus any that name a private merchant.
+    nonisolated private static func publicCorrections(scope: PrivacyScope) -> [String: String]? {
+        guard let dict = UserDefaults.standard.dictionary(forKey: merchantMapKey) as? [String: String]
+        else { return nil }
+        guard !scope.privateMerchantPatterns.isEmpty else { return dict }
+        return dict.filter { !scope.merchantIsPrivate($0.key) && !scope.merchantIsPrivate($0.value) }
+    }
+
+    nonisolated private static func userCategoryAffinities(scope: PrivacyScope) -> String? {
+        guard let dict = publicCorrections(scope: scope), !dict.isEmpty else { return nil }
 
         let correctionEntries = dict.prefix(15)
             .map { "\"\($0.key)\" → \"\($0.value)\"" }
@@ -380,14 +390,16 @@ enum FMContextBuilder {
     /// Average daily spend over last 30 days. Helps FM flag implausible
     /// amounts (e.g. ₹50,000 for chai when daily average is ₹800).
     private static func spendingVelocity(in context: ModelContext,
+                                          scope: PrivacyScope,
                                           now: Date,
                                           calendar: Calendar) -> String? {
         let thirtyDaysAgo = calendar.date(byAdding: .day, value: -30, to: now) ?? now
         let descriptor = FetchDescriptor<Expense>(
             predicate: #Predicate { $0.date >= thirtyDaysAgo }
         )
-        guard let recent = try? context.fetch(descriptor),
-              recent.count >= 10 else { return nil }
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        let recent = fetched.filter { !scope.isPrivate($0) }
+        guard recent.count >= 10 else { return nil }
 
         let total = recent.reduce(0.0) { $0 + $1.amount }
         let avgPerDay = total / 30.0
@@ -411,8 +423,9 @@ enum FMContextBuilder {
             predicate: #Predicate { !$0.isArchived },
             sortBy: [SortDescriptor(\.sortOrder)]
         )
-        guard let accounts = try? context.fetch(descriptor),
-              !accounts.isEmpty else { return nil }
+        guard let fetched = try? context.fetch(descriptor) else { return nil }
+        let accounts = fetched.filter { !$0.isVault }
+        guard !accounts.isEmpty else { return nil }
 
         let lines = accounts.map { acct -> String in
             var s = "- \(acct.name) [\(acct.kind.displayName)]"

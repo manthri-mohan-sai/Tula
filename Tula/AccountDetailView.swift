@@ -54,7 +54,10 @@ struct AccountDetailView: View {
     private var timeline: [TimelineItem] {
         var items: [TimelineItem] = []
         let window = scopeWindow
-        for expense in account.expenses {
+        // Private expenses aren't itemised outside the vault until revealed;
+        // a vault account is only reachable from the unlocked vault.
+        let privacy = PrivacySession.shared
+        for expense in account.expenses where account.isVault || !privacy.isHiddenFromMainViews(expense) {
             if let w = window, expense.date < w.start || expense.date >= w.end { continue }
             items.append(.expense(expense))
         }

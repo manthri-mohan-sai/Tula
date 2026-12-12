@@ -64,7 +64,7 @@ struct TransferFormView: View {
     }
 
     private var activeAccounts: [Account] {
-        allAccounts.filter { !$0.isArchived }
+        allAccounts.filter { !$0.isArchived && !$0.isVault }
     }
 
     private var fromOptions: [Account] {

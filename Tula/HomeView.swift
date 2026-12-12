@@ -62,14 +62,29 @@ struct LogConfirmationItem: Identifiable {
 struct HomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
-    @Query(sort: \Expense.date, order: .reverse) private var allExpenses:
+    /// Every expense, private ones included — totals and budgets use this.
+    @Query(sort: \Expense.date, order: .reverse) private var queriedExpenses:
         [Expense]
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
-    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
+    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
     @Query private var allMerchantRules: [MerchantRule]
-    @Query private var allRecurringRules: [RecurringRule]
+    @Query private var queriedRecurringRules: [RecurringRule]
     @Query(filter: #Predicate<Budget> { $0.isActive == true }) private
-        var activeBudgets: [Budget]
+        var queriedBudgets: [Budget]
+    private let privacy = PrivacySession.shared
+
+    // Privacy-filtered views of the store: what may be itemised on Home.
+    // Private expenses appear only as the "Private" line until revealed;
+    // the vault never appears here.
+    private var allExpenses: [Expense] { privacy.visible(queriedExpenses) }
+    private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
+    private var allCategories: [Category] { privacy.visibleCategories(queriedCategories) }
+    private var allRecurringRules: [RecurringRule] {
+        privacy.privateRevealed
+            ? queriedRecurringRules.filter { !privacy.scope.isVaultRule($0) }
+            : queriedRecurringRules.filter { !privacy.scope.isPrivate($0) }
+    }
+    private var activeBudgets: [Budget] { queriedBudgets.filter { !privacy.scope.isPrivate($0) } }
     @PrimaryCurrency private var currencyCode
     @AppStorage("themePresetID") private var themePresetID: String = "saffron"
     @AppStorage("launchAnimationEnabled") private var launchAnimationEnabled:
@@ -181,8 +196,20 @@ struct HomeView: View {
         return allExpenses.filter { $0.date >= monthStart }
     }
 
+    /// Includes private spend (spec: private counts in monthly totals).
     private var totalThisMonth: Double {
-        thisMonthExpenses.reduce(0) { $0 + $1.amount }
+        let cal = Calendar.current
+        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start
+        else { return 0 }
+        return queriedExpenses.lazy.filter { $0.date >= monthStart }.reduce(0) { $0 + $1.amount }
+    }
+
+    /// This month's private spend that isn't itemised: the "Private" line.
+    private var privateThisMonth: PrivateAggregate {
+        let cal = Calendar.current
+        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start
+        else { return .none }
+        return privacy.privateAggregate(queriedExpenses.filter { $0.date >= monthStart })
     }
 
     private var todaysExpenses: [Expense] {
@@ -191,7 +218,8 @@ struct HomeView: View {
     }
 
     private var totalToday: Double {
-        todaysExpenses.reduce(0) { $0 + $1.amount }
+        let start = Calendar.current.startOfDay(for: .now)
+        return queriedExpenses.lazy.filter { $0.date >= start }.reduce(0) { $0 + $1.amount }
     }
 
     /// Drift speed multiplier — heavy spending days feel energetic (faster
@@ -362,7 +390,7 @@ struct HomeView: View {
         let ruleCategoryID = rule.category?.id
         let ruleAccountID = rule.account?.id
 
-        return allExpenses.contains { expense in
+        return queriedExpenses.contains { expense in
             // Same day
             guard expense.date >= dayInterval.start,
                 expense.date < dayInterval.end
@@ -452,10 +480,10 @@ struct HomeView: View {
             noSpendDays: noSpendDays
         )
 
-        // Merge budget pacing insights
+        // Merge budget pacing insights. Private spend counts in budgets.
         let budgetInsights = InsightEngine.budgetPacingInsights(
             budgets: activeBudgets,
-            expenses: allExpenses,
+            expenses: queriedExpenses,
             currencyCode: currencyCode
         )
         all.append(contentsOf: budgetInsights)
@@ -485,7 +513,9 @@ struct HomeView: View {
                 to: lastStart
             )
         else { return nil }
-        let expenses = allExpenses.filter {
+        // Unfiltered so the comparison matches `totalThisMonth`; the
+        // category driver below filters private items out.
+        let expenses = queriedExpenses.filter {
             $0.date >= lastStart && $0.date < min(comparablePoint, thisStart)
         }
         return (lastStart, expenses)
@@ -538,7 +568,7 @@ struct HomeView: View {
             }
         }
         let now = totalsByCategory(thisMonthExpenses)
-        let before = totalsByCategory(lastExpenses)
+        let before = totalsByCategory(privacy.visible(lastExpenses))
         let deltas = Set(now.keys).union(before.keys).map {
             ($0, (now[$0] ?? 0) - (before[$0] ?? 0))
         }
@@ -577,7 +607,7 @@ struct HomeView: View {
             else { return nil }
             let next = cal.date(byAdding: .day, value: 1, to: day) ?? day
             let total =
-                allExpenses
+                queriedExpenses
                 .filter { $0.date >= day && $0.date < next }
                 .reduce(0) { $0 + $1.amount }
             return (day, total)
@@ -935,7 +965,11 @@ struct HomeView: View {
             }
             quickLogSection
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.05))
-            if allExpenses.isEmpty {
+            if !privateThisMonth.isEmpty {
+                PrivateAggregateRow(aggregate: privateThisMonth, period: "this month")
+                    .modifier(EntranceReveal(appeared: appeared, delay: 0.06))
+            }
+            if queriedExpenses.isEmpty {
                 firstExpensePrompt
                     .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             }
@@ -1615,7 +1649,7 @@ struct HomeView: View {
         let budgets = (try? context.fetch(budgetFetch)) ?? []
         NotificationManager.evaluateBudgetThresholds(
             budgets: budgets,
-            expenses: allExpenses
+            expenses: queriedExpenses
         )
     }
 
@@ -2286,7 +2320,7 @@ struct HomeView: View {
     /// Consecutive days the user closed the books. Distinct from the
     /// under-budget insight, which measures spending level rather than habit.
     private var loggingStreakDays: Int {
-        LoggingStreak.current(expenses: allExpenses, noSpendDays: noSpendDays)
+        LoggingStreak.current(expenses: queriedExpenses, noSpendDays: noSpendDays)
     }
 
     private var catchUpDismissed: Bool {
@@ -2307,7 +2341,7 @@ struct HomeView: View {
         let horizon = catchUpHorizon > 0
             ? Date(timeIntervalSince1970: catchUpHorizon) : nil
         catchUpState = CatchUpDetector.state(
-            expenses: extra.isEmpty ? allExpenses : allExpenses + extra,
+            expenses: extra.isEmpty ? queriedExpenses : queriedExpenses + extra,
             noSpendDays: noSpendDays,
             recurringRules: allRecurringRules,
             overdueDates: overdueDates ?? cachedOverdueDates,
@@ -2368,7 +2402,7 @@ struct HomeView: View {
         evaluateBudgetAlerts()
 
         let streakAfter = LoggingStreak.current(
-            expenses: allExpenses + created,
+            expenses: queriedExpenses + created,
             noSpendDays: noSpendDays
         )
         let undoTargets = created
@@ -2915,6 +2949,7 @@ struct HomeView: View {
         } label: {
             Label("Share", systemImage: "square.and.arrow.up")
         }
+        PrivateExpenseMenuItems(expense: expense)
         if expense.recurringRule == nil {
             Button {
                 Haptics.tap()

@@ -15,7 +15,14 @@ struct BudgetsView: View {
 
     @Query(filter: #Predicate<Budget> { $0.isActive == true },
            sort: \Budget.createdAt, order: .reverse)
-    private var budgets: [Budget]
+    private var queriedBudgets: [Budget]
+
+    /// Budgets on private categories and vault budgets aren't listed here;
+    /// private spend still counts against the remaining budgets.
+    private var budgets: [Budget] {
+        let scope = PrivacySession.shared.scope
+        return queriedBudgets.filter { !scope.isPrivate($0) }
+    }
 
     @Query private var expenses: [Expense]
     @Query private var planCountedBudgets: [Budget]
@@ -366,13 +373,18 @@ struct OverallBudgetCard: View {
         let cal = Calendar.current
         guard let window = cal.dateInterval(of: .month, for: .now) else { return nil }
         let monthExpenses = expenses.filter { $0.date >= window.start && $0.date < window.end }
-        let grouped = Dictionary(grouping: monthExpenses, by: { $0.category?.name ?? "Uncategorized" })
+        let privacy = PrivacySession.shared
+        let grouped = Dictionary(grouping: monthExpenses, by: {
+            privacy.isHiddenFromMainViews($0) ? PrivateAggregate.label : ($0.category?.name ?? "Uncategorized")
+        })
         guard let top = grouped.max(by: {
             $0.value.reduce(0) { $0 + $1.amount } < $1.value.reduce(0) { $0 + $1.amount }
         }) else { return nil }
         let amount = top.value.reduce(0) { $0 + $1.amount }
-        let color = Color(hex: top.value.first?.category?.colorHex ?? "#D97706")
-        return (top.key, amount, color)
+        let hex = top.key == PrivateAggregate.label
+            ? PrivateAggregate.colorHex
+            : (top.value.first?.category?.colorHex ?? "#D97706")
+        return (top.key, amount, Color(hex: hex))
     }
 
     // MARK: - Body
@@ -894,6 +906,9 @@ struct BudgetTransactionsView: View {
                 guard let cat = budget.category else { return true }
                 return exp.category?.id == cat.id
             }
+            // Private spend counts in `spent` but isn't listed (a vault
+            // budget's list comes from the vault, already unlocked).
+            .filter { budget.isVault || !PrivacySession.shared.isHiddenFromMainViews($0) }
             .sorted { $0.date > $1.date }
     }
 
