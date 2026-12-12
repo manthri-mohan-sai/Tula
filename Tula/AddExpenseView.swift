@@ -1723,7 +1723,7 @@ struct AddExpenseView: View {
             return "This receipt looks like one you already saved on \(day). Scanning it again may create a duplicate."
         }
         let place = expense.merchant.map { " at \($0)" } ?? ""
-        return "This receipt looks like one you saved on \(day): \(Currency.format(expense.amount))\(place). Scanning it again may create a duplicate."
+        return "This receipt looks like one you saved on \(day): \(Currency.format(expense.amount, code: expense.account?.currencyCode ?? currencyCode))\(place). Scanning it again may create a duplicate."
     }
 
     /// Same amount within a day of the form's date and a matching merchant
@@ -1747,7 +1747,7 @@ struct AddExpenseView: View {
         }
         guard let match else { return nil }
         let place = match.merchant.map { " at \($0)" } ?? ""
-        return "Possible duplicate: \(Currency.format(match.amount))\(place) on \(match.date.formatted(date: .abbreviated, time: .omitted))"
+        return "Possible duplicate: \(Currency.format(match.amount, code: match.account?.currencyCode ?? currencyCode))\(place) on \(match.date.formatted(date: .abbreviated, time: .omitted))"
     }
 
     private static func merchantKey(_ name: String) -> String {

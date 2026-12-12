@@ -69,6 +69,10 @@ final class PrivacySession {
         case .background:
             backgroundedAt = .now
             if challenge != nil { cancelChallenge() }
+            // Private items and the vault close whenever Tula leaves the
+            // screen, even inside the auto-lock grace period.
+            privateRevealed = false
+            vaultVisible = false
             if lockMode.isOn {
                 isLocked = true
                 isCovered = false
@@ -182,10 +186,11 @@ final class PrivacySession {
     }
 
     /// Asks for App Lock credentials (or device auth when App Lock is off)
-    /// unless this session is already unlocked. Gate for the vault, reveal,
-    /// exports and privacy-settings changes.
-    func requireUnlock(reason: String) async -> Bool {
-        if sessionUnlocked { return true }
+    /// unless this session is already unlocked. `fresh` always asks, even
+    /// right after opening the app: revealing private items and opening
+    /// the vault must never ride on the unlock that opened Tula.
+    func requireUnlock(reason: String, fresh: Bool = false) async -> Bool {
+        if sessionUnlocked && !fresh { return true }
         if lockMode.usesPIN {
             if biometricsAllowed, await AppLockManager.authenticateBiometricsOnly(reason: reason) {
                 hasUnlockedThisProcess = true
@@ -234,7 +239,7 @@ final class PrivacySession {
 
     func setPrivateRevealed(_ revealed: Bool) async {
         if revealed {
-            guard await requireUnlock(reason: "Unlock to show private expenses") else { return }
+            guard await requireUnlock(reason: "Unlock to show private expenses", fresh: true) else { return }
         }
         privateRevealed = revealed
     }

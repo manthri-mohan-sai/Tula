@@ -233,7 +233,7 @@ struct PrivacySettingsView: View {
             if vaultAccess.isGranted || hasVaultData {
                 Button {
                     Task {
-                        guard await session.requireUnlock(reason: "Unlock to open the vault") else { return }
+                        guard await session.requireUnlock(reason: "Unlock to open the vault", fresh: true) else { return }
                         showingVault = true
                     }
                 } label: {
@@ -300,7 +300,7 @@ struct PrivacySettingsView: View {
     private func setReportIncludesPrivate(_ include: Bool) {
         Task {
             if include {
-                guard await session.requireUnlock(reason: "Unlock to include private items") else { return }
+                guard await session.requireUnlock(reason: "Unlock to include private items", fresh: true) else { return }
             }
             PrivacySettings.reportIncludesPrivate = include
             reportIncludesPrivate = include

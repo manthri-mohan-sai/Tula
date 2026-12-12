@@ -148,7 +148,7 @@ struct ExportView: View {
             .alert("Include private items?", isPresented: $showingIncludePrivateConfirm) {
                 Button("Include", role: .destructive) {
                     Task {
-                        guard await privacy.requireUnlock(reason: "Unlock to include private items") else { return }
+                        guard await privacy.requireUnlock(reason: "Unlock to include private items", fresh: true) else { return }
                         includePrivate = true
                     }
                 }
