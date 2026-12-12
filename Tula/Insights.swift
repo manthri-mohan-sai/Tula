@@ -43,6 +43,27 @@ struct Insight: Identifiable {
     var merchantName: String? = nil
 }
 
+extension Insight {
+    /// Home shows one tip at a time and only when the user can act on it.
+    /// Reassurance ("Food on track", streaks, "you saved") stays in Stats
+    /// and Budgets, where the user went looking for it.
+    var isActionableOnHome: Bool {
+        switch kind {
+        case .cardDue, .categoryAlert, .recurringSuggestion, .anomaly, .merchantAutoRule, .bigSpender:
+            return true
+        case .budgetPacing:
+            // Over pace (4) or over budget (5); "on track" is 2.
+            return priority >= 4
+        case .streak, .biggestToday, .todayTotal, .monthPace, .quietToday, .youSaved:
+            return false
+        }
+    }
+
+    /// Pattern-based tips are noise until there is history to compare
+    /// against; a card due date is urgent from day one.
+    var needsHistory: Bool { kind != .cardDue }
+}
+
 enum InsightKind {
     case streak
     case cardDue
@@ -828,5 +849,21 @@ private struct InsightCard: View {
             RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
                 .fill(Color.tulaCardSurface)
         )
+    }
+}
+
+/// When Home may show a tip. Kept apart from the view so it is testable.
+enum InsightPolicy {
+    static let historyDays = 21
+
+    static func hasHistory(firstExpense: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: firstExpense),
+                                           to: calendar.startOfDay(for: now)).day ?? 0
+        return days >= historyDays
+    }
+
+    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 }

@@ -28,6 +28,7 @@ struct SettingsView: View {
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
     @AppStorage("themePresetID") private var themePresetID: String = "saffron"
     @AppStorage("launchAnimationEnabled") private var launchAnimationEnabled: Bool = true
+    @AppStorage(Haptics.enabledKey) private var hapticsEnabled: Bool = true
 
     @State private var showingThemePicker = false
     @State private var themeBeforeEdit: String = ""
@@ -219,6 +220,10 @@ struct SettingsView: View {
             // can opt out if they've seen it enough times.
             Toggle(isOn: $launchAnimationEnabled) {
                 settingsLabel("Launch Animation", icon: "sparkles", color: Color.tulaBrandFallback)
+            }
+
+            Toggle(isOn: $hapticsEnabled) {
+                settingsLabel("Haptics", icon: "iphone.radiowaves.left.and.right", color: .indigo)
             }
 
         } header: {

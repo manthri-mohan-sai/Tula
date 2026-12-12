@@ -64,6 +64,7 @@ struct AddExpenseView: View {
     @State private var categoriesExpanded = false
     @State private var savingInProgress: Bool = false
     @State private var showingEMISheet = false
+    @State private var showingTransfer = false
     /// Holds `PrivateAIGuard` while a private / vault form is on screen.
     @State private var aiGuardHeld = false
 
@@ -282,8 +283,11 @@ struct AddExpenseView: View {
                     // Progressive disclosure: only after an amount is entered,
                     // and only for new expenses. Keeps the common path clean.
                     if !isEditing, amount > 0 {
-                        emiButton
-                            .padding(.horizontal, Spacing.xl)
+                        VStack(spacing: Spacing.md) {
+                            emiButton
+                            transferButton
+                        }
+                        .padding(.horizontal, Spacing.xl)
                     }
 
                     if isEditing {
@@ -294,6 +298,9 @@ struct AddExpenseView: View {
                 .padding(.bottom, Spacing.xxl)
             }
             .scrollDismissesKeyboard(.immediately)
+            .sheet(isPresented: $showingTransfer) {
+                TransferFormView(presetAmount: amount)
+            }
             .sheet(isPresented: $showingEMISheet) {
                 EMISetupSheet(
                     accounts: allAccounts.filter { !$0.isArchived },
@@ -811,14 +818,28 @@ struct AddExpenseView: View {
     /// amount already entered here. Kept unobtrusive so the common one-tap
     /// expense path stays fast.
     private var emiButton: some View {
+        disclosureRow("Paying in EMI / installments?", icon: "calendar.badge.clock") {
+            showingEMISheet = true
+        }
+    }
+
+    /// Same progressive disclosure as EMI: money moved between your own
+    /// accounts (card bill, wallet top-up) is a transfer, not spending.
+    private var transferButton: some View {
+        disclosureRow("Moving money between your accounts?", icon: "arrow.left.arrow.right") {
+            showingTransfer = true
+        }
+    }
+
+    private func disclosureRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
-            showingEMISheet = true
+            action()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "calendar.badge.clock")
+                Image(systemName: icon)
                     .font(.caption.weight(.semibold))
-                Text("Paying in EMI / installments?")
+                Text(title)
                     .font(.subheadline.weight(.medium))
                 Spacer()
                 Image(systemName: "chevron.right")

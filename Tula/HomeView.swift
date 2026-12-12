@@ -113,6 +113,8 @@ struct HomeView: View {
     /// Counter (not bool) handles concurrent multi-entry parses correctly.
     @State private var smartParseInFlight: Int = 0
     @State private var heroTapPulse: Bool = false
+    /// `yyyy-MM-dd` of the day a tip was closed; no tips for the rest of it.
+    @AppStorage("insightsSnoozedDay") private var insightsSnoozedDay: String = ""
     @AppStorage("dismissedInsightIDs") private var dismissedInsightIDsRaw:
         String = ""
     @State private var dismissedUpcomingKeys: Set<String> = []
@@ -120,9 +122,6 @@ struct HomeView: View {
     @State private var merchantRuleConfirmInsight: Insight?
     @State private var appeared = false
     @State private var showingAPIKeyPrompt = false
-    @State private var showingTransfer = false
-    @State private var showingReceiptGallery = false
-    @State private var showingEMISheet = false
     /// Explicit state-driven accent color for the glow. Updated via
     /// withAnimation so SwiftUI interpolates the RGB values smoothly.
     @State private var glowColor: Color = .tulaBrandFallback
@@ -196,20 +195,13 @@ struct HomeView: View {
         return allExpenses.filter { $0.date >= monthStart }
     }
 
-    /// Includes private spend (spec: private counts in monthly totals).
+    /// Includes private spend (spec: private counts in monthly totals), but
+    /// Home never itemises it: no "Private" row, so nothing draws the eye.
     private var totalThisMonth: Double {
         let cal = Calendar.current
         guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start
         else { return 0 }
         return queriedExpenses.lazy.filter { $0.date >= monthStart }.reduce(0) { $0 + $1.amount }
-    }
-
-    /// This month's private spend that isn't itemised: the "Private" line.
-    private var privateThisMonth: PrivateAggregate {
-        let cal = Calendar.current
-        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start
-        else { return .none }
-        return privacy.privateAggregate(queriedExpenses.filter { $0.date >= monthStart })
     }
 
     private var todaysExpenses: [Expense] {
@@ -278,10 +270,20 @@ struct HomeView: View {
         )
     }
 
+    /// Closing a tip also quiets tips until tomorrow, so another one
+    /// doesn't pop up in its place.
     private func dismissInsight(_ id: String) {
         var ids = dismissedInsightIDs
         ids.insert(id)
         dismissedInsightIDsRaw = ids.joined(separator: ",")
+        insightsSnoozedDay = InsightPolicy.dayKey(for: .now)
+    }
+
+    /// Pattern tips wait for real history: the first expense at least
+    /// `InsightPolicy.historyDays` ago.
+    private var hasInsightHistory: Bool {
+        guard let first = allExpenses.lazy.map(\.date).min() else { return false }
+        return InsightPolicy.hasHistory(firstExpense: first, now: .now)
     }
 
     /// Count of expenses missing a category — the Quick Log voice flow can
@@ -488,12 +490,8 @@ struct HomeView: View {
         )
         all.append(contentsOf: budgetInsights)
 
-        let sorted = all.sorted { $0.priority > $1.priority }
-        // Free shows the top insights only (CONTRACT.md: 2 cards).
-        if let limit = EntitlementsStore.shared.insightCardLimit {
-            return Array(sorted.prefix(limit))
-        }
-        return sorted
+        // Home shows at most one tip on every plan, so no per-plan cap here.
+        return all.sorted { $0.priority > $1.priority }
     }
 
     /// Last month's expenses up to the same day-of-month as today, so the
@@ -757,9 +755,6 @@ struct HomeView: View {
             .sheet(isPresented: $showingOverdueOnly) {
                 RecurringRulesView(showOnlyOverdue: true)
             }
-            .sheet(isPresented: $showingTransfer) {
-                TransferFormView()
-            }
             .sheet(isPresented: $showingCatchUp) {
                 CatchUpSheet(
                     state: catchUpState,
@@ -773,22 +768,6 @@ struct HomeView: View {
                     onConfirmRecurring: confirmCatchUpRecurring,
                     onDismissOlder: dismissOlderCatchUpDays
                 )
-            }
-            .sheet(isPresented: $showingReceiptGallery) {
-                NavigationStack {
-                    ReceiptGalleryView()
-                }
-            }
-            .sheet(isPresented: $showingEMISheet) {
-                EMISetupSheet(
-                    accounts: allAccounts.filter { !$0.isArchived },
-                    categories: allCategories.filter { !$0.isArchived },
-                    currencyCode: currencyCode
-                ) {
-                    // Materialize the first installment immediately so it shows
-                    // now; the engine handles the rest on their due dates.
-                    RecurringEngine.generateMissing(in: context)
-                }
             }
             .sheet(item: $emiConvertExpense) { expense in
                 EMISetupSheet(
@@ -918,26 +897,17 @@ struct HomeView: View {
             toolbarSearchButton
         }
 
-        // More menu + Settings, grouped together on the right.
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            toolbarHideNumbersButton
-            toolbarMoreMenu
+        // Transfer and receipts live in Add and Settings; Hide numbers is a
+        // long press on the hero, a shake, or Settings › Privacy.
+        ToolbarItem(placement: .topBarTrailing) {
             toolbarSettingsButton
         }
     }
 
-    /// One-tap Hide numbers. Showing amounts again asks for unlock while
-    /// App lock is on.
-    private var toolbarHideNumbersButton: some View {
-        let hidden = PrivacyDisplay.shared.hideNumbers
-        return Button {
-            Haptics.tap()
-            HideNumbersToggle.toggle { WidgetRefresh.refresh(using: context) }
-        } label: {
-            Image(systemName: hidden ? "eye.slash" : "eye")
-        }
-        .tint(.primary)
-        .accessibilityLabel(hidden ? "Show amounts" : "Hide amounts")
+    /// Showing amounts again asks for unlock while App lock is on.
+    private func toggleHideNumbers() {
+        Haptics.tap()
+        HideNumbersToggle.toggle { WidgetRefresh.refresh(using: context) }
     }
 
     private var scrollContent: some View {
@@ -965,10 +935,6 @@ struct HomeView: View {
             }
             quickLogSection
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.05))
-            if !privateThisMonth.isEmpty {
-                PrivateAggregateRow(aggregate: privateThisMonth, period: "this month")
-                    .modifier(EntranceReveal(appeared: appeared, delay: 0.06))
-            }
             if queriedExpenses.isEmpty {
                 firstExpensePrompt
                     .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
@@ -1139,33 +1105,6 @@ struct HomeView: View {
     }
 
     /// Overflow menu — Transfer + Receipts.
-    private var toolbarMoreMenu: some View {
-        Menu {
-            Button {
-                Haptics.tap()
-                showingTransfer = true
-            } label: {
-                Label("Transfer", systemImage: "arrow.left.arrow.right")
-            }
-            Button {
-                Haptics.tap()
-                showingReceiptGallery = true
-            } label: {
-                Label("Receipts", systemImage: "doc.text.viewfinder")
-            }
-            Button {
-                Haptics.tap()
-                showingEMISheet = true
-            } label: {
-                Label("EMI / Installment", systemImage: "calendar.badge.clock")
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-        }
-        .tint(.primary)
-        .accessibilityLabel("More actions")
-    }
-
     private var toolbarSettingsButton: some View {
         Button {
             Haptics.tap()
@@ -1266,6 +1205,13 @@ struct HomeView: View {
             .accessibilityHint("Double tap to see this month's expenses")
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            let hidden = PrivacyDisplay.shared.hideNumbers
+            Button(action: toggleHideNumbers) {
+                Label(hidden ? "Show amounts" : "Hide amounts", systemImage: hidden ? "eye" : "eye.slash")
+            }
+        }
+        .accessibilityAction(named: PrivacyDisplay.shared.hideNumbers ? "Show amounts" : "Hide amounts", toggleHideNumbers)
     }
 
     /// Everything the sighted user reads on the hero, in one VoiceOver
@@ -2058,9 +2004,12 @@ struct HomeView: View {
         if reviewCount > 0 {
             contexts.append(.review(count: reviewCount))
         }
-        if let topInsight = insights.first(where: {
-            !dismissedInsightIDs.contains($0.id)
-        }) {
+        if insightsSnoozedDay != InsightPolicy.dayKey(for: .now),
+           let topInsight = insights.first(where: {
+               $0.isActionableOnHome
+                   && !dismissedInsightIDs.contains($0.id)
+                   && (!$0.needsHistory || hasInsightHistory)
+           }) {
             contexts.append(.insight(topInsight))
         }
         return contexts

@@ -10,29 +10,79 @@ import SwiftData
 /// session-local and doesn't need to persist across launches.
 struct ExpenseFilter: Equatable, Hashable {
     var categoryIDs: Set<UUID> = []
+    /// "Uncategorised" as a choice next to the categories (ORed with them).
+    var includeUncategorized: Bool = false
     var accountIDs: Set<UUID> = []
     var dateRange: DateRange = .anytime
-    /// Case-insensitive merchant substring match. Used by Stats drill-downs
-    /// from the Top Merchants section — tapping a merchant row pushes a
-    /// filter narrowed to expenses whose `merchant` contains this string.
+    /// Inclusive bounds; nil = open.
+    var minAmount: Double? = nil
+    var maxAmount: Double? = nil
+    /// Case-insensitive merchant substring match. Set from the filter sheet
+    /// (Plus and Pro) and from Stats drill-downs on Top Merchants.
     /// Empty string disables the filter.
     var merchantSubstring: String = ""
+    /// How the expense was added (Plus and Pro).
+    var addedBy: Set<AddedBy> = []
+    /// Only expenses with a receipt photo (Plus and Pro).
+    var hasReceipt: Bool = false
 
     static let empty = ExpenseFilter()
 
+    /// User-facing grouping of `ExpenseSource`.
+    enum AddedBy: String, CaseIterable, Hashable, Identifiable {
+        case typed, voice, bankAlert, recurring, watchOrWidget, imported
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .typed: return "Typed"
+            case .voice: return "Voice & Siri"
+            case .bankAlert: return "Bank alerts"
+            case .recurring: return "Recurring"
+            case .watchOrWidget: return "Watch & widget"
+            case .imported: return "Imported"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .typed: return "keyboard"
+            case .voice: return "mic.fill"
+            case .bankAlert: return "building.columns.fill"
+            case .recurring: return "arrow.clockwise"
+            case .watchOrWidget: return "applewatch"
+            case .imported: return "square.and.arrow.down"
+            }
+        }
+
+        init(_ source: ExpenseSource) {
+            switch source {
+            case .manual, .nlp: self = .typed
+            case .smartParsed, .siri: self = .voice
+            case .automation: self = .bankAlert
+            case .recurring: self = .recurring
+            case .watch, .widget: self = .watchOrWidget
+            case .imported, .upiPay: self = .imported
+            }
+        }
+    }
+
     /// True when at least one dimension is narrowing results — used to
     /// decide whether to show the chip bar / pulse the toolbar icon.
-    var hasAnyFilter: Bool {
-        !categoryIDs.isEmpty || !accountIDs.isEmpty
-            || dateRange != .anytime || !merchantSubstring.isEmpty
+    var hasAnyFilter: Bool { self != .empty }
+
+    /// Filters only Plus and Pro can set from the sheet.
+    var usesPaidFilters: Bool {
+        !merchantSubstring.isEmpty || !addedBy.isEmpty || hasReceipt
     }
 
     /// Returns true if the expense passes every active filter.
     func matches(_ expense: Expense) -> Bool {
-        if !categoryIDs.isEmpty {
-            guard let cat = expense.category, categoryIDs.contains(cat.id) else {
-                return false
-            }
+        if !categoryIDs.isEmpty || includeUncategorized {
+            let inCategory = expense.category.map { categoryIDs.contains($0.id) } ?? false
+            let uncategorized = includeUncategorized && expense.category == nil
+            guard inCategory || uncategorized else { return false }
         }
         if !accountIDs.isEmpty {
             guard let acc = expense.account, accountIDs.contains(acc.id) else {
@@ -43,12 +93,26 @@ struct ExpenseFilter: Equatable, Hashable {
             let (start, end) = dateRange.interval()
             guard expense.date >= start && expense.date < end else { return false }
         }
+        if let minAmount, expense.amount < minAmount { return false }
+        if let maxAmount, expense.amount > maxAmount { return false }
         if !merchantSubstring.isEmpty {
             let needle = merchantSubstring.lowercased()
             guard let m = expense.merchant?.lowercased(),
                   m.contains(needle) else { return false }
         }
+        if !addedBy.isEmpty, !addedBy.contains(AddedBy(expense.source)) { return false }
+        if hasReceipt, expense.receiptImageData == nil { return false }
         return true
+    }
+
+    /// "₹500–₹2,000", "₹500 or more", "Up to ₹2,000".
+    func amountLabel(currencyCode: String) -> String? {
+        switch (minAmount, maxAmount) {
+        case let (lo?, hi?): return "\(Currency.format(lo, code: currencyCode))–\(Currency.format(hi, code: currencyCode))"
+        case let (lo?, nil): return "\(Currency.format(lo, code: currencyCode)) or more"
+        case let (nil, hi?): return "Up to \(Currency.format(hi, code: currencyCode))"
+        default: return nil
+        }
     }
 }
 
@@ -132,13 +196,16 @@ enum DateRange: Equatable, Hashable {
 
 // MARK: - Filter Sheet
 
-/// Modal sheet for setting filters. Three sections — categories, accounts,
-/// date range. Multi-select rows with checkmarks; date range is single-select.
+/// Every filter on one screen: date, amount and accounts as compact chips,
+/// categories collapsed to the most used (all of them one tap away, with
+/// search), then the Plus/Pro filters. Nothing important is below a long
+/// list, so it's obvious there is more than categories to filter by.
 struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var filter: ExpenseFilter
     let categories: [Category]
     let accounts: [Account]
+    var currencyCode: String = "INR"
 
     /// Draft state — we mutate this freely and only commit on "Apply".
     /// Avoids the chip bar flickering as the user toggles inside the sheet.
@@ -147,13 +214,25 @@ struct FilterSheet: View {
     @State private var customStart: Date = .now
     @State private var customEnd: Date = .now
     @State private var didHydrate = false
+    @State private var showingAllCategories = false
+    @State private var categorySearch = ""
+    @State private var minText = ""
+    @State private var maxText = ""
+    @State private var showingPaywall = false
+
+    /// Categories shown before "All categories".
+    static let collapsedCategoryCount = 6
+
+    private var paidFiltersUnlocked: Bool { EntitlementsStore.shared.current.plan >= .plus }
 
     var body: some View {
         NavigationStack {
             Form {
+                dateSection
+                amountSection
+                if !accounts.isEmpty { accountSection }
                 categorySection
-                accountSection
-                dateRangeSection
+                moreSection
             }
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
@@ -162,164 +241,230 @@ struct FilterSheet: View {
                     Button("Reset") {
                         Haptics.tap()
                         draft = .empty
+                        minText = ""
+                        maxText = ""
                     }
                     .disabled(!draft.hasAnyFilter)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Apply") {
                         Haptics.tap()
+                        commitAmounts()
                         filter = draft
                         dismiss()
                     }
                     .fontWeight(.semibold)
                 }
             }
-            .onAppear {
-                // Hydrate once — re-running after the custom-range push pops
-                // would discard the draft the user has been building.
-                guard !didHydrate else { return }
-                didHydrate = true
-                draft = filter
-                if case .custom(let s, let e) = filter.dateRange {
-                    customStart = s
-                    customEnd = e
-                } else {
-                    customStart = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
-                    customEnd = .now
-                }
-            }
+            .onAppear(perform: hydrate)
             // Pushed inside this sheet's own stack rather than a second
             // sheet stacked on top of the first.
             .navigationDestination(isPresented: $showingCustomRangePicker) {
                 customRangePicker
             }
+            .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
         }
     }
 
-    // MARK: - Category Section
+    private func hydrate() {
+        // Hydrate once — re-running after the custom-range push pops
+        // would discard the draft the user has been building.
+        guard !didHydrate else { return }
+        didHydrate = true
+        draft = filter
+        minText = filter.minAmount.map(Self.plain) ?? ""
+        maxText = filter.maxAmount.map(Self.plain) ?? ""
+        if case .custom(let s, let e) = filter.dateRange {
+            customStart = s
+            customEnd = e
+        } else {
+            customStart = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
+            customEnd = .now
+        }
+        // Keep a selected category visible even if it isn't a top one.
+        showingAllCategories = !draft.categoryIDs.isSubset(of: Set(collapsedCategories.map(\.id)))
+    }
 
-    private var categorySection: some View {
-        Section("Categories") {
-            if categories.isEmpty {
-                Text("No categories yet").foregroundStyle(.secondary)
-            } else {
-                ForEach(categories) { cat in
-                    FilterOptionRow(
-                        label: cat.name,
-                        icon: cat.iconKey,
-                        color: Color(hex: cat.colorHex),
-                        isSelected: draft.categoryIDs.contains(cat.id)
-                    ) {
-                        toggle(categoryID: cat.id)
+    private static func plain(_ value: Double) -> String {
+        value.rounded() == value ? String(Int(value)) : String(value)
+    }
+
+    /// Typed bounds become numbers; an empty or invalid field means open.
+    /// Swapped bounds are put right rather than rejected.
+    private func commitAmounts() {
+        let lo = Double(minText.replacingOccurrences(of: ",", with: ""))
+        let hi = Double(maxText.replacingOccurrences(of: ",", with: ""))
+        if let lo, let hi, lo > hi {
+            draft.minAmount = hi
+            draft.maxAmount = lo
+        } else {
+            draft.minAmount = lo.flatMap { $0 > 0 ? $0 : nil }
+            draft.maxAmount = hi.flatMap { $0 > 0 ? $0 : nil }
+        }
+    }
+
+    // MARK: Date
+
+    private var dateSection: some View {
+        Section("Date") {
+            WrapLayout(spacing: Spacing.sm, alignment: .leading) {
+                ForEach(DateRange.presets, id: \.self) { range in
+                    FilterChip(label: range.label, isSelected: draft.dateRange == range) {
+                        draft.dateRange = range
                     }
                 }
+                FilterChip(label: customLabel, icon: "calendar", isSelected: isCustomRange) {
+                    showingCustomRangePicker = true
+                }
+                .accessibilityHint("Opens a start and end date picker")
+            }
+            .padding(.vertical, Spacing.xs)
+        }
+    }
+
+    private var isCustomRange: Bool {
+        if case .custom = draft.dateRange { return true }
+        return false
+    }
+
+    private var customLabel: String { isCustomRange ? draft.dateRange.label : "Custom…" }
+
+    // MARK: Amount
+
+    private var amountSection: some View {
+        Section("Amount") {
+            HStack(spacing: Spacing.md) {
+                amountField("Min", text: $minText)
+                Text("to").foregroundStyle(.secondary)
+                amountField("Max", text: $maxText)
             }
         }
     }
 
-    private func toggle(categoryID: UUID) {
-        if draft.categoryIDs.contains(categoryID) {
-            draft.categoryIDs.remove(categoryID)
-        } else {
-            draft.categoryIDs.insert(categoryID)
+    private func amountField(_ title: String, text: Binding<String>) -> some View {
+        HStack(spacing: 4) {
+            Text(Currency.symbol(for: currencyCode)).foregroundStyle(.secondary)
+            TextField(title, text: text)
+                .keyboardType(.decimalPad)
+                .onChange(of: text.wrappedValue) { _, _ in commitAmounts() }
         }
-        Haptics.selection()
+        .padding(.horizontal, Spacing.md)
+        .frame(minHeight: 44)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) amount")
     }
 
-    // MARK: - Account Section
+    // MARK: Accounts
 
     private var accountSection: some View {
         Section("Accounts") {
-            if accounts.isEmpty {
-                Text("No accounts yet").foregroundStyle(.secondary)
-            } else {
+            WrapLayout(spacing: Spacing.sm, alignment: .leading) {
                 ForEach(accounts) { acc in
-                    FilterOptionRow(
-                        label: acc.name,
-                        icon: acc.iconKey,
-                        color: Color(hex: acc.colorHex),
-                        isSelected: draft.accountIDs.contains(acc.id)
-                    ) {
-                        toggle(accountID: acc.id)
+                    FilterChip(label: acc.name, icon: acc.iconKey, color: Color(hex: acc.colorHex),
+                               isSelected: draft.accountIDs.contains(acc.id)) {
+                        draft.accountIDs.formSymmetricDifference([acc.id])
                     }
                 }
             }
+            .padding(.vertical, Spacing.xs)
         }
     }
 
-    private func toggle(accountID: UUID) {
-        if draft.accountIDs.contains(accountID) {
-            draft.accountIDs.remove(accountID)
-        } else {
-            draft.accountIDs.insert(accountID)
-        }
-        Haptics.selection()
+    // MARK: Categories
+
+    /// Most used first, so the six shown are the ones people filter by.
+    private var rankedCategories: [Category] {
+        categories.sorted { $0.expenses.count > $1.expenses.count }
     }
 
-    // MARK: - Date Range Section
+    private var collapsedCategories: [Category] {
+        Array(rankedCategories.prefix(Self.collapsedCategoryCount))
+    }
 
-    private var dateRangeSection: some View {
-        Section("Date") {
-            ForEach(DateRange.presets, id: \.self) { range in
-                let isSelected = draft.dateRange == range
-                Button {
-                    Haptics.selection()
-                    draft.dateRange = range
-                } label: {
-                    HStack {
-                        Text(range.label)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(Color.tulaBrandFallback)
-                                .font(.body.weight(.semibold))
-                                .accessibilityHidden(true)
+    private var visibleCategories: [Category] {
+        guard showingAllCategories else { return collapsedCategories }
+        let query = categorySearch.trimmingCharacters(in: .whitespaces)
+        let all = categories.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return query.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var categorySection: some View {
+        Section {
+            if showingAllCategories && categories.count > 12 {
+                TextField("Search categories", text: $categorySearch)
+                    .textInputAutocapitalization(.never)
+            }
+            WrapLayout(spacing: Spacing.sm, alignment: .leading) {
+                ForEach(visibleCategories) { cat in
+                    FilterChip(label: cat.name, icon: cat.iconKey, color: Color(hex: cat.colorHex),
+                               isSelected: draft.categoryIDs.contains(cat.id)) {
+                        draft.categoryIDs.formSymmetricDifference([cat.id])
+                    }
+                }
+                FilterChip(label: "Uncategorised", icon: "tag.slash", isSelected: draft.includeUncategorized) {
+                    draft.includeUncategorized.toggle()
+                }
+            }
+            .padding(.vertical, Spacing.xs)
+            if categories.count > Self.collapsedCategoryCount {
+                Button(showingAllCategories ? "Show fewer" : "All \(categories.count) categories") {
+                    Haptics.tap()
+                    withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+                        showingAllCategories.toggle()
+                        categorySearch = ""
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+            }
+        } header: {
+            Text("Categories")
+        }
+    }
+
+    // MARK: Plus and Pro
+
+    private var moreSection: some View {
+        Section {
+            HStack {
+                Image(systemName: "storefront").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Merchant contains", text: $draft.merchantSubstring)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            .frame(minHeight: 44)
+            .disabled(!paidFiltersUnlocked)
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Text("Added by").font(.subheadline).foregroundStyle(.secondary)
+                WrapLayout(spacing: Spacing.sm, alignment: .leading) {
+                    ForEach(ExpenseFilter.AddedBy.allCases) { kind in
+                        FilterChip(label: kind.label, icon: kind.icon, isSelected: draft.addedBy.contains(kind)) {
+                            draft.addedBy.formSymmetricDifference([kind])
                         }
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
-
-            // Custom range row — pushes the date picker
-            let customSelected: Bool = {
-                if case .custom = draft.dateRange { return true }
-                return false
-            }()
-            Button {
-                Haptics.tap()
-                showingCustomRangePicker = true
-            } label: {
-                HStack {
-                    Text(customSelected ? draft.dateRange.label : "Custom…")
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    if customSelected {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(Color.tulaBrandFallback)
-                            .font(.body.weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(.secondary)
-                        .font(.caption.weight(.semibold))
-                        .accessibilityHidden(true)
+            .padding(.vertical, Spacing.xs)
+            .disabled(!paidFiltersUnlocked)
+            Toggle("Has a receipt photo", isOn: $draft.hasReceipt)
+                .disabled(!paidFiltersUnlocked)
+        } header: {
+            HStack {
+                Text("More filters")
+                Spacer()
+                if !paidFiltersUnlocked { LockedPlanPill(plan: .plus) }
+            }
+        } footer: {
+            if !paidFiltersUnlocked {
+                Button("Merchant, how it was added and receipts are on Plus and Pro. See plans") {
+                    showingPaywall = true
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .font(.footnote)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Custom range")
-            .accessibilityValue(customSelected ? draft.dateRange.label : "")
-            .accessibilityHint("Opens a start and end date picker")
-            .accessibilityAddTraits(customSelected ? [.isSelected] : [])
         }
     }
 
-    // MARK: - Custom range picker
+    // MARK: Custom range picker
 
     private var customRangePicker: some View {
         Form {
@@ -348,41 +493,36 @@ struct FilterSheet: View {
     }
 }
 
-// MARK: - Filter Option Row (in-sheet)
+// MARK: - Filter chip (in-sheet)
 
-/// Multi-select row used inside the filter sheet for categories and
-/// accounts. Tinted glyph badge + name, trailing checkmark when selected.
-/// Rows replace the old horizontal chip strip so every option is visible
-/// and the row grows with Dynamic Type.
-private struct FilterOptionRow: View {
+/// Selectable pill used throughout the filter sheet. 44pt tall hit area,
+/// checkmark plus tint when selected so selection doesn't rely on colour.
+private struct FilterChip: View {
     let label: String
-    let icon: String
-    let color: Color
+    var icon: String? = nil
+    var color: Color = .secondary
     let isSelected: Bool
-    let onTap: () -> Void
-
-    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 30
+    let action: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: Spacing.md) {
-                Image(systemName: icon)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(color.cardified())
-                    .frame(width: badgeSize, height: badgeSize)
-                    .background(color.opacity(0.18), in: Circle())
-                    .accessibilityHidden(true)
-                Text(label)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                Spacer()
+        Button {
+            Haptics.selection()
+            action()
+        } label: {
+            HStack(spacing: 6) {
                 if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Color.tulaBrandFallback)
-                        .font(.body.weight(.semibold))
-                        .accessibilityHidden(true)
+                    Image(systemName: "checkmark").font(.caption2.weight(.bold))
+                } else if let icon {
+                    Image(systemName: icon).font(.caption2.weight(.semibold)).foregroundStyle(color)
                 }
+                Text(label).font(.subheadline.weight(isSelected ? .semibold : .regular)).lineLimit(1)
             }
+            .foregroundStyle(isSelected ? Color.onBrand : .primary)
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, Spacing.sm)
+            .background(
+                Capsule().fill(isSelected ? Color.tulaBrandFallback : Color.secondary.opacity(0.12))
+            )
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -423,6 +563,31 @@ struct ActiveFilterChipBar: View {
                         color: .secondary
                     ) {
                         filter.dateRange = .anytime
+                    }
+                }
+
+                if let amount = filter.amountLabel(currencyCode: currencyCode) {
+                    chip(label: amount, icon: "indianrupeesign", color: .secondary) {
+                        filter.minAmount = nil
+                        filter.maxAmount = nil
+                    }
+                }
+
+                if filter.includeUncategorized {
+                    chip(label: "Uncategorised", icon: "tag.slash", color: .secondary) {
+                        filter.includeUncategorized = false
+                    }
+                }
+
+                ForEach(ExpenseFilter.AddedBy.allCases.filter { filter.addedBy.contains($0) }) { kind in
+                    chip(label: kind.label, icon: kind.icon, color: .secondary) {
+                        filter.addedBy.remove(kind)
+                    }
+                }
+
+                if filter.hasReceipt {
+                    chip(label: "Has receipt", icon: "doc.text.viewfinder", color: .secondary) {
+                        filter.hasReceipt = false
                     }
                 }
 
@@ -483,6 +648,10 @@ struct ActiveFilterChipBar: View {
     private var filterChipCount: Int {
         (filter.dateRange != .anytime ? 1 : 0)
             + (filter.merchantSubstring.isEmpty ? 0 : 1)
+            + (filter.minAmount != nil || filter.maxAmount != nil ? 1 : 0)
+            + (filter.includeUncategorized ? 1 : 0)
+            + filter.addedBy.count
+            + (filter.hasReceipt ? 1 : 0)
             + selectedCategories.count
             + selectedAccounts.count
     }

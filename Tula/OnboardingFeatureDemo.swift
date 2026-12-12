@@ -47,7 +47,7 @@ struct OnboardingFeatureDemo: View {
 
                 // Parsed parts
                 if showParsed {
-                    OnboardingWrapLayout(spacing: Spacing.sm) {
+                    WrapLayout(spacing: Spacing.sm) {
                         parsedPill("₹450", icon: "indianrupeesign", color: .green)
                         parsedPill("Swiggy", icon: "building.2", color: .orange)
                         parsedPill("Food", icon: "fork.knife", color: .tulaBrandFallback)
@@ -175,11 +175,11 @@ struct OnboardingFeatureDemo: View {
 
 // MARK: - Wrapping layout
 
-/// Minimal left-aligned flow layout: lays children out in rows and wraps
-/// to a new row when the proposed width is exhausted. Used by onboarding
-/// for pills and budget chips so they reflow at large Dynamic Type sizes
+/// Minimal flow layout: lays children out in rows and wraps to a new row
+/// when the proposed width is exhausted. Used for pills and chips
+/// (onboarding, import, filters) so they reflow at large Dynamic Type sizes
 /// instead of overflowing horizontally.
-struct OnboardingWrapLayout: Layout {
+struct WrapLayout: Layout {
     var spacing: CGFloat = 8
     var alignment: HorizontalAlignment = .center
 

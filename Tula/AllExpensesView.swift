@@ -242,7 +242,9 @@ struct AllExpensesView: View {
                 .accessibilityValue(sortOrder.rawValue)
             }
         }
-        .sensoryFeedback(.impact(flexibility: .solid, intensity: 0.6), trigger: editingExpense)
+        .sensoryFeedback(trigger: editingExpense) { _, _ in
+            Haptics.isEnabled ? .impact(flexibility: .solid, intensity: 0.6) : nil
+        }
         .sheet(item: $editingExpense) { expense in
             AddExpenseView(existingExpense: expense)
         }
@@ -250,7 +252,8 @@ struct AllExpensesView: View {
             FilterSheet(
                 filter: $filter,
                 categories: allCategories.filter { !$0.isArchived },
-                accounts: allAccounts.filter { !$0.isArchived }
+                accounts: allAccounts.filter { !$0.isArchived },
+                currencyCode: currencyCode
             )
         }
         // One dialog for the whole list, driven by the optional item —

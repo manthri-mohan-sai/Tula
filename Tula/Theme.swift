@@ -324,6 +324,9 @@ struct SeeAllLink: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Keeps the 44pt tap target without making the section header 44pt
+        // tall: the header (and the gap to its content) follows the text.
+        .padding(.vertical, -12)
         .accessibilityLabel(sectionName.map { "See all \($0)" } ?? "See all")
     }
 }

@@ -265,7 +265,7 @@ struct ImportView: View {
     private var previewView: some View {
         VStack(spacing: 0) {
             // Stats bar
-            OnboardingWrapLayout(spacing: Spacing.sm, alignment: .leading) {
+            WrapLayout(spacing: Spacing.sm, alignment: .leading) {
                 statPill(
                     count: nonDuplicateCount,
                     label: "to import",
