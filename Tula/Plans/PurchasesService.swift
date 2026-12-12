@@ -69,10 +69,10 @@ nonisolated struct PlanPackage: Identifiable, Equatable, Sendable {
     /// Contract prices, shown when the store can't be reached so the paywall
     /// still explains the plans (purchase is disabled in that state).
     static let contractFallback: [PlanPackage] = [
-        PlanPackage(kind: .plusMonthly, price: 99, localizedPrice: "₹99", currencyCode: "INR", intro: nil),
-        PlanPackage(kind: .plusYearly, price: 599, localizedPrice: "₹599", currencyCode: "INR", intro: nil),
-        PlanPackage(kind: .proMonthly, price: 199, localizedPrice: "₹199", currencyCode: "INR", intro: nil),
-        PlanPackage(kind: .proYearly, price: 999, localizedPrice: "₹999", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .plusMonthly, price: 79, localizedPrice: "₹79", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .plusYearly, price: 699, localizedPrice: "₹699", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .proMonthly, price: 139, localizedPrice: "₹139", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .proYearly, price: 1299, localizedPrice: "₹1,299", currencyCode: "INR", intro: nil),
     ]
 }
 

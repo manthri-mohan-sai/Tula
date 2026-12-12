@@ -118,9 +118,9 @@ final class AppServices {
         pendingGrantEnding = nil
     }
 
-    /// "₹999/yr", or the intro price "for the first year" when an offer applies.
+    /// "₹1,299/yr", or the intro price "for the first year" when an offer applies.
     static func proYearlyPriceLine() -> String {
-        guard let pro = PurchasesService.shared.package(.proYearly) else { return "₹999/yr" }
+        guard let pro = PurchasesService.shared.package(.proYearly) else { return "₹1,299/yr" }
         if let intro = pro.intro {
             return "\(intro.localizedPrice) for the first year"
         }

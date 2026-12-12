@@ -134,7 +134,7 @@ struct PlanLimitSheet: View {
     @State private var showingPaywall = false
 
     private var plusYearlyPrice: String {
-        PurchasesService.shared.package(.plusYearly)?.localizedPrice ?? "₹599"
+        PurchasesService.shared.package(.plusYearly)?.localizedPrice ?? "₹699"
     }
 
     var body: some View {

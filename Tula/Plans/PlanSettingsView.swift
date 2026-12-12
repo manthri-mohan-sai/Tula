@@ -274,11 +274,11 @@ struct PlanSettingsView: View {
 
     private var promoCard: some View {
         let pro = purchases.package(.proYearly)
-        let introPrice = pro?.intro?.localizedPrice ?? "₹899"
-        let regular = pro?.localizedPrice ?? "₹999"
+        let introPrice = pro?.intro?.localizedPrice ?? "₹1,049"
+        let regular = pro?.localizedPrice ?? "₹1,299"
         let perDay = pro.flatMap { package in
             package.intro.map { PerDayFraming.under(yearlyPrice: $0.price, currencyCode: package.currencyCode) }
-        } ?? "under ₹2.5/day"
+        } ?? "under ₹3/day"
         return HStack(alignment: .center, spacing: Spacing.md) {
             Image(systemName: "flame.fill")
                 .font(.title3)
