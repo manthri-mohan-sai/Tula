@@ -1,0 +1,409 @@
+//
+//  MonthlyReport.swift
+//  Tula
+//
+//  Monthly spending report (CONTRACT.md v1.3). Free on every plan, rule-based,
+//  built on device. Amounts are integer paise. Only these summary numbers
+//  may ever leave the device (and only if the user turns on the email).
+//
+
+import Foundation
+import SwiftData
+
+// MARK: - Model (wire format)
+
+nonisolated struct MonthlyReport: Codable, Equatable, Identifiable, Sendable {
+    nonisolated struct CategoryLine: Codable, Equatable, Sendable {
+        var name: String
+        var amount: Int
+        /// Percent of the month's total, one decimal.
+        var share: Double
+        /// Change vs the same category last month; nil when it had no spend.
+        var changePct: Double?
+    }
+
+    nonisolated struct OverBudget: Codable, Equatable, Sendable {
+        var name: String
+        var overBy: Int
+    }
+
+    nonisolated struct BudgetSummary: Codable, Equatable, Sendable {
+        var total: Int
+        var within: Int
+        var over: [OverBudget]
+    }
+
+    nonisolated struct BiggestExpense: Codable, Equatable, Sendable {
+        var merchant: String?
+        var amount: Int
+        var category: String?
+        /// `yyyy-MM-dd`.
+        var date: String
+    }
+
+    /// `yyyy-MM`.
+    var month: String
+    var currency: String
+    var total: Int
+    var previousTotal: Int
+    /// Nil when last month had no spend.
+    var changePct: Double?
+    var transactions: Int
+    var dailyAverage: Int
+    var topCategories: [CategoryLine]
+    var budgets: BudgetSummary
+    var biggestExpense: BiggestExpense?
+    var noSpendDays: Int
+    var streakDays: Int
+    var billsPaid: Int
+
+    // v1.4 story (optional; omitted when nil).
+    var verdict: ReportVerdict?
+    var wins: [ReportInsight]?
+    var watch: [ReportInsight]?
+    var nextStep: ReportNextStep?
+    var setAside: ReportSetAside?
+
+    /// Recap numbers for the in-app recap. Local only: stored in the archive,
+    /// stripped by `wirePayload` because the server rejects unknown fields.
+    var recap: MonthlyRecap? = nil
+
+    /// What may leave the device (CONTRACT.md): the report without `recap`.
+    var wirePayload: MonthlyReport {
+        var copy = self
+        copy.recap = nil
+        return copy
+    }
+
+    var id: String { month }
+
+    static let maxTopCategories = 5
+    static let maxOverBudgets = 5
+    /// Server validation limits (CONTRACT.md v1.3).
+    static let maxNameLength = 40
+    static let maxMerchantLength = 60
+}
+
+// MARK: - Builder inputs (plain values, so the maths is testable)
+
+nonisolated struct ReportExpense: Equatable, Sendable {
+    var amount: Double
+    var date: Date
+    var merchant: String?
+    var categoryID: UUID?
+    var categoryName: String?
+    /// Logged from a recurring rule marked as a bill.
+    var isBill: Bool
+}
+
+nonisolated struct ReportBudget: Equatable, Sendable {
+    var name: String
+    var amount: Double
+    /// Nil = Overall budget.
+    var categoryID: UUID?
+}
+
+// MARK: - Builder
+
+enum MonthlyReportBuilder {
+
+    /// Rupees → integer paise.
+    static func paise(_ rupees: Double) -> Int {
+        Int((rupees * 100).rounded())
+    }
+
+    static func monthKey(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+    }
+
+    /// The month before the one containing `now` — what the 1st reports on.
+    static func previousMonth(of now: Date, calendar: Calendar) -> Date {
+        let thisMonth = calendar.dateInterval(of: .month, for: now)?.start ?? now
+        return calendar.date(byAdding: .month, value: -1, to: thisMonth) ?? thisMonth
+    }
+
+    /// Strips control characters and truncates to the server's limit.
+    static func clean(_ text: String, max: Int) -> String {
+        let scalars = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let stripped = String(String.UnicodeScalarView(scalars))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(stripped.prefix(max))
+    }
+
+    /// One decimal place, e.g. 9.83 → 9.8.
+    static func roundedPct(_ value: Double) -> Double {
+        (value * 10).rounded() / 10
+    }
+
+    /// - Parameters:
+    ///   - month: any date inside the month to report on.
+    ///   - expenses: every expense (any month); filtered here.
+    ///   - budgets: active **monthly** budgets.
+    ///   - noSpendKeys: `yyyy-MM-dd` days the user closed as "nothing spent".
+    ///   - streakDays: logging streak as of the month's last day.
+    ///   - billsDue: bills expected in the month (for "all bills paid").
+    static func build(month: Date,
+                      expenses: [ReportExpense],
+                      budgets: [ReportBudget],
+                      noSpendKeys: Set<String>,
+                      streakDays: Int,
+                      currency: String,
+                      calendar: Calendar,
+                      billsDue: Int = 0) -> MonthlyReport {
+        let interval = calendar.dateInterval(of: .month, for: month)
+            ?? DateInterval(start: month, duration: 0)
+        let previousStart = calendar.date(byAdding: .month, value: -1, to: interval.start) ?? interval.start
+        let previousInterval = calendar.dateInterval(of: .month, for: previousStart)
+            ?? DateInterval(start: previousStart, duration: 0)
+
+        func categoryName(_ expense: ReportExpense) -> String {
+            let name = clean(expense.categoryName ?? "", max: MonthlyReport.maxNameLength)
+            return name.isEmpty ? "Uncategorised" : name
+        }
+        func kind(_ expense: ReportExpense) -> ReportRules.CategoryKind {
+            ReportRules.kind(ofCategory: categoryName(expense))
+        }
+
+        let currentAll = expenses.filter { $0.date >= interval.start && $0.date < interval.end }
+        let previousAll = expenses.filter { $0.date >= previousInterval.start && $0.date < previousInterval.end }
+        // Investments / savings are set aside, not spent (CONTRACT.md v1.4).
+        let current = currentAll.filter { kind($0) != .setAside }
+        let previous = previousAll.filter { kind($0) != .setAside }
+        let setAsideExpenses = currentAll.filter { kind($0) == .setAside }
+
+        let total = current.reduce(0) { $0 + paise($1.amount) }
+        let previousTotal = previous.reduce(0) { $0 + paise($1.amount) }
+        let changePct: Double? = previousTotal > 0
+            ? roundedPct(Double(total - previousTotal) / Double(previousTotal) * 100)
+            : nil
+
+        let daysInMonth = calendar.range(of: .day, in: .month, for: interval.start)?.count ?? 30
+        let dailyAverage = daysInMonth > 0 ? Int((Double(total) / Double(daysInMonth)).rounded()) : 0
+
+        func sums(_ list: [ReportExpense], key: (ReportExpense) -> String) -> [String: Int] {
+            var result: [String: Int] = [:]
+            for expense in list { result[key(expense), default: 0] += paise(expense.amount) }
+            return result
+        }
+        let currentByCategory = sums(current, key: categoryName)
+        let previousByCategory = sums(previous, key: categoryName)
+        let topCategories = currentByCategory
+            .sorted { lhs, rhs in lhs.value != rhs.value ? lhs.value > rhs.value : lhs.key < rhs.key }
+            .prefix(MonthlyReport.maxTopCategories)
+            .map { name, amount -> MonthlyReport.CategoryLine in
+                let before = previousByCategory[name] ?? 0
+                return MonthlyReport.CategoryLine(
+                    name: name,
+                    amount: amount,
+                    share: total > 0 ? roundedPct(Double(amount) / Double(total) * 100) : 0,
+                    changePct: before > 0 ? roundedPct(Double(amount - before) / Double(before) * 100) : nil
+                )
+            }
+
+        // Monthly budgets against this month's spend.
+        var over: [ReportInsightsInput.OverBudget] = []
+        var within = 0
+        for budget in budgets {
+            let spent = currentAll
+                .filter { budget.categoryID == nil ? kind($0) != .setAside : $0.categoryID == budget.categoryID }
+                .reduce(0) { $0 + paise($1.amount) }
+            let limit = paise(budget.amount)
+            if spent > limit {
+                over.append(ReportInsightsInput.OverBudget(
+                    name: clean(budget.name, max: MonthlyReport.maxNameLength),
+                    overBy: spent - limit, limit: limit))
+            } else {
+                within += 1
+            }
+        }
+        over.sort { $0.overBy > $1.overBy }
+
+        let biggestSpend = current.max { lhs, rhs in lhs.amount < rhs.amount }
+        let biggest = biggestSpend.map {
+            MonthlyReport.BiggestExpense(
+                merchant: $0.merchant.map { clean($0, max: MonthlyReport.maxMerchantLength) }.flatMap { $0.isEmpty ? nil : $0 },
+                amount: paise($0.amount),
+                category: categoryName($0),
+                date: DayKey.string(from: $0.date, calendar: calendar)
+            )
+        }
+
+        // Explicit "nothing spent" days in the month that really had no spend.
+        let spendDays = Set(currentAll.map { DayKey.string(from: $0.date, calendar: calendar) })
+        let monthPrefix = monthKey(interval.start, calendar: calendar) + "-"
+        let noSpendDays = noSpendKeys.filter { $0.hasPrefix(monthPrefix) && !spendDays.contains($0) }.count
+        let billsPaid = currentAll.filter(\.isBill).count
+
+        // Set aside
+        let setAsideByCategory = sums(setAsideExpenses, key: categoryName)
+        let setAsideTotal = setAsideByCategory.values.reduce(0, +)
+        let setAside: ReportSetAside? = setAsideTotal > 0
+            ? ReportSetAside(
+                total: setAsideTotal,
+                categories: setAsideByCategory
+                    .sorted { $0.value > $1.value }
+                    .prefix(ReportRules.maxSetAsideCategories)
+                    .map { ReportSetAside.Line(name: $0.key, amount: $0.value) })
+            : nil
+
+        // Story
+        func merchantKey(_ expense: ReportExpense) -> String {
+            clean(expense.merchant ?? "", max: MonthlyReport.maxMerchantLength)
+        }
+        let deltas = currentByCategory.map { name, amount -> ReportInsightsInput.CategoryDelta in
+            let now = sums(current.filter { categoryName($0) == name }, key: merchantKey)
+            let before = sums(previous.filter { categoryName($0) == name }, key: merchantKey)
+            let topMerchant = now
+                .filter { !$0.key.isEmpty }
+                .map { (name: $0.key, increase: $0.value - (before[$0.key] ?? 0)) }
+                .max { $0.increase < $1.increase }
+            return ReportInsightsInput.CategoryDelta(
+                name: name, amount: amount, previous: previousByCategory[name] ?? 0,
+                isLoan: ReportRules.kind(ofCategory: name) == .loan,
+                topMerchant: topMerchant?.name,
+                topMerchantIncrease: Swift.max(0, topMerchant?.increase ?? 0))
+        }.sorted { $0.name < $1.name }
+
+        let biggestForStory = current
+            .filter { kind($0) != .loan }
+            .max { lhs, rhs in lhs.amount < rhs.amount }
+            .map { expense -> ReportInsightsInput.Expense in
+                let merchant = merchantKey(expense)
+                return ReportInsightsInput.Expense(amount: paise(expense.amount),
+                                                   merchant: merchant.isEmpty ? nil : merchant,
+                                                   category: categoryName(expense), date: expense.date)
+            }
+
+        func monthName(of date: Date) -> String {
+            // Mid-month so the name can't slip a month across time zones.
+            let mid = calendar.date(byAdding: .day, value: 14, to: date) ?? date
+            return mid.formatted(.dateTime.month(.wide))
+        }
+        // Recap extras, from the same two months of spend.
+        let merchantNow = sums(current.filter { !merchantKey($0).isEmpty }, key: merchantKey)
+        let merchantBefore = sums(previous.filter { !merchantKey($0).isEmpty }, key: merchantKey)
+        let merchantDrop = merchantBefore
+            .map { ReportInsightsInput.MerchantMove(name: $0.key, amount: merchantNow[$0.key] ?? 0, previous: $0.value) }
+            .max { lhs, rhs in
+                let l = lhs.previous - lhs.amount, r = rhs.previous - rhs.amount
+                return l != r ? l < r : lhs.name > rhs.name
+            }
+        let biggestDay = sums(current, key: { DayKey.string(from: $0.date, calendar: calendar) })
+            .max { lhs, rhs in lhs.value != rhs.value ? lhs.value < rhs.value : lhs.key > rhs.key }
+            .flatMap { day in
+                DayKey.date(from: day.key, calendar: calendar)
+                    .map { ReportInsightsInput.DaySpend(date: $0, amount: day.value) }
+            }
+        var visits: [String: Int] = [:]
+        for expense in current where !merchantKey(expense).isEmpty { visits[merchantKey(expense), default: 0] += 1 }
+        let frequentMerchant = visits
+            .max { lhs, rhs in lhs.value != rhs.value ? lhs.value < rhs.value : lhs.key > rhs.key }
+            .map { ReportInsightsInput.MerchantVisits(name: $0.key, visits: $0.value, amount: merchantNow[$0.key] ?? 0) }
+
+        let story = ReportInsights.build(ReportInsightsInput(
+            currency: currency,
+            monthName: monthName(of: interval.start),
+            previousMonthName: monthName(of: previousInterval.start),
+            nextMonthName: monthName(of: interval.end),
+            hasPrevious: previousTotal > 0,
+            spend: total,
+            previousSpend: previousTotal,
+            transactions: current.count,
+            categories: deltas,
+            setAside: setAside,
+            budgetsTotal: budgets.count,
+            budgetsOver: over,
+            biggest: biggestForStory,
+            weekendSpend: current.filter { calendar.isDateInWeekend($0.date) }.reduce(0) { $0 + paise($1.amount) },
+            streakDays: streakDays,
+            noSpendDays: noSpendDays,
+            billsPaid: billsPaid,
+            billsDue: billsDue,
+            previousTransactions: previous.count,
+            merchantDrop: merchantDrop,
+            biggestDay: biggestDay,
+            frequentMerchant: frequentMerchant,
+            phraseKey: monthKey(interval.start, calendar: calendar)
+        ))
+
+        return MonthlyReport(
+            month: monthKey(interval.start, calendar: calendar),
+            currency: currency,
+            total: total,
+            previousTotal: previousTotal,
+            changePct: changePct,
+            transactions: current.count,
+            dailyAverage: dailyAverage,
+            topCategories: Array(topCategories),
+            budgets: MonthlyReport.BudgetSummary(
+                total: budgets.count,
+                within: within,
+                over: over.prefix(MonthlyReport.maxOverBudgets).map {
+                    MonthlyReport.OverBudget(name: $0.name, overBy: $0.overBy)
+                }
+            ),
+            biggestExpense: biggest,
+            noSpendDays: noSpendDays,
+            streakDays: streakDays,
+            billsPaid: billsPaid,
+            verdict: story.verdict,
+            wins: story.wins,
+            watch: story.watch,
+            nextStep: story.nextStep,
+            setAside: setAside,
+            recap: story.recap
+        )
+    }
+}
+
+// MARK: - SwiftData adapter
+
+extension MonthlyReportBuilder {
+    /// Builds the report for the month containing `month` from the store.
+    static func build(month: Date,
+                      context: ModelContext,
+                      noSpendRaw: String,
+                      currency: String,
+                      calendar: Calendar = .current) -> MonthlyReport {
+        let interval = calendar.dateInterval(of: .month, for: month)
+            ?? DateInterval(start: month, duration: 0)
+        let from = calendar.date(byAdding: .month, value: -1, to: interval.start) ?? interval.start
+        let end = interval.end
+        let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= from && $0.date < end })
+        let expenses = (try? context.fetch(descriptor)) ?? []
+
+        let snapshots = expenses.map { expense in
+            ReportExpense(
+                amount: expense.amount,
+                date: expense.date,
+                merchant: expense.merchant,
+                categoryID: expense.category?.id,
+                categoryName: expense.category?.name,
+                isBill: expense.recurringRule?.isBill ?? false
+            )
+        }
+
+        let budgets = ((try? context.fetch(FetchDescriptor<Budget>())) ?? [])
+            .filter { $0.isActive && $0.period == .monthly }
+            .map { ReportBudget(name: $0.displayName, amount: $0.amount, categoryID: $0.category?.id) }
+
+        // Streak as of the month's last moment, over all logging history.
+        let lastMoment = end.addingTimeInterval(-1)
+        let streakDescriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date < end })
+        let history = (try? context.fetch(streakDescriptor)) ?? []
+        let noSpendKeys = NoSpendDayStore(raw: noSpendRaw).keys
+        let streak = LoggingStreak.current(expenses: history, noSpendDays: noSpendKeys,
+                                           now: lastMoment, calendar: calendar)
+
+        // Bills expected this month: active bill rules that had started.
+        let rules = (try? context.fetch(FetchDescriptor<RecurringRule>())) ?? []
+        let billsDue = rules.filter { rule in
+            rule.isBill && !rule.isPaused && rule.startDate < end
+                && (rule.endDate.map { $0 >= interval.start } ?? true)
+        }.count
+
+        return build(month: month, expenses: snapshots, budgets: budgets, noSpendKeys: noSpendKeys,
+                     streakDays: streak, currency: currency, calendar: calendar, billsDue: billsDue)
+    }
+}

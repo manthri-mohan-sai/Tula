@@ -118,7 +118,7 @@ struct CloudAIConfig: Codable {
 
     /// Load from UserDefaults (shared App Group container).
     static func load() -> CloudAIConfig {
-        guard let defaults = UserDefaults(suiteName: "group.com.app.Tula"),
+        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
               let data = defaults.data(forKey: storageKey),
               let config = try? JSONDecoder().decode(CloudAIConfig.self, from: data) else {
             return .default
@@ -128,7 +128,7 @@ struct CloudAIConfig: Codable {
 
     /// Save to UserDefaults (shared App Group container).
     func save() {
-        guard let defaults = UserDefaults(suiteName: "group.com.app.Tula"),
+        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
               let data = try? JSONEncoder().encode(self) else { return }
         defaults.set(data, forKey: CloudAIConfig.storageKey)
     }
@@ -137,7 +137,7 @@ struct CloudAIConfig: Codable {
 
     /// Load Gemini config from UserDefaults.
     static func loadGemini() -> CloudAIConfig {
-        guard let defaults = UserDefaults(suiteName: "group.com.app.Tula"),
+        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
               let data = defaults.data(forKey: geminiStorageKey),
               var config = try? JSONDecoder().decode(CloudAIConfig.self, from: data) else {
             return .geminiDefault
@@ -154,7 +154,7 @@ struct CloudAIConfig: Codable {
 
     /// Save as Gemini config to UserDefaults.
     func saveAsGemini() {
-        guard let defaults = UserDefaults(suiteName: "group.com.app.Tula"),
+        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
               let data = try? JSONEncoder().encode(self) else { return }
         defaults.set(data, forKey: CloudAIConfig.geminiStorageKey)
     }
@@ -199,7 +199,7 @@ enum ReceiptParsingModeStorage {
 
     static var selected: ReceiptParsingMode {
         get {
-            guard let defaults = UserDefaults(suiteName: "group.com.app.Tula"),
+            guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
                   let raw = defaults.string(forKey: key),
                   let mode = ReceiptParsingMode(rawValue: raw) else {
                 return .directImage
@@ -207,7 +207,7 @@ enum ReceiptParsingModeStorage {
             return mode
         }
         set {
-            guard let defaults = UserDefaults(suiteName: "group.com.app.Tula") else { return }
+            guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID) else { return }
             defaults.set(newValue.rawValue, forKey: key)
         }
     }
@@ -223,13 +223,13 @@ enum AIProviderStorage {
     /// When false, `selected` returns a default — callers should use
     /// their own auto-detection logic rather than trusting the default.
     static var hasExplicitSelection: Bool {
-        UserDefaults(suiteName: "group.com.app.Tula")?
+        UserDefaults(suiteName: WidgetStorage.appGroupID)?
             .string(forKey: key) != nil
     }
 
     static var selected: AIProvider {
         get {
-            guard let defaults = UserDefaults(suiteName: "group.com.app.Tula"),
+            guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
                   let raw = defaults.string(forKey: key),
                   let provider = AIProvider(rawValue: raw) else {
                 return .gemini
@@ -237,7 +237,7 @@ enum AIProviderStorage {
             return provider
         }
         set {
-            guard let defaults = UserDefaults(suiteName: "group.com.app.Tula") else { return }
+            guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID) else { return }
             defaults.set(newValue.rawValue, forKey: key)
         }
     }
@@ -253,7 +253,7 @@ enum FMFeature {
     private static let key = "appleFMEnabled"
 
     static var enabled: Bool {
-        get { UserDefaults(suiteName: "group.com.app.Tula")?.bool(forKey: key) ?? false }
-        set { UserDefaults(suiteName: "group.com.app.Tula")?.set(newValue, forKey: key) }
+        get { UserDefaults(suiteName: WidgetStorage.appGroupID)?.bool(forKey: key) ?? false }
+        set { UserDefaults(suiteName: WidgetStorage.appGroupID)?.set(newValue, forKey: key) }
     }
 }

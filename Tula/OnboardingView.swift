@@ -135,7 +135,7 @@ struct OnboardingView: View {
             }
             .entranceAnimation(visible: pageAppeared.contains(0), delay: 0.2)
 
-            Text("A focused, private expense tracker rooted in mindful spending. Your data lives only on your device.")
+            Text("A focused, private expense tracker rooted in mindful spending. Your expenses live on your device.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -145,7 +145,23 @@ struct OnboardingView: View {
 
             Spacer()
             Spacer()
+
+            Text(termsLine)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .tint(Color.tulaBrandFallback)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Spacing.xxl)
+                .padding(.bottom, Spacing.sm)
         }
+    }
+
+    /// "By continuing you agree to the Terms and Privacy Policy" with links.
+    /// Acceptance is recorded when onboarding finishes.
+    private var termsLine: AttributedString {
+        let markdown = "By continuing you agree to the [Terms](\(TulaLegal.termsURL.absoluteString)) and [Privacy Policy](\(TulaLegal.privacyURL.absoluteString))."
+        return (try? AttributedString(markdown: markdown))
+            ?? AttributedString("By continuing you agree to the Terms and Privacy Policy.")
     }
 
     // MARK: - Page 1: Feature Demo
@@ -641,6 +657,7 @@ struct OnboardingView: View {
             context.safeSave()
         }
         Haptics.success()
+        TulaLegal.recordAcceptance()
         // Setting onboardingComplete flips the sheet binding's getter to
         // false, which dismisses the sheet. Do NOT call dismiss() here —
         // it tries to set the no-op binding setter, which can conflict

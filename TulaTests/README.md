@@ -23,6 +23,11 @@ The target was not added by script on purpose: hand-editing `project.pbxproj` to
 | `TransactionDedupeTests` | duplicate-alert comparison rules |
 | `MerchantSuggestionEngineTests` | merchant canonicalisation (case/accents/punctuation/bank-alert noise merge, conservative stripping, clean display spelling), prefix-on-any-word matching, frecency ordering, exact-amount boost, rule-over-history and user-over-default category precedence, mode category/account, stable ids |
 | `DateAnchoringTests` | the `relativeTo:` overload resolves against the anchor; the original signature's behaviour is unchanged; `DayKey` round-trips; `NoSpendDayStore` marks, persists, prunes |
+| `EntitlementsTests` | contract payload decoding (ms dates, promo, unknown values), feature access per plan, Free caps and `softLimit`, downgrade "Paused · Plus" ordering, 3-month stats window, insight/theme gating, 7-day offline cache and expiry rules, store-plan merge, Tula ID; `TrialEndingPolicyTests`; `PerDayFramingTests` (contract copy) |
+| `AIRoutingTests` | route chains per plan (Free rules-only, Plus receipts via Tula AI + BYOK, Pro override), consent/transport/quota preconditions, Gemini → JSON Schema conversion and Plus item stripping, request clamping and payload fields, response parsing, UTC quota month; `TulaAITransportTests` drive `CloudAIParser` through a fake transport (success, quota fallback reported once, receipt without image refused) |
+| `ExportManifestTests` | "Export all my data" file list, receipt naming, README contents |
+| `MonthlyReportTests` | paise totals and previous-month change, top-5 categories with share/change, monthly budgets within/over, biggest expense, bills, no-spend days, contract wire keys, 1st-09:00 notification date and copy, email retry outcomes, eligible months |
+| `ReportInsightsTests` | v1.4 story: verdict tones and headlines, wins ranking and thresholds, category-up with "mostly <merchant>", ₹500-rounded budget suggestion, raise-or-keep, loans never flagged, big expense / weekend / no-spend tip, title/detail/kind limits, set-aside classification and exclusion from spend, whole-rupee formatting |
 
 ## Notes
 

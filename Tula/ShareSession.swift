@@ -311,7 +311,7 @@ final class ShareSession: ObservableObject {
             await MainActor.run { [weak self] in self?.parsingStatus = "Extracting details…" }
         }
 
-        let smartIsAvailable = await MainActor.run { SmartExpenseParser.isAvailable }
+        let smartIsAvailable = await MainActor.run { SmartExpenseParser.isReceiptAIAvailable }
         let smartResult: ReceiptSmartParseResult? = await withTaskGroup(of: ReceiptSmartParseResult?.self) { group in
             group.addTask {
                 guard smartIsAvailable else { return nil }
@@ -419,7 +419,7 @@ final class ShareSession: ObservableObject {
                !forceCloudAI {
                 return "\(gateResult.reason) Tap Try Again if this is a receipt."
             }
-            if smartResult == nil, SmartExpenseParser.isAvailable {
+            if smartResult == nil, SmartExpenseParser.isReceiptAIAvailable {
                 // AI was available but failed — show the error.
                 return await MainActor.run { CloudAIParser.lastParseError }
                     ?? "Could not read receipt. Check your connection or try again."

@@ -64,3 +64,7 @@ fastlane/test_output
 # Local scratch and macOS metadata
 .DS_Store
 _to_delete/
+
+# Tula plans: per-developer config (see docs/PLANS_SETUP_IOS.md)
+GoogleService-Info.plist
+Tula/Config/Secrets.xcconfig

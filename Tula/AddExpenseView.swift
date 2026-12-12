@@ -95,6 +95,10 @@ struct AddExpenseView: View {
     @State private var ocrExtractedFields: Set<OCRField> = []
     @State private var scanErrorMessage: String?
     @State private var canRetryAIGate: Bool = false
+    /// Free plan: a receipt photo is attached without being read.
+    @State private var scanLockedForPlan: Bool = false
+    @FocusState private var noteFocused: Bool
+    @State private var showingScanPaywall: Bool = false
     @State private var showingScanErrorAlert: Bool = false
     enum OCRField: Hashable { case amount, merchant }
 
@@ -1169,6 +1173,15 @@ struct AddExpenseView: View {
                     TextField("What did you spend on?", text: $note)
                         .textInputAutocapitalization(.words)
                         .multilineTextAlignment(.trailing)
+                        .focused($noteFocused)
+                }
+                if noteFocused {
+                    Label(SensitiveDataCopy.short, systemImage: "lock.shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, Spacing.lg)
+                        .padding(.bottom, Spacing.xs)
                 }
                 // Items-breakdown link — appears as a quiet trailing-
                 // aligned text link only when the note text parses to
@@ -1338,7 +1351,9 @@ struct AddExpenseView: View {
                     Text("Add receipt")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
-                    Text("Photo + auto-fill from text")
+                    Text(EntitlementsStore.shared.access(.scanCloud).isGranted
+                         || EntitlementsStore.shared.access(.onDeviceScanFallback).isGranted
+                         ? "Photo + auto-fill from text" : "Attach a photo of the receipt")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1472,13 +1487,45 @@ struct AddExpenseView: View {
             .padding(.horizontal, Spacing.md)
             .padding(.vertical, Spacing.sm)
 
+            if scanLockedForPlan {
+                // Free: photo attached, not read. Offer Plus.
+                Button {
+                    Haptics.tap()
+                    showingScanPaywall = true
+                } label: {
+                    HStack(spacing: Spacing.sm) {
+                        Image(systemName: "doc.text.viewfinder")
+                            .foregroundStyle(Color.tulaBrandFallback)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Scan with Plus")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Photo attached. Plus reads the total, merchant and date for you.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        LockedPlanPill(plan: .plus)
+                    }
+                    .padding(Spacing.md)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .paywallSheet(isPresented: $showingScanPaywall, highlight: .plus)
+            }
+
+            SensitiveDataNotice()
+                .padding(.horizontal, Spacing.md)
+                .padding(.bottom, Spacing.sm)
+
             // AI not configured hint — basic OCR still works, AI just enhances it
-            if !SmartExpenseParser.isAvailable && scanErrorMessage == nil && !receiptOCRInFlight && ocrExtractedFields.isEmpty {
+            if !scanLockedForPlan && !SmartExpenseParser.isReceiptAIAvailable && scanErrorMessage == nil && !receiptOCRInFlight && ocrExtractedFields.isEmpty {
                 HStack(spacing: Spacing.sm) {
                     Image(systemName: "info.circle.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("Basic receipt reading active. Enable AI in Settings for enhanced accuracy.")
+                    Text("Basic on-device receipt reading. Tula AI reads receipts more accurately.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1569,6 +1616,19 @@ struct AddExpenseView: View {
     /// their data. Late OCR finishes that arrive after editing are
     /// silently ignored for those fields.
     private func runReceiptOCR(on image: UIImage, forceCloudAI: Bool = false) {
+        // Free: the photo is attached and stored, but not read
+        // (CONTRACT.md "Receipt photo attach (stored, not read)").
+        let plans = EntitlementsStore.shared
+        guard plans.access(.scanCloud).isGranted || plans.access(.onDeviceScanFallback).isGranted else {
+            receiptOCRInFlight = false
+            canRetryAIGate = false
+            scanErrorMessage = nil
+            scanLockedForPlan = true
+            return
+        }
+        scanLockedForPlan = false
+        let allowOnDeviceFallback = plans.access(.onDeviceScanFallback).isGranted
+
         receiptOCRInFlight = true
         canRetryAIGate = false
         scanErrorMessage = nil
@@ -1600,14 +1660,14 @@ struct AddExpenseView: View {
             // For cloud AI with direct image mode: send the photo straight
             // to the AI — no OCR needed. The AI reads the image itself.
             // For Apple FM: run OCR first, then send the text to FM.
-            let regexResult: ReceiptStorage.ParseResult?
+            let initialRegex: ReceiptStorage.ParseResult?
             if isDirectImageMode {
-                regexResult = nil
+                initialRegex = nil
             } else {
-                regexResult = await ReceiptStorage.parse(image)
+                initialRegex = await ReceiptStorage.parse(image)
             }
 
-            let smartIsAvailable = await MainActor.run { SmartExpenseParser.isAvailable }
+            let smartIsAvailable = await MainActor.run { SmartExpenseParser.isReceiptAIAvailable }
             let smartResult: ReceiptSmartParseResult? = await withTaskGroup(of: ReceiptSmartParseResult?.self) { group in
                 group.addTask {
                     guard smartIsAvailable else { return nil }
@@ -1625,11 +1685,11 @@ struct AddExpenseView: View {
                         )
                     }
 
-                    guard let regexResult else { return nil }
+                    guard let initialRegex else { return nil }
                     return await SmartExpenseParser.parseReceipt(
-                        regexResult.rawText,
+                        initialRegex.rawText,
                         categories: categoryEntries,
-                        documentType: regexResult.documentType,
+                        documentType: initialRegex.documentType,
                         contextBlock: contextBlock
                     )
                 }
@@ -1643,16 +1703,29 @@ struct AddExpenseView: View {
                 return first
             }
 
+            // Paid plans: the cloud read failed (offline, quota, timeout),
+            // so read the photo on device instead of giving up.
+            let gateRejected = (gateResult.map { !$0.shouldCallAI } ?? false) && !forceCloudAI
+            let fallBackOnDevice = isDirectImageMode && smartResult == nil
+                && allowOnDeviceFallback && !gateRejected
+            let regexResult: ReceiptStorage.ParseResult?
+            if fallBackOnDevice {
+                regexResult = await ReceiptStorage.parse(image)
+            } else {
+                regexResult = initialRegex
+            }
+            let directMode = isDirectImageMode && !fallBackOnDevice
+
             await MainActor.run {
                 receiptOCRInFlight = false
 
-                if isDirectImageMode,
+                if directMode,
                    let gateResult,
                    !gateResult.shouldCallAI,
                    !forceCloudAI {
                     scanErrorMessage = "\(gateResult.reason) Tap Try Again if this is a receipt."
                     canRetryAIGate = true
-                } else if smartResult == nil && (isDirectImageMode || regexResult == nil) {
+                } else if smartResult == nil && (directMode || regexResult == nil) {
                     scanErrorMessage = CloudAIParser.lastParseError
                         ?? "Couldn't read this receipt. Enter details manually."
                     canRetryAIGate = false
@@ -1663,7 +1736,7 @@ struct AddExpenseView: View {
 
                 // AMOUNT
                 let mergedAmount: Double?
-                if isDirectImageMode {
+                if directMode {
                     mergedAmount = smartResult?.amount
                 } else {
                     let isStructuredDoc = regexResult?.documentType == .upi
@@ -1683,7 +1756,7 @@ struct AddExpenseView: View {
                 }
 
                 let mergedMerchant: String?
-                if isDirectImageMode {
+                if directMode {
                     mergedMerchant = smartResult?.merchant
                 } else {
                     let isStructuredDoc = regexResult?.documentType == .upi
@@ -1703,7 +1776,7 @@ struct AddExpenseView: View {
                 }
 
                 let resolvedDate: Date?
-                if isDirectImageMode {
+                if directMode {
                     resolvedDate = parseFMDate(smartResult?.date, time: smartResult?.time)
                 } else {
                     resolvedDate = regexResult?.date ?? parseFMDate(smartResult?.date, time: smartResult?.time)
@@ -1745,7 +1818,7 @@ struct AddExpenseView: View {
                 let itemsForNote: String?
                 if let smart = smartResult, !smart.items.isEmpty {
                     itemsForNote = formatSmartItems(smart.items, total: amount)
-                } else if !isDirectImageMode {
+                } else if !directMode {
                     itemsForNote = regexResult?.formattedNote(currencyCode: currencyCode)
                 } else {
                     itemsForNote = nil
@@ -1815,7 +1888,7 @@ struct AddExpenseView: View {
                 if let matched = resolveAccountFromReceipt(
                     paymentMode: smartResult?.paymentMode,
                     cardLast4: smartResult?.cardLast4,
-                    rawText: isDirectImageMode ? nil : regexResult?.rawText
+                    rawText: directMode ? nil : regexResult?.rawText
                 ) {
                     accountManuallySet = true
                     withAnimation(.snappy(duration: 0.25)) {

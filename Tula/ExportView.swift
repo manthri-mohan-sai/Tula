@@ -16,6 +16,12 @@ struct ExportView: View {
     @State private var exportedFile: ExportedFile?
     @State private var errorMessage: String?
     @State private var isExporting = false
+    @State private var showingPaywall = false
+
+    /// PDF reports are Plus; CSV export is free on every plan.
+    private var pdfLocked: Bool {
+        selectedFormat == .pdf && !EntitlementsStore.shared.access(.pdfExport).isGranted
+    }
 
     /// How many expenses fall into the currently-selected window — useful
     /// to set expectations before tapping Export (and to disable the
@@ -41,7 +47,13 @@ struct ExportView: View {
                 Section("Format") {
                     Picker("Format", selection: $selectedFormat) {
                         ForEach(ExportFormat.allCases) { fmt in
-                            Text(fmt.displayName).tag(fmt)
+                            HStack {
+                                Text(fmt.displayName)
+                                if fmt == .pdf && !EntitlementsStore.shared.access(.pdfExport).isGranted {
+                                    LockedPlanPill(plan: .plus)
+                                }
+                            }
+                            .tag(fmt)
                         }
                     }
                     .pickerStyle(.inline)
@@ -59,12 +71,20 @@ struct ExportView: View {
                     .accessibilityElement(children: .combine)
 
                     Button {
-                        runExport()
+                        if pdfLocked {
+                            showingPaywall = true
+                        } else {
+                            runExport()
+                        }
                     } label: {
                         HStack {
                             Spacer()
                             if isExporting {
                                 ProgressView().tint(Color.onBrand)
+                            } else if pdfLocked {
+                                Label("PDF reports are in Plus", systemImage: "lock.fill")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.onBrand)
                             } else {
                                 Label("Export & Share", systemImage: "square.and.arrow.up")
                                     .font(.body.weight(.semibold))
@@ -94,6 +114,7 @@ struct ExportView: View {
             .sheet(item: $exportedFile) { file in
                 ShareSheet(items: [file.url])
             }
+            .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
             .alert("Export failed", isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }

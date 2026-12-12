@@ -5,6 +5,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.app.Tula.widgetRefresh</string>
+		<string>com.app.Tula.monthlyReport</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -19,6 +20,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<false/>
+	<key>RevenueCatAPIKey</key>
+	<string>$(REVENUECAT_API_KEY)</string>
 	<key>UIApplicationShortcutItems</key>
 	<array>
 		<dict>

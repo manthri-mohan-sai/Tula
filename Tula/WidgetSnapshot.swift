@@ -164,15 +164,15 @@ struct WidgetSnapshot: Codable, Equatable {
 ///
 /// Setup checklist (must be done in Xcode):
 /// 1. In Signing & Capabilities for BOTH targets (main app + widget), add
-///    an App Group with id `group.com.app.Tula` (must match `appGroupID`).
+///    an App Group with id `group.com.app.tula_native` (must match `appGroupID`).
 /// 2. Add this file's target membership to the Widget Extension target.
 /// 3. Add `WidgetCenter.shared.reloadAllTimelines()` calls wherever data
 ///    that the widget shows is mutated (already done in `TulaApp`).
 enum WidgetStorage {
 
-    /// Must match the App Group entitlement on both targets. Update in one
-    /// place when the bundle id changes.
-    static let appGroupID = "group.com.app.Tula"
+    /// The one App Group id for the app, widget and share extension; every
+    /// other reference reads this. Must match the targets' entitlements.
+    nonisolated static let appGroupID = "group.com.app.tula_native"
 
     /// Key under which the snapshot JSON is stored.
     private static let snapshotKey = "widget_snapshot_v1"

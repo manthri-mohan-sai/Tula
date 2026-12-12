@@ -42,41 +42,71 @@ enum SmartExpenseParser {
 
     // MARK: - Availability
 
-    /// Whether smart parsing is currently usable — either via FM or cloud.
-    ///
-    /// Returns true when:
-    /// - Foundation Models is available on this device, OR
-    /// - The user has a cloud AI provider configured with a valid API key
+    /// Whether smart (AI) parsing of typed/voice input is usable on the
+    /// current plan. False on Free — rule-based parsing only.
     static var isAvailable: Bool {
-        if hasCloudVision { return true }
-        return isFMAvailable
+        !routes(for: .parseText).isEmpty
     }
 
-    /// Best provider — honors explicit user choice, then prefers on-device
-    /// Apple FM (free, private, fast), then falls back to cloud providers.
-    private static var bestProvider: AIProvider {
-        let selected = AIProviderStorage.selected
-        // Honor explicit user choice from Settings
-        if AIProviderStorage.hasExplicitSelection, selected.isReady { return selected }
-        // Prefer on-device FM — free, private, no API key needed
-        if isFMAvailable { return .appleFM }
-        // Cloud fallbacks
-        if !CloudAIConfig.loadGemini().apiKey.isEmpty { return .gemini }
-        if !CloudAIConfig.load().apiKey.isEmpty { return .openAI }
-        return selected
-    }
-
-    /// Whether any cloud vision-capable provider is configured.
+    /// Whether a receipt photo can go straight to a cloud model (Tula AI or
+    /// the user's own key) instead of on-device OCR.
     static var hasCloudVision: Bool {
-        !CloudAIConfig.loadGemini().apiKey.isEmpty
-        || !CloudAIConfig.load().apiKey.isEmpty
+        routes(for: .receipt).contains { $0 != .onDeviceModel }
     }
 
-    /// Whether Foundation Models is usable — requires the Pro opt-in (FM is off
-    /// by default; its quality doesn't meet the bar as a default provider) AND
-    /// the on-device model being available.
+    /// Whether any AI (cloud or on-device model) may read a receipt.
+    static var isReceiptAIAvailable: Bool {
+        !routes(for: .receipt).isEmpty
+    }
+
+    /// Ordered backends for `task` on the current plan (see `AIRouter`).
+    static func routes(for task: TulaAITask) -> [AIRoute] {
+        AIRouter.routes(for: task, context: routingContext(for: task))
+    }
+
+    private static func routingContext(for task: TulaAITask) -> AIRoutingContext {
+        let entitlements = EntitlementsMirror.current()
+        return AIRoutingContext(
+            plan: entitlements.plan,
+            features: entitlements.features,
+            tulaAIReachable: TulaAIBridge.transport != nil,
+            tulaAIConsented: AIConsent.isGranted(.tulaAI),
+            quotaExhausted: TulaAIQuota.isExhausted(task.quotaBucket),
+            byokProvider: configuredByokProvider(),
+            byokOverridesTulaAI: ByokPreferences.overridesTulaAI,
+            onDeviceModelAvailable: isFMAvailable
+        )
+    }
+
+    /// The user's own-key provider: the one selected in Settings first, then
+    /// any other with a saved key. Requires the provider consent.
+    private static func configuredByokProvider() -> ByokProvider? {
+        let order: [ByokProvider] = AIProviderStorage.selected == .openAI
+            ? [.openAI, .gemini]
+            : [.gemini, .openAI]
+        return order.first { provider in
+            !byokConfig(provider).apiKey.isEmpty && AIConsent.isGranted(.byok(provider))
+        }
+    }
+
+    private static func byokConfig(_ provider: ByokProvider) -> CloudAIConfig {
+        switch provider {
+        case .gemini: return CloudAIConfig.loadGemini()
+        case .openAI: return CloudAIConfig.load()
+        }
+    }
+
+    /// Receipt line items are Pro-only on Tula AI.
+    private static var tulaAIReceiptItemsAllowed: Bool {
+        EntitlementsMirror.current().features.contains(.receiptItems)
+    }
+
+    /// Whether Foundation Models is usable — requires a paid plan (Free is
+    /// rule-based only), the user's opt-in (FM is off by default; its quality
+    /// doesn't meet the bar as a default provider) AND the on-device model.
     static var isFMAvailable: Bool {
         guard FMFeature.enabled else { return false }
+        guard EntitlementsMirror.current().plan > .free else { return false }
         #if canImport(FoundationModels)
         guard #available(iOS 26.0, *) else { return false }
         if case .available = SystemLanguageModel.default.availability {
@@ -134,14 +164,19 @@ enum SmartExpenseParser {
     static func parse(_ input: String,
                       categories: [CategoryEntry],
                       contextBlock: String = "") async -> SmartParseResult? {
-        switch bestProvider {
-        case .gemini:
-            return await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, contextBlock: contextBlock, config: .loadGemini())
-        case .openAI:
-            return await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, contextBlock: contextBlock)
-        case .appleFM:
-            return await parse(input, categories: categories, accounts: [], contextBlock: contextBlock, isVoice: false)
+        for route in routes(for: .parseText) {
+            let result: SmartParseResult?
+            switch route {
+            case .tulaAI:
+                result = await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: false))
+            case .byok(let provider):
+                result = await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, contextBlock: contextBlock, config: byokConfig(provider))
+            case .onDeviceModel:
+                result = await parse(input, categories: categories, accounts: [], contextBlock: contextBlock, isVoice: false)
+            }
+            if let result { return result }
         }
+        return nil
     }
 
     /// Voice-specific parse. Identical schema, but the instructions tell
@@ -164,15 +199,20 @@ enum SmartExpenseParser {
                             categories: [CategoryEntry],
                             accounts: [AccountEntry],
                             contextBlock: String = "") async -> SmartParseResult? {
-        switch bestProvider {
-        case .gemini:
-            return await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, contextBlock: contextBlock, config: .loadGemini())
-        case .openAI:
-            return await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, contextBlock: contextBlock)
-        case .appleFM:
-            return await parse(input, categories: categories,
-                        accounts: accounts, contextBlock: contextBlock, isVoice: true)
+        for route in routes(for: .parseVoice) {
+            let result: SmartParseResult?
+            switch route {
+            case .tulaAI:
+                result = await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: false))
+            case .byok(let provider):
+                result = await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, contextBlock: contextBlock, config: byokConfig(provider))
+            case .onDeviceModel:
+                result = await parse(input, categories: categories,
+                                     accounts: accounts, contextBlock: contextBlock, isVoice: true)
+            }
+            if let result { return result }
         }
+        return nil
     }
 
     /// Multi-expense voice parse. Extracts TWO or more expenses from a
@@ -188,22 +228,27 @@ enum SmartExpenseParser {
         accounts: [AccountEntry],
         contextBlock: String = ""
     ) async -> [SmartParseResult]? {
-        switch bestProvider {
-        case .gemini:
-            return await CloudAIParser.parseVoiceMulti(
-                input, categories: categories, accounts: accounts,
-                contextBlock: contextBlock, config: .loadGemini()
-            )
-        case .openAI:
-            return await CloudAIParser.parseVoiceMulti(
-                input, categories: categories, accounts: accounts,
-                contextBlock: contextBlock
-            )
-        case .appleFM:
-            return await parseMulti(input, categories: categories,
-                                    accounts: accounts,
-                                    contextBlock: contextBlock)
+        for route in routes(for: .parseVoice) {
+            let result: [SmartParseResult]?
+            switch route {
+            case .tulaAI:
+                result = await CloudAIParser.parseVoiceMulti(
+                    input, categories: categories, accounts: accounts,
+                    contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: false)
+                )
+            case .byok(let provider):
+                result = await CloudAIParser.parseVoiceMulti(
+                    input, categories: categories, accounts: accounts,
+                    contextBlock: contextBlock, config: byokConfig(provider)
+                )
+            case .onDeviceModel:
+                result = await parseMulti(input, categories: categories,
+                                          accounts: accounts,
+                                          contextBlock: contextBlock)
+            }
+            if let result, !result.isEmpty { return result }
         }
+        return nil
     }
 
     /// **Receipt parsing pass** — runs Foundation Models on the raw OCR'd
@@ -227,27 +272,34 @@ enum SmartExpenseParser {
                               categories: [CategoryEntry],
                               documentType: ReceiptStorage.DocumentType = .generic,
                               contextBlock: String = "") async -> ReceiptSmartParseResult? {
-        switch bestProvider {
-        case .gemini:
-            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !categories.isEmpty else { return nil }
-            if let result = await CloudAIParser.parseReceipt(trimmed, categories: categories, documentType: documentType, contextBlock: contextBlock, config: .loadGemini()) {
-                return result
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !categories.isEmpty else { return nil }
+        // Cloud routes first; a failure (offline, timeout, quota) falls
+        // through to the next route and finally to the on-device model.
+        for route in routes(for: .receipt) {
+            switch route {
+            case .tulaAI:
+                // The `ai` receipt task only accepts images; OCR text skips
+                // Tula AI and goes to the next route.
+                continue
+            case .byok(let provider):
+                if let result = await CloudAIParser.parseReceipt(trimmed, categories: categories, documentType: documentType, contextBlock: contextBlock, config: byokConfig(provider)) {
+                    return result
+                }
+            case .onDeviceModel:
+                return await parseReceiptOnDevice(trimmed, categories: categories, documentType: documentType)
             }
-            // Cloud failed (no internet / timeout) — fall through to FM
-        case .openAI:
-            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !categories.isEmpty else { return nil }
-            if let result = await CloudAIParser.parseReceipt(trimmed, categories: categories, documentType: documentType, contextBlock: contextBlock) {
-                return result
-            }
-            // Cloud failed — fall through to FM
-        case .appleFM:
-            break
         }
+        return nil
+    }
 
+    /// Foundation Models pass over OCR'd receipt text. Reached only through
+    /// the `.onDeviceModel` route (paid plans, user opt-in).
+    private static func parseReceiptOnDevice(_ rawText: String,
+                                             categories: [CategoryEntry],
+                                             documentType: ReceiptStorage.DocumentType) async -> ReceiptSmartParseResult? {
         #if canImport(FoundationModels)
-        guard #available(iOS 26.0, *), isAvailable else { return nil }
+        guard #available(iOS 26.0, *), isFMAvailable else { return nil }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         guard !categories.isEmpty else { return nil }
@@ -499,31 +551,30 @@ enum SmartExpenseParser {
                                    skipResize: Bool = false) async -> ReceiptSmartParseResult? {
         guard !categories.isEmpty, !imageData.isEmpty else { return nil }
 
-        // Try cloud providers first — they can read images directly.
-        // Prefer Gemini, then OpenAI, regardless of the selected voice provider.
-        if !CloudAIConfig.loadGemini().apiKey.isEmpty {
-            if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, config: .loadGemini(), skipResize: skipResize) {
-                return result
+        // Cloud routes read the image directly (Tula AI, then the user's own
+        // key — or the reverse when a Pro user prefers their key).
+        for route in routes(for: .receipt) {
+            switch route {
+            case .tulaAI:
+                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, skipResize: skipResize, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed)) {
+                    return result
+                }
+            case .byok(let provider):
+                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, config: byokConfig(provider), skipResize: skipResize) {
+                    return result
+                }
+            case .onDeviceModel:
+                // Cloud unavailable or failed. On-device OCR, then Apple FM
+                // over the text (FM is text-only).
+                guard let uiImage = UIImage(data: imageData) else { return nil }
+                let ocrResult = await ReceiptStorage.parse(uiImage)
+                guard !ocrResult.rawText.isEmpty else { return nil }
+                return await parseReceiptOnDevice(ocrResult.rawText,
+                                                  categories: categories,
+                                                  documentType: ocrResult.documentType)
             }
         }
-        if !CloudAIConfig.load().apiKey.isEmpty {
-            if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, skipResize: skipResize) {
-                return result
-            }
-        }
-
-        // Cloud unavailable or failed (no internet / timeout / error).
-        // Fallback: run on-device OCR on the image, then parse the
-        // extracted text with Apple FM. FM is text-only so it can't read
-        // the image directly, but OCR→FM is a solid on-device path.
-        guard isFMAvailable else { return nil }
-        guard let uiImage = UIImage(data: imageData) else { return nil }
-        let ocrResult = await ReceiptStorage.parse(uiImage)
-        guard !ocrResult.rawText.isEmpty else { return nil }
-        return await parseReceipt(ocrResult.rawText,
-                                  categories: categories,
-                                  documentType: ocrResult.documentType,
-                                  contextBlock: contextBlock)
+        return nil
     }
 
     /// **Lightweight transcript-cleanup pass** for parallel correction
@@ -649,7 +700,7 @@ enum SmartExpenseParser {
                                contextBlock: String = "",
                                isVoice: Bool) async -> SmartParseResult? {
         #if canImport(FoundationModels)
-        guard #available(iOS 26.0, *), isAvailable else { return nil }
+        guard #available(iOS 26.0, *), isFMAvailable else { return nil }
         let normalizedInput = Self.normalizeIndianNumbers(in: input)
         guard !normalizedInput.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         guard !categories.isEmpty else { return nil }
@@ -990,7 +1041,7 @@ enum SmartExpenseParser {
         contextBlock: String = ""
     ) async -> [SmartParseResult]? {
         #if canImport(FoundationModels)
-        guard #available(iOS 26.0, *), isAvailable else { return nil }
+        guard #available(iOS 26.0, *), isFMAvailable else { return nil }
         let normalizedInput = Self.normalizeIndianNumbers(in: input)
         guard !normalizedInput.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         guard !categories.isEmpty else { return nil }

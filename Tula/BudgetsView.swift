@@ -18,6 +18,15 @@ struct BudgetsView: View {
     private var budgets: [Budget]
 
     @Query private var expenses: [Expense]
+    @Query private var planCountedBudgets: [Budget]
+
+    /// Budgets beyond the Free cap after a downgrade ("Paused · Plus").
+    private var pausedBudgetIDs: Set<UUID> {
+        EntitlementsStore.shared.pausedIDs(
+            .budgets,
+            items: planCountedBudgets.map { (id: $0.id, createdAt: $0.createdAt) }
+        )
+    }
 
     @State private var showingAddBudget   = false
     @State private var showingOverallEdit = false
@@ -177,6 +186,12 @@ struct BudgetsView: View {
                                     BudgetCard(budget: budget,
                                                expenses: expenses,
                                                currencyCode: currencyCode)
+                                        .overlay(alignment: .topTrailing) {
+                                            if pausedBudgetIDs.contains(budget.id) {
+                                                PausedPlanBadge()
+                                                    .padding(Spacing.sm)
+                                            }
+                                        }
                                 }
                                 .buttonStyle(.plain)
                             }

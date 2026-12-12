@@ -1,0 +1,280 @@
+//
+//  AccountSettingsView.swift
+//  Tula
+//
+//  Settings › Account: Tula ID, optional Sign in with Apple (links the
+//  anonymous account, keeping the uid), sign out, export all data, delete
+//  account.
+//
+
+import SwiftUI
+import SwiftData
+import AuthenticationServices
+import CryptoKit
+import UIKit
+
+struct AccountSettingsView: View {
+    /// Dismisses Settings after a deletion so onboarding can be presented.
+    var onAccountDeleted: () -> Void = {}
+
+    @Environment(\.modelContext) private var context
+    @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
+
+    @State private var currentNonce: String?
+    @State private var isWorking = false
+    @State private var workingLabel = ""
+    @State private var errorMessage: String?
+    @State private var infoMessage: String?
+    @State private var copied = false
+    @State private var exportedFile: ExportedFile?
+    @State private var showingSignOutConfirm = false
+    @State private var showingDeleteConfirm = false
+    @State private var showingCancelSubscriptionFirst = false
+
+    private var services: AppServices { AppServices.shared }
+    private var account: AccountSummary { services.account }
+
+    var body: some View {
+        List {
+            tulaIDSection
+            signInSection
+            dataSection
+        }
+        .navigationTitle("Account")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(isWorking)
+        .overlay {
+            if isWorking {
+                VStack(spacing: Spacing.sm) {
+                    ProgressView()
+                    Text(workingLabel)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(Spacing.xl)
+                .tulaGlass(cornerRadius: CornerRadius.large)
+            }
+        }
+        .sheet(item: $exportedFile) { file in
+            ShareSheet(items: [file.url])
+        }
+        .alert("Something went wrong", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .alert(infoMessage ?? "", isPresented: Binding(
+            get: { infoMessage != nil },
+            set: { if !$0 { infoMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { infoMessage = nil }
+        }
+        .confirmationDialog("Sign out?", isPresented: $showingSignOutConfirm, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { signOut() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your data stays on this iPhone. Subscriptions follow your Apple Account — use Restore purchases if you sign in again.")
+        }
+        .confirmationDialog("Delete your account and all data?", isPresented: $showingDeleteConfirm,
+                            titleVisibility: .visible) {
+            Button("Delete everything", role: .destructive) { deleteAccount() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This permanently deletes every expense, account, budget, receipt and setting on this iPhone, and your Tula account on our servers. Export first if you want a copy. This can't be undone.")
+        }
+        .alert("Cancel your subscription first", isPresented: $showingCancelSubscriptionFirst) {
+            Button("Manage subscription") {
+                Task { await services.purchases.showManageSubscriptions() }
+            }
+            Button("I've cancelled — continue", role: .destructive) {
+                showingDeleteConfirm = true
+            }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text("Deleting your Tula account doesn't stop App Store billing. Cancel your subscription in the App Store first.")
+        }
+    }
+
+    // MARK: Sections
+
+    private var tulaIDSection: some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tula ID")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(services.tulaID ?? "Not available")
+                        .font(.title3.monospaced().weight(.semibold))
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                if let tulaID = services.tulaID {
+                    Button {
+                        UIPasteboard.general.string = tulaID
+                        Haptics.success()
+                        withAnimation { copied = true }
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            withAnimation { copied = false }
+                        }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Color.tulaBrandFallback)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        } footer: {
+            Text(services.isOnlineServicesAvailable
+                 ? "Share your Tula ID with support if you ever need help with your plan."
+                 : "Tula's online services aren't set up in this build. Everything else works on this device.")
+        }
+    }
+
+    @ViewBuilder
+    private var signInSection: some View {
+        if services.isOnlineServicesAvailable {
+            Section {
+                if account.isLinkedWithApple {
+                    HStack {
+                        Image(systemName: "apple.logo")
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Signed in with Apple")
+                            if let email = account.email {
+                                Text(email)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Button("Sign out", role: .destructive) { showingSignOutConfirm = true }
+                } else {
+                    SignInWithAppleButton(.signIn) { request in
+                        let nonce = Self.randomNonce()
+                        currentNonce = nonce
+                        request.requestedScopes = [.email]
+                        request.nonce = Self.sha256(nonce)
+                    } onCompletion: { result in
+                        handleAppleSignIn(result)
+                    }
+                    .signInWithAppleButtonStyle(.black)
+                    .frame(height: 48)
+                    .listRowInsets(EdgeInsets(top: Spacing.sm, leading: Spacing.lg,
+                                              bottom: Spacing.sm, trailing: Spacing.lg))
+                }
+            } header: {
+                Text("Sign in")
+            } footer: {
+                Text(account.isLinkedWithApple
+                     ? "Your plan follows this Apple ID if you reinstall or switch iPhones."
+                     : "Optional. Keeps your plan and Tula ID if you reinstall or switch iPhones. Your expenses stay on this device.")
+            }
+        }
+    }
+
+    private var dataSection: some View {
+        Section {
+            Button {
+                exportAll()
+            } label: {
+                Label("Export all my data", systemImage: "square.and.arrow.up")
+            }
+            Button(role: .destructive) {
+                if services.purchases.hasActiveSubscription {
+                    showingCancelSubscriptionFirst = true
+                } else {
+                    showingDeleteConfirm = true
+                }
+            } label: {
+                Label("Delete account", systemImage: "trash")
+            }
+        } header: {
+            Text("Your data")
+        } footer: {
+            Text("Export creates a ZIP with every expense (CSV and JSON), your receipt photos and what our servers hold about you. Export and delete are free on every plan.")
+        }
+    }
+
+    // MARK: Actions
+
+    private func handleAppleSignIn(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .failure(let error):
+            if (error as? ASAuthorizationError)?.code != .canceled {
+                errorMessage = error.localizedDescription
+            }
+        case .success(let authorization):
+            guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let tokenData = credential.identityToken,
+                  let idToken = String(data: tokenData, encoding: .utf8),
+                  let nonce = currentNonce else {
+                errorMessage = "Apple didn't return a sign-in token. Try again."
+                return
+            }
+            let fullName = credential.fullName
+            run("Signing in…") {
+                let outcome = try await services.signInWithApple(idToken: idToken, rawNonce: nonce, fullName: fullName)
+                if case .switchedToExisting = outcome {
+                    infoMessage = "Signed in to your existing Tula account. Your plan from that account now applies here."
+                }
+            }
+        }
+    }
+
+    private func signOut() {
+        run("Signing out…") {
+            try await services.signOut()
+        }
+    }
+
+    private func exportAll() {
+        run("Preparing your export…") {
+            let url = try await AccountDataExporter.export(context: context, currencyCode: currencyCode)
+            exportedFile = ExportedFile(url: url)
+        }
+    }
+
+    private func deleteAccount() {
+        run("Deleting…") {
+            try await AccountDeletion.deleteEverything(context: context)
+            Haptics.success()
+            onAccountDeleted()
+            // Present onboarding once Settings has gone away.
+            try? await Task.sleep(for: .seconds(0.7))
+            UserDefaults.standard.set(false, forKey: "onboardingComplete")
+        }
+    }
+
+    private func run(_ label: String, _ work: @escaping () async throws -> Void) {
+        workingLabel = label
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                try await work()
+            } catch {
+                Haptics.error()
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: Nonce
+
+    private static func randomNonce(length: Int = 32) -> String {
+        let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
+        var generator = SystemRandomNumberGenerator()
+        return String((0..<length).map { _ in charset[Int.random(in: 0..<charset.count, using: &generator)] })
+    }
+
+    private static func sha256(_ input: String) -> String {
+        SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}

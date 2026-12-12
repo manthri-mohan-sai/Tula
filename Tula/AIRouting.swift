@@ -1,0 +1,439 @@
+//
+//  AIRouting.swift
+//  Tula
+//
+//  Decides which AI backend handles a parse, per plan (CONTRACT.md "Plans"):
+//    Free  → nothing (rule-based parsing only).
+//    Plus  → receipts via Tula AI within quota, everything else via the
+//            user's own key (BYOK); Apple's on-device model as a fallback.
+//    Pro   → Tula AI for everything unless the user chose their own key as
+//            an override; then BYOK, then the on-device model.
+//
+//  Also holds the transport contract for the `ai` callable and the small
+//  App Group stores the share extension needs (consent, quota, counters).
+//  The Firebase-backed transport itself lives in the main app and is
+//  installed into `TulaAIBridge.transport` at launch.
+//
+//  XCODE TARGET MEMBERSHIP: Tula + TulaShare.
+//
+
+import Foundation
+
+// MARK: - Tasks and routes
+
+/// `ai` callable task names (CONTRACT.md).
+nonisolated enum TulaAITask: String, Sendable, CaseIterable {
+    case parseText, parseVoice, receipt, ask, review
+
+    /// Feature that entitles the task on Tula AI.
+    var requiredFeature: PlanFeature {
+        switch self {
+        case .parseText, .parseVoice: return .tulaAi
+        case .receipt: return .scanCloud
+        case .ask: return .askTula
+        case .review: return .aiReview
+        }
+    }
+
+    /// Server quota bucket the task draws from.
+    var quotaBucket: TulaAIQuota.Bucket {
+        self == .receipt ? .scans : .credits
+    }
+}
+
+/// Bring-your-own-key providers. Mirrors the cloud cases of `AIProvider`
+/// without depending on it (that enum is main-actor isolated in the app).
+nonisolated enum ByokProvider: String, Sendable, CaseIterable {
+    case gemini, openAI
+
+    var companyName: String {
+        switch self {
+        case .gemini: return "Google"
+        case .openAI: return "OpenAI"
+        }
+    }
+
+    var productName: String {
+        switch self {
+        case .gemini: return "Gemini"
+        case .openAI: return "ChatGPT"
+        }
+    }
+}
+
+nonisolated enum AIRoute: Equatable, Sendable {
+    case tulaAI
+    case byok(ByokProvider)
+    /// Apple Foundation Models. Never used on Free.
+    case onDeviceModel
+}
+
+nonisolated struct AIRoutingContext: Equatable, Sendable {
+    var plan: PlanTier
+    var features: Set<PlanFeature>
+    /// A Tula AI transport is installed (Firebase configured, main app).
+    var tulaAIReachable: Bool
+    var tulaAIConsented: Bool
+    /// This month's quota for the task's bucket was reported exhausted.
+    var quotaExhausted: Bool
+    /// Provider with a saved key and the user's consent, if any.
+    var byokProvider: ByokProvider?
+    /// Pro only: the user prefers their own key over Tula AI.
+    var byokOverridesTulaAI: Bool
+    /// Apple's on-device model is enabled by the user and ready.
+    var onDeviceModelAvailable: Bool
+}
+
+nonisolated enum AIRouter {
+    /// Ordered fallback chain. Empty means "rules only".
+    static func routes(for task: TulaAITask, context: AIRoutingContext) -> [AIRoute] {
+        guard context.plan > .free else { return [] }
+
+        let tulaAI: AIRoute? = (context.features.contains(task.requiredFeature)
+            && context.tulaAIReachable
+            && context.tulaAIConsented
+            && !context.quotaExhausted) ? .tulaAI : nil
+
+        let byok: AIRoute? = context.features.contains(.byok)
+            ? context.byokProvider.map { AIRoute.byok($0) }
+            : nil
+
+        var chain: [AIRoute]
+        if context.plan == .pro && context.byokOverridesTulaAI {
+            chain = [byok, tulaAI].compactMap { $0 }
+        } else {
+            chain = [tulaAI, byok].compactMap { $0 }
+        }
+        // Apple's model only as an on-device fallback on paid plans.
+        if context.onDeviceModelAvailable {
+            chain.append(.onDeviceModel)
+        }
+        return chain
+    }
+}
+
+// MARK: - Transport contract
+
+nonisolated struct TulaAIRequest: Equatable, Sendable {
+    static let maxSystemChars = 12_000
+    static let maxUserChars = 4_000
+    static let maxImageBytes = 4 * 1024 * 1024
+    static let maxOutputTokensCap = 2_048
+    static let allowedImageMimes: Set<String> = [
+        "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif",
+    ]
+
+    var task: TulaAITask
+    var system: String
+    var user: String
+    /// JSON Schema (OpenAI-strict style), serialized.
+    var schemaJSON: Data?
+    var imageBase64: String?
+    var imageMime: String?
+    var maxOutputTokens: Int?
+
+    /// Enforces the server's input limits so a long context block degrades
+    /// the prompt instead of failing with `invalid-argument`.
+    func clamped() -> TulaAIRequest {
+        var copy = self
+        if copy.system.count > Self.maxSystemChars {
+            copy.system = String(copy.system.prefix(Self.maxSystemChars))
+        }
+        if copy.user.count > Self.maxUserChars {
+            copy.user = String(copy.user.prefix(Self.maxUserChars))
+        }
+        if let tokens = copy.maxOutputTokens {
+            copy.maxOutputTokens = min(max(tokens, 1), Self.maxOutputTokensCap)
+        }
+        return copy
+    }
+
+    /// Decoded image size, estimated from the base64 length.
+    var imageByteEstimate: Int {
+        guard let imageBase64 else { return 0 }
+        return imageBase64.count / 4 * 3
+    }
+
+    /// Callable payload (`ai` function input).
+    func payload() -> [String: Any] {
+        var body: [String: Any] = [
+            "task": task.rawValue,
+            "system": system,
+            "user": user,
+        ]
+        if let schemaJSON,
+           let schema = try? JSONSerialization.jsonObject(with: schemaJSON) {
+            body["schema"] = schema
+        }
+        if let imageBase64 { body["imageBase64"] = imageBase64 }
+        if let imageMime { body["imageMime"] = imageMime }
+        if let maxOutputTokens { body["maxOutputTokens"] = maxOutputTokens }
+        return body
+    }
+}
+
+nonisolated struct TulaAIResponse: Equatable, Sendable {
+    var text: String
+    var model: String
+    var creditsUsed: Int
+    var usage: PlanUsage?
+
+    /// Parses the callable result (`{ text, model, creditsUsed, usage }`).
+    static func from(jsonObject: Any) -> TulaAIResponse? {
+        guard let dict = jsonObject as? [String: Any],
+              let text = dict["text"] as? String else { return nil }
+        var usage: PlanUsage?
+        if let raw = dict["usage"] as? [String: Any] {
+            usage = PlanUsage(
+                month: raw["month"] as? String ?? "",
+                scans: (raw["scans"] as? NSNumber)?.intValue ?? 0,
+                aiCredits: (raw["aiCredits"] as? NSNumber)?.intValue ?? 0
+            )
+        }
+        return TulaAIResponse(
+            text: text,
+            model: dict["model"] as? String ?? "",
+            creditsUsed: (dict["creditsUsed"] as? NSNumber)?.intValue ?? 0,
+            usage: usage
+        )
+    }
+}
+
+nonisolated enum TulaAIError: Error, Equatable, Sendable {
+    /// `resource-exhausted` with `{ reason: "quota" }`.
+    case quotaExhausted
+    /// `resource-exhausted` for the per-minute rate limit.
+    case rateLimited
+    /// `unavailable`: model error, fall back on device.
+    case unavailable
+    /// `permission-denied`: plan does not include the task.
+    case notEntitled
+    case unauthenticated
+    case invalidRequest
+    /// No Firebase configuration / transport.
+    case notConfigured
+    case network
+}
+
+/// Closure-based transport so the share extension can compile this file
+/// without Firebase. The main app installs a Functions-backed one.
+nonisolated struct TulaAITransport: Sendable {
+    let send: @Sendable (TulaAIRequest) async throws -> TulaAIResponse
+
+    init(send: @escaping @Sendable (TulaAIRequest) async throws -> TulaAIResponse) {
+        self.send = send
+    }
+}
+
+/// Process-wide hooks installed by the main app at launch. Nil in the share
+/// extension, which then routes past Tula AI.
+nonisolated enum TulaAIBridge {
+    nonisolated(unsafe) static var transport: TulaAITransport?
+    /// Called once when a task's monthly quota is first reported exhausted.
+    nonisolated(unsafe) static var onQuotaExhausted: (@Sendable (TulaAITask) -> Void)?
+    /// Server usage after each successful call.
+    nonisolated(unsafe) static var onUsage: (@Sendable (PlanUsage) -> Void)?
+}
+
+// MARK: - JSON Schema bridging
+
+nonisolated enum TulaAISchema {
+    /// Converts the Gemini-native schemas `CloudAIParser` already maintains
+    /// (`type: "OBJECT"`, `nullable: true`) into the OpenAI-strict JSON
+    /// Schema the `ai` callable accepts (`anyOf [T, null]`).
+    static func jsonSchema(fromGemini node: [String: Any]) -> [String: Any] {
+        var out: [String: Any] = [:]
+        let type = (node["type"] as? String)?.lowercased() ?? "string"
+        out["type"] = type
+        if let description = node["description"] as? String {
+            out["description"] = description
+        }
+        if type == "object" {
+            let properties = node["properties"] as? [String: Any] ?? [:]
+            var converted: [String: Any] = [:]
+            for (key, value) in properties {
+                if let child = value as? [String: Any] {
+                    converted[key] = jsonSchema(fromGemini: child)
+                }
+            }
+            out["properties"] = converted
+            out["required"] = (node["required"] as? [String]) ?? []
+            out["additionalProperties"] = false
+        } else if type == "array", let items = node["items"] as? [String: Any] {
+            out["items"] = jsonSchema(fromGemini: items)
+        }
+        if node["nullable"] as? Bool == true {
+            return ["anyOf": [out, ["type": "null"]]]
+        }
+        return out
+    }
+
+    /// Plus receipts must not ask for line items (CONTRACT.md `ai`).
+    static func removingItems(fromGemini schema: [String: Any]) -> [String: Any] {
+        var copy = schema
+        if var properties = copy["properties"] as? [String: Any] {
+            properties.removeValue(forKey: "items")
+            copy["properties"] = properties
+        }
+        if let required = copy["required"] as? [String] {
+            copy["required"] = required.filter { $0 != "items" }
+        }
+        return copy
+    }
+
+    /// Model output → JSON object. Tolerates stray code fences.
+    static func parseModelJSON(_ text: String) -> [String: Any]? {
+        let cleaned = text
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = cleaned.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+// MARK: - App Group stores
+
+nonisolated enum AIAppGroup {
+    static let id = WidgetStorage.appGroupID
+}
+
+/// Consent recorded before data is first sent to Tula AI or to a BYOK
+/// provider (App Review guideline 5.1.2(i)).
+nonisolated enum AIConsent {
+    nonisolated enum Subject: Hashable, Identifiable, Sendable {
+        case tulaAI
+        case byok(ByokProvider)
+
+        var id: String { storageKey }
+
+        var storageKey: String {
+            switch self {
+            case .tulaAI: return "aiConsent.tulaAI"
+            case .byok(let provider): return "aiConsent.byok.\(provider.rawValue)"
+            }
+        }
+    }
+
+    nonisolated enum Decision: String, Sendable {
+        case granted, declined
+    }
+
+    static func decision(for subject: Subject) -> Decision? {
+        UserDefaults(suiteName: AIAppGroup.id)?
+            .string(forKey: subject.storageKey)
+            .flatMap(Decision.init(rawValue:))
+    }
+
+    static func isGranted(_ subject: Subject) -> Bool {
+        decision(for: subject) == .granted
+    }
+
+    static func record(_ decision: Decision, for subject: Subject) {
+        UserDefaults(suiteName: AIAppGroup.id)?.set(decision.rawValue, forKey: subject.storageKey)
+    }
+
+    static func reset(_ subject: Subject) {
+        UserDefaults(suiteName: AIAppGroup.id)?.removeObject(forKey: subject.storageKey)
+    }
+}
+
+/// User preferences for "Use your own key".
+nonisolated enum ByokPreferences {
+    private static let overrideKey = "byok.overridesTulaAI"
+
+    /// Pro only: prefer the user's own key over Tula AI.
+    static var overridesTulaAI: Bool {
+        get { UserDefaults(suiteName: AIAppGroup.id)?.bool(forKey: overrideKey) ?? false }
+        set { UserDefaults(suiteName: AIAppGroup.id)?.set(newValue, forKey: overrideKey) }
+    }
+}
+
+/// Remembers a `resource-exhausted { reason: "quota" }` for the rest of the
+/// month so we stop calling the server and parse on device instead.
+nonisolated enum TulaAIQuota {
+    nonisolated enum Bucket: String, Sendable {
+        case scans, credits
+    }
+
+    private static func key(_ bucket: Bucket) -> String { "tulaAI.quotaExhausted.\(bucket.rawValue)" }
+
+    /// Server usage months are UTC (CONTRACT.md v1.2).
+    static var utcCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return calendar
+    }
+
+    static func monthKey(for date: Date, calendar: Calendar = utcCalendar) -> String {
+        let comps = calendar.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", comps.year ?? 0, comps.month ?? 0)
+    }
+
+    static func isExhausted(_ bucket: Bucket, now: Date = .now) -> Bool {
+        UserDefaults(suiteName: AIAppGroup.id)?.string(forKey: key(bucket)) == monthKey(for: now)
+    }
+
+    /// Returns true when this call newly marked the bucket (toast once).
+    @discardableResult
+    static func markExhausted(_ bucket: Bucket, now: Date = .now) -> Bool {
+        guard !isExhausted(bucket, now: now) else { return false }
+        UserDefaults(suiteName: AIAppGroup.id)?.set(monthKey(for: now), forKey: key(bucket))
+        return true
+    }
+
+    static func clear() {
+        let defaults = UserDefaults(suiteName: AIAppGroup.id)
+        for bucket in [Bucket.scans, .credits] {
+            defaults?.removeObject(forKey: key(bucket))
+        }
+    }
+}
+
+/// Local tallies of what Tula AI did, for the trial-ending summary.
+nonisolated struct AIUsageCounters: Equatable, Sendable {
+    var expensesFilled: Int
+    var receiptsRead: Int
+    var questionsAnswered: Int
+
+    private static let expensesKey = "aiCounters.expensesFilled"
+    private static let receiptsKey = "aiCounters.receiptsRead"
+    private static let questionsKey = "aiCounters.questionsAnswered"
+
+    static func load() -> AIUsageCounters {
+        let defaults = UserDefaults(suiteName: AIAppGroup.id)
+        return AIUsageCounters(
+            expensesFilled: defaults?.integer(forKey: expensesKey) ?? 0,
+            receiptsRead: defaults?.integer(forKey: receiptsKey) ?? 0,
+            questionsAnswered: defaults?.integer(forKey: questionsKey) ?? 0
+        )
+    }
+
+    static func record(_ task: TulaAITask, count: Int = 1) {
+        guard count > 0, let defaults = UserDefaults(suiteName: AIAppGroup.id) else { return }
+        let key: String
+        switch task {
+        case .parseText, .parseVoice: key = expensesKey
+        case .receipt: key = receiptsKey
+        case .ask: key = questionsKey
+        case .review: return
+        }
+        defaults.set(defaults.integer(forKey: key) + count, forKey: key)
+    }
+
+    static func reset() {
+        let defaults = UserDefaults(suiteName: AIAppGroup.id)
+        for key in [expensesKey, receiptsKey, questionsKey] {
+            defaults?.removeObject(forKey: key)
+        }
+    }
+}
+
+// MARK: - Sensitive data copy
+
+/// Shown wherever users type or attach free content (receipts, notes, AI
+/// consent, share extension).
+nonisolated enum SensitiveDataCopy {
+    static let message = "Don't add sensitive details — no full card or account numbers, CVV, OTPs, PINs, passwords, Aadhaar/PAN or medical information. Tula only needs amount, merchant and date."
+    static let short = "Skip card numbers, OTPs, PINs, Aadhaar/PAN and medical details."
+}

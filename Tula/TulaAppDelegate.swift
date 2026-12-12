@@ -27,6 +27,11 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         NotificationManager.registerCategories()
+
+        // Plans: Firebase (if GoogleService-Info.plist is bundled), then the
+        // non-blocking identity / purchases / entitlements bootstrap.
+        FirebaseBootstrap.configureIfPossible()
+        AppServices.shared.start()
         application.shortcutItems = nil
 
         BGTaskScheduler.shared.register(
@@ -34,6 +39,13 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             using: nil
         ) { task in
             self.handleWidgetRefresh(task as! BGAppRefreshTask)
+        }
+        // Monthly report: built on the 1st (also on the first foreground).
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: MonthlyReportCenter.backgroundTaskID,
+            using: nil
+        ) { task in
+            self.handleMonthlyReport(task as! BGAppRefreshTask)
         }
 
         if let shortcut = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
@@ -88,6 +100,18 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             // wake. Without this the queue drains after a week for a user who
             // never opens the app.
             NotificationManager.refreshDailyReminder(using: context)
+            task.setTaskCompleted(success: true)
+        }
+    }
+
+    private func handleMonthlyReport(_ task: BGAppRefreshTask) {
+        task.expirationHandler = { task.setTaskCompleted(success: false) }
+        Task { @MainActor in
+            guard let container = RecurringConfirmationHandler.sharedContainer() else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            await MonthlyReportCenter.shared.runIfNeeded(container: container)
             task.setTaskCompleted(success: true)
         }
     }

@@ -228,6 +228,10 @@ struct TulaApp: App {
         .modelContainer(sharedContainer)
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if newPhase == .active {
+                AppServices.shared.handleBecameActive()
+                let reportContainer = sharedContainer
+                Task { await MonthlyReportCenter.shared.runIfNeeded(container: reportContainer) }
+
                 // Grace period: if the user returns within the configured
                 // delay, auto-unlock without requiring biometric auth.
                 // The lock screen was shown on background to hide content
@@ -359,6 +363,30 @@ struct RootTabView: View {
     /// content closure captured `pendingScanOnAdd` before it was updated,
     /// making `openCameraOnAppear` always `false` on scan launches.
     @State private var addExpenseMode: AddExpenseMode?
+    @AppStorage("onboardingComplete") private var onboardingComplete: Bool = false
+    @Environment(\.scenePhase) private var scenePhase
+    /// One root-level plan sheet at a time (terms update, trial ending,
+    /// Tula AI consent). Re-evaluated on launch, foreground and dismissal.
+    @State private var planSheet: RootPlanSheet?
+    @State private var planSheetTick = 0
+
+    enum RootPlanSheet: Identifiable {
+        case updatedTerms
+        case grantEnding(GrantEnding)
+        case tulaAIConsent
+
+        var id: String {
+            switch self {
+            case .updatedTerms: return "terms"
+            case .grantEnding(let ending): return "ending-\(ending.endsAt.timeIntervalSince1970)"
+            case .tulaAIConsent: return "consent"
+            }
+        }
+    }
+
+    private var planSheetTrigger: String {
+        "\(launchAnimationDone)-\(onboardingComplete)-\(planSheetTick)-\(scenePhase == .active)"
+    }
 
     enum AddExpenseMode: Identifiable {
         case normal
@@ -434,6 +462,14 @@ struct RootTabView: View {
             AddExpenseView(openCameraOnAppear: mode == .scan)
                 .presentationSizing(.page)
         }
+        .sheet(item: $planSheet, onDismiss: { planSheetTick += 1 }) { sheet in
+            planSheetContent(sheet)
+        }
+        .overlay { AppNoticeOverlay() }
+        .task(id: planSheetTrigger) {
+            try? await Task.sleep(for: .seconds(1.2))
+            evaluatePlanSheet()
+        }
         // Handle deep links from widgets. `tula://add` opens the Add
         // Expense sheet directly. `tula://voice` keeps the user on Home
         // and posts a notification that the QuickLogBar listens to —
@@ -460,6 +496,49 @@ struct RootTabView: View {
             if !launchAnimationDone { launchAnimationDone = true }
             try? await Task.sleep(for: .seconds(0.5))
             handleDeepLink(url)
+        }
+    }
+
+    // MARK: Plan sheets
+
+    @ViewBuilder
+    private func planSheetContent(_ sheet: RootPlanSheet) -> some View {
+        switch sheet {
+        case .updatedTerms:
+            UpdatedTermsSheet {
+                TulaLegal.recordAcceptance()
+                planSheet = nil
+            }
+        case .grantEnding(let ending):
+            TrialEndingSheet(ending: ending) {
+                AppServices.shared.dismissGrantEnding()
+                planSheet = nil
+            }
+        case .tulaAIConsent:
+            AIConsentSheet(subject: .tulaAI) { decision in
+                AIConsent.record(decision, for: .tulaAI)
+                planSheet = nil
+            }
+        }
+    }
+
+    /// Only when nothing else is on screen: launch animation finished,
+    /// onboarding done, no Add sheet.
+    private func evaluatePlanSheet() {
+        guard launchAnimationDone, onboardingComplete, scenePhase == .active,
+              planSheet == nil, addExpenseMode == nil else { return }
+        if TulaLegal.needsUpdatedTermsNotice(onboardingComplete: onboardingComplete) {
+            planSheet = .updatedTerms
+            return
+        }
+        if let ending = AppServices.shared.pendingGrantEnding {
+            planSheet = .grantEnding(ending)
+            return
+        }
+        let store = EntitlementsStore.shared
+        let usesTulaAI = store.access(.tulaAi).isGranted || store.access(.scanCloud).isGranted
+        if usesTulaAI, TulaAIBridge.transport != nil, AIConsent.decision(for: .tulaAI) == nil {
+            planSheet = .tulaAIConsent
         }
     }
 

@@ -12,6 +12,9 @@ struct BudgetFormView: View {
     var categoryAutoTotal: Double = 0
     var lockedScope: Bool = false
     var initialScope: Scope = .category
+    /// Prefill for a new budget (e.g. the monthly report's "Set budget").
+    var prefillCategoryName: String? = nil
+    var prefillAmount: Double? = nil
 
     // MARK: - Form state
 
@@ -31,11 +34,15 @@ struct BudgetFormView: View {
     init(existingBudget: Budget? = nil,
          categoryAutoTotal: Double = 0,
          lockedScope: Bool = false,
-         initialScope: Scope = .category) {
+         initialScope: Scope = .category,
+         prefillCategoryName: String? = nil,
+         prefillAmount: Double? = nil) {
         self.existingBudget    = existingBudget
         self.categoryAutoTotal = categoryAutoTotal
         self.lockedScope       = lockedScope
         self.initialScope      = initialScope
+        self.prefillCategoryName = prefillCategoryName
+        self.prefillAmount     = prefillAmount
     }
 
     // MARK: - Validation
@@ -52,12 +59,33 @@ struct BudgetFormView: View {
         categories.filter { !$0.isArchived }
     }
 
+    // MARK: - Plan gating
+
+    @Query private var planCountedBudgets: [Budget]
+
+    /// Beyond the Free cap after a downgrade: read-only, never deleted.
+    private var isPausedByPlan: Bool {
+        guard let existingBudget else { return false }
+        return EntitlementsStore.shared
+            .pausedIDs(.budgets, items: planCountedBudgets.map { (id: $0.id, createdAt: $0.createdAt) })
+            .contains(existingBudget.id)
+    }
+
     // MARK: - Body
 
     var body: some View {
+        PlanLimitGate(resource: .budgets, currentCount: planCountedBudgets.count, isCreating: !isEditing) {
+            editor
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
+                    if isPausedByPlan {
+                        PausedPlanBanner(resource: .budgets)
+                    }
                     amountSection
                     scopeSection
                     if scope == .category {
@@ -87,7 +115,7 @@ struct BudgetFormView: View {
                         save()
                     }
                     .fontWeight(.semibold)
-                    .disabled(!canSave)
+                    .disabled(!canSave || isPausedByPlan)
                 }
             }
             .onAppear {
@@ -295,6 +323,14 @@ struct BudgetFormView: View {
             }
         } else {
             scope = initialScope
+            if let name = prefillCategoryName,
+               let match = activeCategories.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                scope = .category
+                selectedCategory = match
+            }
+        }
+        if let prefillAmount, prefillAmount > 0 {
+            amount = prefillAmount
         }
     }
 

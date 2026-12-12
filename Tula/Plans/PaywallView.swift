@@ -1,0 +1,397 @@
+//
+//  PaywallView.swift (PlansPaywallView: custom fallback paywall)
+//  Tula
+//
+//  Plans paywall (PlansPaywall mockup) in Tula's own design language.
+//  RevenueCat `default` offering with custom package ids; intro offers from
+//  the store product; per-day framing; restore; App Store offer codes and
+//  Tula promo codes. No store free trial — the 14-day trial is automatic.
+//
+
+import SwiftUI
+
+struct PlansPaywallView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var plan: PlanTier
+    @State private var term: PlanTerm = .yearly
+    @State private var isPurchasing = false
+    @State private var isRestoring = false
+    @State private var errorMessage: String?
+    @State private var infoMessage: String?
+    @State private var showingRedeem = false
+
+    private var purchases: PurchasesService { PurchasesService.shared }
+    private var store: EntitlementsStore { EntitlementsStore.shared }
+
+    init(initialPlan: PlanTier = .pro) {
+        _plan = State(initialValue: initialPlan == .free ? .pro : initialPlan)
+    }
+
+    private var selectedKind: PlanPackage.Kind {
+        PlanPackage.Kind.kind(plan: plan, term: term) ?? .proYearly
+    }
+
+    private var selectedPackage: PlanPackage? { purchases.package(selectedKind) }
+
+    /// Already on this plan or higher through the store.
+    private var alreadyOwned: Bool {
+        guard let storePlan = purchases.storePlan else { return false }
+        return storePlan >= plan
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.xl) {
+                    header
+                    planPicker
+                    benefitsCard
+                    termCards
+                    ctaSection
+                    footer
+                }
+                .padding(.bottom, Spacing.xxxl)
+                .adaptiveContentWidth()
+            }
+            .background {
+                LinearGradient(
+                    colors: [Color.tulaBrandFallback.opacity(0.14), Color.tulaBackground],
+                    startPoint: .top, endPoint: .center
+                )
+                .ignoresSafeArea()
+            }
+            .navigationTitle("Plans")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Restore") { restore() }
+                        .disabled(isRestoring || !purchases.isAvailable)
+                }
+            }
+            .task { await purchases.loadOfferings() }
+            .alert("Something went wrong", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+            .alert(infoMessage ?? "", isPresented: Binding(
+                get: { infoMessage != nil },
+                set: { if !$0 { infoMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { infoMessage = nil }
+            }
+            .sheet(isPresented: $showingRedeem) {
+                RedeemCodeSheet()
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text("Spend less time tracking.")
+                .font(.largeTitle.weight(.bold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Logging, bank alerts and Catch Up stay free forever. Upgrade for depth and Tula AI.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, Spacing.md)
+    }
+
+    private var planPicker: some View {
+        Picker("Plan", selection: $plan) {
+            Text("Plus").tag(PlanTier.plus)
+            Text("Pro").tag(PlanTier.pro)
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: plan) { _, _ in Haptics.selection() }
+    }
+
+    private struct Benefit: Identifiable {
+        let icon: String
+        let title: String
+        let detail: String
+        var id: String { title }
+    }
+
+    private var benefits: [Benefit] {
+        switch plan {
+        case .pro:
+            return [
+                Benefit(icon: "sparkles", title: "Tula AI, no key needed",
+                        detail: "\"chai 40, auto 120 yesterday\" just works"),
+                Benefit(icon: "doc.text.viewfinder", title: "Receipt itemisation",
+                        detail: "Every line item, split into categories"),
+                Benefit(icon: "camera.viewfinder", title: "Receipt scans, fair use",
+                        detail: "Total, merchant, date and payment method"),
+                Benefit(icon: "checkmark.seal.fill", title: "Everything in Plus",
+                        detail: "Unlimited budgets, full history, PDF reports"),
+            ]
+        default:
+            return [
+                Benefit(icon: "chart.pie.fill", title: "Unlimited budgets & accounts",
+                        detail: "And unlimited recurring rules and bills"),
+                Benefit(icon: "clock.arrow.circlepath", title: "Full history & PDF reports",
+                        detail: "Every month, not just the last three"),
+                Benefit(icon: "doc.text.viewfinder", title: "30 receipt scans a month",
+                        detail: "Total, merchant, date and payment method"),
+                Benefit(icon: "paintpalette.fill", title: "All themes and app icons",
+                        detail: "Plus use your own Gemini or OpenAI key"),
+            ]
+        }
+    }
+
+    private var benefitsCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: Spacing.lg) {
+                ForEach(benefits) { benefit in
+                    HStack(alignment: .top, spacing: Spacing.md) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.tulaBrandFallback.opacity(0.14))
+                                .frame(width: 34, height: 34)
+                            Image(systemName: benefit.icon)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.tulaBrandFallback)
+                        }
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(benefit.title)
+                                .font(.subheadline.weight(.semibold))
+                            Text(benefit.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    private var termCards: some View {
+        VStack(spacing: Spacing.md) {
+            termCard(.yearly)
+            termCard(.monthly)
+        }
+    }
+
+    private func termCard(_ cardTerm: PlanTerm) -> some View {
+        let kind = PlanPackage.Kind.kind(plan: plan, term: cardTerm) ?? .proYearly
+        let package = purchases.package(kind)
+        let isSelected = term == cardTerm
+        return Button {
+            Haptics.selection()
+            withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { term = cardTerm }
+        } label: {
+            HStack(alignment: .center, spacing: Spacing.md) {
+                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color.tulaBrandFallback : Color.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Spacing.sm) {
+                        Text(cardTerm == .yearly ? "Yearly" : "Monthly")
+                            .font(.headline)
+                        if let badge = savingsBadge(for: cardTerm) {
+                            PlanPill(text: badge, prominent: true)
+                        }
+                    }
+                    Text(package.map { termSubtitle($0) } ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: Spacing.sm)
+                if let package {
+                    priceStack(package)
+                }
+            }
+            .padding(Spacing.lg)
+            .background(
+                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                    .fill(Color.tulaCardSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                    .strokeBorder(isSelected ? Color.tulaBrandFallback : Color.secondary.opacity(0.15),
+                                  lineWidth: isSelected ? 2 : 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableScaleStyle(scale: 0.98))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func priceStack(_ package: PlanPackage) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if let intro = package.intro {
+                Text(package.localizedPrice)
+                    .font(.caption)
+                    .strikethrough()
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Regular price \(package.localizedPrice)")
+                Text(intro.localizedPrice)
+                    .font(.title3.weight(.bold))
+            } else {
+                Text(package.localizedPrice)
+                    .font(.title3.weight(.bold))
+            }
+            Text(package.kind.term == .yearly ? "/year" : "/month")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func termSubtitle(_ package: PlanPackage) -> String {
+        switch (package.kind.term, package.intro) {
+        case (.yearly, .some(let intro)):
+            return "First year \(PerDayFraming.under(yearlyPrice: intro.price, currencyCode: package.currencyCode)) · then \(PerDayFraming.under(yearlyPrice: package.price, currencyCode: package.currencyCode))"
+        case (.yearly, .none):
+            let framing = package.kind.plan == .plus
+                ? PerDayFraming.about(yearlyPrice: package.price, currencyCode: package.currencyCode)
+                : PerDayFraming.under(yearlyPrice: package.price, currencyCode: package.currencyCode)
+            return "Billed yearly · \(framing)"
+        case (.monthly, .some(let intro)):
+            return "\(intro.localizedPrice)/month for \(intro.periods) months · cancel anytime"
+        case (.monthly, .none):
+            return "Cancel anytime"
+        }
+    }
+
+    /// "SAVE 30%" from the regular yearly vs 12 × monthly price.
+    private func savingsBadge(for cardTerm: PlanTerm) -> String? {
+        guard cardTerm == .yearly,
+              let yearly = purchases.package(PlanPackage.Kind.kind(plan: plan, term: .yearly) ?? .proYearly),
+              let monthly = purchases.package(PlanPackage.Kind.kind(plan: plan, term: .monthly) ?? .proMonthly)
+        else { return nil }
+        let yearlyPrice = ((yearly.intro?.price ?? yearly.price) as NSDecimalNumber).doubleValue
+        let monthlyAnnual = (monthly.price as NSDecimalNumber).doubleValue * 12
+        guard monthlyAnnual > 0 else { return nil }
+        let saving = Int(((1 - yearlyPrice / monthlyAnnual) * 100).rounded())
+        return saving >= 5 ? "SAVE \(saving)%" : nil
+    }
+
+    private var ctaSection: some View {
+        VStack(spacing: Spacing.sm) {
+            Button {
+                purchase()
+            } label: {
+                Group {
+                    if isPurchasing {
+                        ProgressView().tint(Color.onBrand)
+                    } else {
+                        Text(ctaTitle)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.onBrand)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(
+                    (purchases.isAvailable && !alreadyOwned) ? Color.tulaBrandFallback : Color.gray,
+                    in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                )
+            }
+            .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .disabled(isPurchasing || !purchases.isAvailable || alreadyOwned)
+
+            Text(legalLine)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var ctaTitle: String {
+        if alreadyOwned { return "You're on \(plan.displayName)" }
+        if !purchases.isAvailable { return "Purchases unavailable" }
+        return "Continue"
+    }
+
+    private var legalLine: String {
+        guard purchases.isAvailable else {
+            return "Purchases aren't available in this build. Your plan and data are unaffected."
+        }
+        guard let package = selectedPackage else { return "" }
+        let unit = package.kind.term == .yearly ? "year" : "month"
+        let renewal = "Renews automatically at \(package.localizedPrice)/\(unit). Cancel anytime in Settings › Apple Account › Subscriptions."
+        if let intro = package.intro {
+            let introSpan = package.kind.term == .yearly
+                ? "for the first year"
+                : "/month for the first \(intro.periods) months"
+            return "\(intro.localizedPrice) \(introSpan), then \(package.localizedPrice)/\(unit). \(renewal)"
+        }
+        return renewal
+    }
+
+    private var footer: some View {
+        HStack(spacing: Spacing.sm) {
+            Button("Terms") { openURL(TulaLegal.termsURL) }
+            Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
+            Button("Privacy") { openURL(TulaLegal.privacyURL) }
+            Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
+            Button("Have a code?") { showingRedeem = true }
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(Color.tulaBrandFallback)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Actions
+
+    private func purchase() {
+        Haptics.tap()
+        isPurchasing = true
+        let kind = selectedKind
+        Task {
+            defer { isPurchasing = false }
+            do {
+                switch try await purchases.purchase(kind) {
+                case .purchased:
+                    Haptics.success()
+                    await AppServices.shared.refreshEntitlements(force: true)
+                    dismiss()
+                case .cancelled:
+                    break
+                }
+            } catch {
+                Haptics.error()
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func restore() {
+        isRestoring = true
+        Task {
+            defer { isRestoring = false }
+            do {
+                let found = try await purchases.restore()
+                await AppServices.shared.refreshEntitlements(force: true)
+                infoMessage = found ? "Purchases restored." : "No active subscription found for this Apple Account."
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}

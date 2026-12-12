@@ -309,6 +309,23 @@ enum BackupManager {
         return try encrypt(jsonData, passphrase: passphrase)
     }
 
+    /// Unencrypted JSON of every record for "Export all my data". Receipt
+    /// images are left out here — the account export writes them as files.
+    @MainActor
+    static func exportPlainJSON(from context: ModelContext) throws -> Data {
+        let bundle = try buildBundle(from: context, includeAttachments: false)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(bundle)
+    }
+
+    /// Deletes every SwiftData record. Used by account deletion.
+    @MainActor
+    static func deleteAllRecords(in context: ModelContext) throws {
+        try wipeAll(in: context)
+    }
+
     // MARK: - Import
 
     /// Restore from an encrypted backup file. The strategy is destructive:

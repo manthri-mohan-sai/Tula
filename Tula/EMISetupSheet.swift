@@ -64,7 +64,16 @@ struct EMISetupSheet: View {
         }
     }
 
+    /// An EMI is a recurring rule, so it counts against the Free cap.
+    @Query private var planCountedRules: [RecurringRule]
+
     var body: some View {
+        PlanLimitGate(resource: .recurring, currentCount: planCountedRules.count, isCreating: true) {
+            editor
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             Form {
                 Section("Purchase") {

@@ -13,8 +13,9 @@ import SwiftData
 /// **Layout (top → bottom):**
 /// 1. Horizontal carousel of cards (the centered card is the "active" one)
 /// 2. Page indicator dots showing position in the carousel
-/// 3. Active card section — header (card name + this-month spend) plus
-///    the active card's most recent transactions
+/// 3. Account panel — name, actions menu, this month's figures and the
+///    account's most recent transactions. Follows the card the carousel
+///    has settled on.
 ///
 /// **Interactions:**
 /// - Swipe carousel horizontally → active card changes; section below updates.
@@ -23,6 +24,7 @@ import SwiftData
 /// - Swipe a transaction left → edit/delete.
 struct CardsView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
     @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
     @PrimaryCurrency private var currencyCode
@@ -54,6 +56,10 @@ struct CardsView: View {
     /// scrolls the carousel; the user swiping updates it from the system.
     @State private var activeCardID: UUID?
 
+    /// The card the carousel last came to rest on. Drives the panel, so
+    /// it doesn't swap accounts while a swipe is still in flight.
+    @State private var panelCardID: UUID?
+
     /// The color of the currently active card, used for the gradient
     /// backdrop. Tracked separately so the gradient animates smoothly
     /// as the carousel snaps between cards.
@@ -68,20 +74,16 @@ struct CardsView: View {
 
     // MARK: - Sorting
 
-    /// Most-recently-used first so the carousel opens on the user's most
-    /// active card. Never-used accounts sink to the end.
+    /// Fixed `sortOrder` (the query's sort), so a card always sits in the
+    /// same place. Recency only picks which card the page opens on.
     private var displayAccounts: [Account] {
-        let active = allAccounts.filter { !$0.isArchived }
-        return active.sorted { lhs, rhs in
-            let l = lastUsedDate(for: lhs)
-            let r = lastUsedDate(for: rhs)
-            switch (l, r) {
-            case let (.some(a), .some(b)): return a > b
-            case (.some, .none): return true
-            case (.none, .some): return false
-            case (.none, .none): return lhs.sortOrder < rhs.sortOrder
-            }
-        }
+        allAccounts.filter { !$0.isArchived }
+    }
+
+    private var mostRecentlyUsedAccount: Account? {
+        displayAccounts
+            .compactMap { account in lastUsedDate(for: account).map { (account, $0) } }
+            .max { $0.1 < $1.1 }?.0
     }
 
     private func lastUsedDate(for account: Account) -> Date? {
@@ -105,6 +107,21 @@ struct CardsView: View {
         return displayAccounts.first
     }
 
+    private var panelAccount: Account? {
+        if let id = panelCardID,
+           let account = displayAccounts.first(where: { $0.id == id }) {
+            return account
+        }
+        return activeAccount
+    }
+
+    private func settlePanel(on id: UUID?) {
+        guard let id, id != panelCardID else { return }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+            panelCardID = id
+        }
+    }
+
     // MARK: - Aggregates
 
     private var netSummary: Double {
@@ -125,12 +142,21 @@ struct CardsView: View {
             .prefix(limit))
     }
 
-    private func monthSpend(for account: Account) -> Double {
-        let cal = Calendar.current
-        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start else { return 0 }
-        return allExpenses
-            .filter { $0.account?.id == account.id && $0.date >= monthStart }
-            .reduce(0) { $0 + $1.amount }
+    /// This month's money out of an account. The one source for the
+    /// panel's figures, so spend and transfers can't drift apart.
+    private struct MonthActivity {
+        let spent: Double
+        let transfersOut: Double
+
+        init(account: Account, now: Date = .now) {
+            let monthStart = Calendar.current.dateInterval(of: .month, for: now)?.start ?? now
+            spent = account.expenses
+                .filter { $0.date >= monthStart }
+                .reduce(0) { $0 + $1.amount }
+            transfersOut = account.outgoingTransfers
+                .filter { $0.date >= monthStart }
+                .reduce(0) { $0 + $1.amount }
+        }
     }
 
     // MARK: - Body
@@ -155,6 +181,9 @@ struct CardsView: View {
                         onArchive: { account in
                             accountPendingArchive = account
                         },
+                        onSettle: { id in
+                            settlePanel(on: id)
+                        },
                         activeID: $activeCardID
                     )
                     .padding(.top, Spacing.sm)
@@ -164,8 +193,8 @@ struct CardsView: View {
                         .padding(.bottom, Spacing.xxl)
                         .frame(maxWidth: .infinity)
 
-                    if let active = activeAccount {
-                        activeCardSection(for: active)
+                    if let account = panelAccount {
+                        activeCardSection(for: account)
                             .adaptiveContentWidth()
                     }
                 }
@@ -232,7 +261,7 @@ struct CardsView: View {
             }
         }
         .sheet(isPresented: $showingTransfer) {
-            TransferFormView(presetFromAccount: activeAccount)
+            TransferFormView(presetFromAccount: panelAccount)
         }
         .sheet(item: $editingAccount) { account in
             NavigationStack {
@@ -281,11 +310,12 @@ struct CardsView: View {
             }
         }
         .task {
-            // Initialize the carousel to the most-recently-used card on
-            // first appearance. Done in .task (not .onAppear) so it runs
-            // once after the query loads.
+            // Open on the most-recently-used card. Done in .task (not
+            // .onAppear) so it runs once after the query loads.
             if activeCardID == nil {
-                activeCardID = displayAccounts.first?.id
+                let startID = (mostRecentlyUsedAccount ?? displayAccounts.first)?.id
+                activeCardID = startID
+                panelCardID = startID
             }
         }
     }
@@ -295,7 +325,7 @@ struct CardsView: View {
     private var subtitleText: String {
         let count = displayAccounts.count
         let accounts = String(inflecting: "^[\(count) account](inflect: true)")
-        return "\(accounts) · \(Currency.format(netSummary, code: currencyCode))"
+        return "\(accounts) · Net \(Currency.format(netSummary, code: currencyCode))"
     }
 
     // MARK: - Page indicator
@@ -334,18 +364,18 @@ struct CardsView: View {
     /// account's full detail screen.
     private let maxInlineTransactions = 4
 
-    /// Per-card panel below the carousel. Everything — section header,
-    /// transactions, and the "See all" footer — sits inside one rounded
-    /// container so they read as a single, coherent surface. As the
-    /// carousel swipes to a different card, this whole container
-    /// cross-fades to the new card's data.
+    /// Per-account panel below the carousel: header, this month's
+    /// figures, transactions and the "See all" footer in one rounded
+    /// container.
     private func activeCardSection(for account: Account) -> some View {
         let recents = recentExpenses(for: account, limit: maxInlineTransactions)
-        let monthAmount = monthSpend(for: account)
-        let cardColor = Color(hex: account.colorHex)
+        let activity = MonthActivity(account: account)
 
         return VStack(spacing: 0) {
-            sectionHeader(account: account, color: cardColor, monthAmount: monthAmount)
+            sectionHeader(for: account)
+            monthStats(for: account, activity: activity)
+            Divider()
+                .padding(.leading, Spacing.lg)
 
             if recents.isEmpty {
                 emptyCardActivity(for: account)
@@ -356,36 +386,88 @@ struct CardsView: View {
         }
         .background(Color.tulaCardSurface)
         .clipShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
-        // Cross-fade when the active card changes (carousel swipe).
+        // New identity per account, so `settlePanel`'s animation
+        // cross-fades the old panel into the new one.
         .id(account.id)
         .transition(.opacity)
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: account.id)
     }
 
-    /// Header row inside the unified container — colored dot tying it
-    /// visually to the card above, card name, and the this-month spend.
-    private func sectionHeader(account: Account, color: Color, monthAmount: Double) -> some View {
+    private func sectionHeader(for account: Account) -> some View {
         HStack(alignment: .center, spacing: Spacing.sm) {
             Circle()
-                .fill(color)
+                .fill(Color(hex: account.colorHex))
                 .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
             Text(account.name)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: Spacing.sm)
-            Text(Currency.format(monthAmount, code: currencyCode))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-                .contentTransition(.numericText(value: monthAmount))
-                .animation(.snappy(duration: 0.35), value: monthAmount)
+            accountActionsMenu(for: account)
+        }
+        .padding(.leading, Spacing.lg)
+        .padding(.trailing, Spacing.xs)
+    }
+
+    /// Visible home for the actions that were otherwise reachable only by
+    /// long-pressing the card.
+    private func accountActionsMenu(for account: Account) -> some View {
+        Menu {
+            Button {
+                editingAccount = account
+            } label: {
+                Label("Edit Account", systemImage: "pencil")
+            }
+            Button {
+                showingTransfer = true
+            } label: {
+                Label("Transfer", systemImage: "arrow.left.arrow.right")
+            }
+            Button(role: .destructive) {
+                accountPendingArchive = account
+            } label: {
+                Label("Archive", systemImage: "archivebox")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Actions for \(account.name)")
+    }
+
+    /// Month spend, plus the one other figure that matters for the kind:
+    /// available limit on a credit card, transfers out elsewhere.
+    private func monthStats(for account: Account, activity: MonthActivity) -> some View {
+        HStack(alignment: .top, spacing: Spacing.md) {
+            statColumn("Spent this month", amount: activity.spent)
+            if account.kind == .creditCard, let limit = account.creditLimit, limit > 0 {
+                statColumn("Available limit", amount: max(0, limit - account.derivedBalance))
+            } else if activity.transfersOut > 0 {
+                statColumn("Transfers out", amount: activity.transfersOut)
+            }
         }
         .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.md)
+        .padding(.bottom, Spacing.md)
+    }
+
+    private func statColumn(_ title: String, amount: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(Currency.format(amount, code: currencyCode))
+                .font(.body.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .contentTransition(.numericText(value: amount))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(account.name), spent this month \(Currency.format(monthAmount, code: currencyCode))")
-        .accessibilityAddTraits(.isHeader)
     }
 
     /// Inline transactions list. Uses native List for swipe actions but
@@ -522,6 +604,9 @@ struct CardsView: View {
         if wasActive {
             let remaining = allAccounts.filter { !$0.isArchived && $0.id != account.id }
             activeCardID = remaining.first?.id
+        }
+        if panelCardID == account.id {
+            panelCardID = activeCardID
         }
         accountPendingArchive = nil
     }

@@ -460,7 +460,12 @@ struct HomeView: View {
         )
         all.append(contentsOf: budgetInsights)
 
-        return all.sorted { $0.priority > $1.priority }
+        let sorted = all.sorted { $0.priority > $1.priority }
+        // Free shows the top insights only (CONTRACT.md: 2 cards).
+        if let limit = EntitlementsStore.shared.insightCardLimit {
+            return Array(sorted.prefix(limit))
+        }
+        return sorted
     }
 
     /// Last month's expenses up to the same day-of-month as today, so the
@@ -801,7 +806,7 @@ struct HomeView: View {
                 Button("Not Now", role: .cancel) {}
             } message: {
                 Text(
-                    "Tula works great without AI. For smarter category suggestions and receipt parsing, add a free Google Gemini API key in Settings."
+                    "Tula works great without AI. For smarter category suggestions and receipt parsing, add a free Google Gemini API key in Settings › AI › Use your own key."
                 )
             }
             .sheet(item: $merchantRuleConfirmInsight) { insight in
@@ -929,6 +934,8 @@ struct HomeView: View {
                         )
                     )
             }
+            MonthlyReportHomeCard()
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             contextSections
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.10))
             recentSection
@@ -1605,6 +1612,11 @@ struct HomeView: View {
         // Skip if the user explicitly turned off smart parsing — they
         // don't want AI features, so nagging about an API key is wrong.
         guard smartParsingEnabled else { return }
+
+        // Own keys are a Plus feature, and Pro has Tula AI — only nudge
+        // Plus users who could use a key but haven't added one.
+        let plans = EntitlementsStore.shared
+        guard plans.access(.byok).isGranted, !plans.access(.tulaAi).isGranted else { return }
 
         // Skip if Apple FM is available — user has on-device AI.
         if AIProvider.appleFM.isReady { return }

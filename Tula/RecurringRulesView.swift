@@ -12,6 +12,14 @@ struct RecurringRulesView: View {
     @Query(sort: \RecurringRule.createdAt) private var allRules: [RecurringRule]
     @PrimaryCurrency private var currencyCode
 
+    /// Rules beyond the Free cap after a downgrade ("Paused · Plus").
+    private var pausedRuleIDs: Set<UUID> {
+        EntitlementsStore.shared.pausedIDs(
+            .recurring,
+            items: allRules.map { (id: $0.id, createdAt: $0.createdAt) }
+        )
+    }
+
     @State private var showingAdd = false
     @State private var editingRule: RecurringRule?
     @State private var ruleToDelete: RecurringRule?
@@ -108,6 +116,11 @@ struct RecurringRulesView: View {
                             editingRule = rule
                         } label: {
                             RuleRow(rule: rule)
+                                .overlay(alignment: .topTrailing) {
+                                    if pausedRuleIDs.contains(rule.id) {
+                                        PausedPlanBadge()
+                                    }
+                                }
                         }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -754,11 +767,36 @@ struct RecurringRuleFormView: View {
             && fromAccount?.id != toAccount?.id
     }
 
+    // MARK: Plan gating
+
+    @Query private var planCountedRules: [RecurringRule]
+
+    /// Beyond the Free cap after a downgrade: read-only, never deleted.
+    private var isPausedByPlan: Bool {
+        guard let existingRule else { return false }
+        return EntitlementsStore.shared
+            .pausedIDs(.recurring, items: planCountedRules.map { (id: $0.id, createdAt: $0.createdAt) })
+            .contains(existingRule.id)
+    }
+
     // MARK: Body
 
     var body: some View {
+        PlanLimitGate(resource: .recurring, currentCount: planCountedRules.count, isCreating: !isEditing) {
+            editor
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             Form {
+                if isPausedByPlan {
+                    Section {
+                        PausedPlanBanner(resource: .recurring)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
                 detailsSection
                 billSection
                 routingSection
@@ -777,7 +815,7 @@ struct RecurringRuleFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
-                        .disabled(!canSave)
+                        .disabled(!canSave || isPausedByPlan)
                         .fontWeight(.semibold)
                 }
             }

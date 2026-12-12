@@ -24,6 +24,14 @@ struct AccountsView: View {
         allAccounts.filter { $0.isArchived }
     }
 
+    /// Accounts beyond the Free cap after a downgrade ("Paused · Plus").
+    private var pausedAccountIDs: Set<UUID> {
+        EntitlementsStore.shared.pausedIDs(
+            .accounts,
+            items: allAccounts.filter { !$0.isArchived }.map { (id: $0.id, createdAt: $0.createdAt) }
+        )
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -112,7 +120,8 @@ struct AccountsView: View {
                             Haptics.tap()
                             editingAccount = account
                         } label: {
-                            AccountListRow(account: account)
+                            AccountListRow(account: account,
+                                           isPausedByPlan: pausedAccountIDs.contains(account.id))
                                 .padding(.horizontal, Spacing.md)
                         }
                         .buttonStyle(PlainRowButtonStyle())
@@ -156,6 +165,7 @@ struct AccountsView: View {
 
 private struct AccountListRow: View {
     let account: Account
+    var isPausedByPlan: Bool = false
     @PrimaryCurrency private var currencyCode
 
     private var color: Color { Color(hex: account.colorHex) }
@@ -179,6 +189,9 @@ private struct AccountListRow: View {
                 Text(balanceLabel)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if isPausedByPlan {
+                    PausedPlanBadge()
+                }
             }
 
             Spacer()
@@ -308,9 +321,37 @@ struct AccountFormView: View {
         !name.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    /// Accounts counted against the Free cap (archived ones don't count).
+    @Query private var planCountedAccounts: [Account]
+
+    private var activePlanAccounts: [Account] {
+        planCountedAccounts.filter { !$0.isArchived }
+    }
+
+    /// Beyond the Free cap after a downgrade: read-only, never deleted.
+    private var isPausedByPlan: Bool {
+        guard let existingAccount else { return false }
+        return EntitlementsStore.shared
+            .pausedIDs(.accounts, items: activePlanAccounts.map { (id: $0.id, createdAt: $0.createdAt) })
+            .contains(existingAccount.id)
+    }
+
     var body: some View {
+        PlanLimitGate(resource: .accounts, currentCount: activePlanAccounts.count, isCreating: !isEditing) {
+            editor
+        }
+    }
+
+    private var editor: some View {
         NavigationStack {
             Form {
+                if isPausedByPlan {
+                    Section {
+                        PausedPlanBanner(resource: .accounts)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
                 Section("Name") {
                     TextField("e.g. HDFC Bank, ICICI CC", text: $name)
                         .textInputAutocapitalization(.words)
@@ -437,7 +478,7 @@ struct AccountFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
-                        .disabled(!canSave)
+                        .disabled(!canSave || isPausedByPlan)
                         .fontWeight(.semibold)
                 }
             }

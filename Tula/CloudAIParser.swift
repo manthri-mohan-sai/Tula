@@ -22,6 +22,15 @@ enum CloudAIParser {
 
     @MainActor static var lastParseError: String?
 
+    /// Where a cloud request goes: the user's own key, or Tula AI (the `ai`
+    /// callable, metered against the plan). See `AIRouter`.
+    enum Backend {
+        case byok(CloudAIConfig)
+        /// `includeReceiptItems` is false on Plus — the contract forbids
+        /// requesting line items for Plus receipts.
+        case tulaAI(includeReceiptItems: Bool)
+    }
+
     // MARK: - Text / Voice Parse
 
     static func parse(_ input: String,
@@ -29,13 +38,14 @@ enum CloudAIParser {
                       accounts: [AccountEntry] = [],
                       isVoice: Bool = false,
                       contextBlock: String = "",
-                      config: CloudAIConfig? = nil) async -> SmartParseResult? {
-        let cfg = config ?? CloudAIConfig.load()
-        guard !cfg.apiKey.isEmpty else {
+                      config: CloudAIConfig? = nil,
+                      backend: Backend? = nil) async -> SmartParseResult? {
+        let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
+        if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty {
             aiLog.error("parse: API key is empty, model=\(cfg.model)")
             return nil
         }
-        aiLog.info("parse: starting, voice=\(isVoice), model=\(cfg.model), input=\(input.prefix(80))")
+        aiLog.info("parse: starting, voice=\(isVoice), input=\(input.prefix(80))")
 
         let categoryList = CategoryHint.formatList(
             categories.map { (name: $0.name, iconKey: $0.iconKey) }
@@ -255,11 +265,23 @@ enum CloudAIParser {
 
         let normalizedInput = SmartExpenseParser.normalizeIndianNumbers(in: input)
 
-        guard let json = await callChatCompletions(
-            config: cfg,
-            systemPrompt: systemPrompt,
-            userMessage: normalizedInput
-        ) else { return nil }
+        let response: [String: Any]?
+        switch resolved {
+        case .byok(let cfg):
+            response = await callChatCompletions(
+                config: cfg,
+                systemPrompt: systemPrompt,
+                userMessage: normalizedInput
+            )
+        case .tulaAI:
+            response = await callTulaAI(
+                task: isVoice ? .parseVoice : .parseText,
+                system: systemPrompt,
+                user: normalizedInput,
+                geminiSchema: expenseSchema
+            )
+        }
+        guard let json = response else { return nil }
 
         let amount = json["amount"] as? Double ?? 0
         let merchant = json["merchant"] as? String
@@ -288,11 +310,12 @@ enum CloudAIParser {
         categories: [CategoryEntry],
         accounts: [AccountEntry] = [],
         contextBlock: String = "",
-        config: CloudAIConfig? = nil
+        config: CloudAIConfig? = nil,
+        backend: Backend? = nil
     ) async -> [SmartParseResult]? {
-        let cfg = config ?? CloudAIConfig.load()
-        guard !cfg.apiKey.isEmpty else { return nil }
-        aiLog.info("parseVoiceMulti: starting, model=\(cfg.model), input=\(input.prefix(80))")
+        let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
+        if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty { return nil }
+        aiLog.info("parseVoiceMulti: starting, input=\(input.prefix(80))")
 
         let categoryList = CategoryHint.formatList(
             categories.map { (name: $0.name, iconKey: $0.iconKey) }
@@ -340,16 +363,25 @@ enum CloudAIParser {
 
         let normalizedInput = SmartExpenseParser.normalizeIndianNumbers(in: input)
 
-        // Route: Gemini native API (with structured schema) or OpenAI-compat.
+        // Route: Tula AI, Gemini native API (with structured schema), or
+        // OpenAI-compat.
         let json: [String: Any]?
-        if isGeminiConfig(cfg) {
+        switch resolved {
+        case .tulaAI:
+            json = await callTulaAI(
+                task: .parseVoice,
+                system: systemPrompt,
+                user: normalizedInput,
+                geminiSchema: multiExpenseSchema
+            )
+        case .byok(let cfg) where isGeminiConfig(cfg):
             json = await callGeminiNativeText(
                 config: cfg,
                 systemPrompt: systemPrompt,
                 userMessage: normalizedInput,
                 schema: multiExpenseSchema
             )
-        } else {
+        case .byok(let cfg):
             // OpenAI-compatible endpoint — relies on prompt instructions for JSON.
             guard let url = URL(string: cfg.endpoint) else { return nil }
             let body: [String: Any] = [
@@ -377,7 +409,7 @@ enum CloudAIParser {
               let expenses = json["expenses"] as? [[String: Any]],
               !expenses.isEmpty else { return nil }
 
-        return expenses.compactMap { dict in
+        let results: [SmartParseResult] = expenses.compactMap { dict in
             let amount = (dict["amount"] as? Double)
                 ?? (dict["amount"] as? Int).map(Double.init)
                 ?? 0
@@ -391,6 +423,11 @@ enum CloudAIParser {
                 date: dict["date"] as? String
             )
         }
+        // `callTulaAI` already counted one; count the rest of the batch.
+        if case .tulaAI = resolved {
+            AIUsageCounters.record(.parseVoice, count: results.count - 1)
+        }
+        return results
     }
 
     // MARK: - Receipt Text Parse
@@ -399,9 +436,10 @@ enum CloudAIParser {
                               categories: [CategoryEntry],
                               documentType: ReceiptStorage.DocumentType = .generic,
                               contextBlock: String = "",
-                              config: CloudAIConfig? = nil) async -> ReceiptSmartParseResult? {
-        let cfg = config ?? CloudAIConfig.load()
-        guard !cfg.apiKey.isEmpty else { return nil }
+                              config: CloudAIConfig? = nil,
+                              backend: Backend? = nil) async -> ReceiptSmartParseResult? {
+        let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
+        if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty { return nil }
 
         let systemPrompt = buildReceiptSystemPrompt(
             categories: categories,
@@ -410,14 +448,22 @@ enum CloudAIParser {
         )
 
         let json: [String: Any]?
-        if isGeminiConfig(cfg) {
+        switch resolved {
+        case .tulaAI(let includeItems):
+            json = await callTulaAI(
+                task: .receipt,
+                system: systemPrompt,
+                user: rawText,
+                geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema)
+            )
+        case .byok(let cfg) where isGeminiConfig(cfg):
             json = await callGeminiNativeText(
                 config: cfg,
                 systemPrompt: systemPrompt,
                 userMessage: rawText,
                 schema: receiptSchema
             )
-        } else {
+        case .byok(let cfg):
             json = await callChatCompletions(
                 config: cfg,
                 systemPrompt: systemPrompt,
@@ -435,15 +481,16 @@ enum CloudAIParser {
                                    categories: [CategoryEntry],
                                    contextBlock: String = "",
                                    config: CloudAIConfig? = nil,
-                                   skipResize: Bool = false) async -> ReceiptSmartParseResult? {
+                                   skipResize: Bool = false,
+                                   backend: Backend? = nil) async -> ReceiptSmartParseResult? {
         let parseStart = Date()
-        let cfg = config ?? CloudAIConfig.load()
-        guard !cfg.apiKey.isEmpty else {
+        let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
+        if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty {
             aiLog.error("parseReceiptImage: API key is empty")
             await MainActor.run { lastParseError = "AI provider not configured. Add your API key in Settings." }
             return nil
         }
-        aiLog.info("parseReceiptImage: starting, model=\(cfg.model), imageSize=\(imageData.count / 1024)KB, contextLen=\(contextBlock.count)")
+        aiLog.info("parseReceiptImage: starting, imageSize=\(imageData.count / 1024)KB, contextLen=\(contextBlock.count)")
 
         // skipResize = true → caller already produced an optimised JPEG
         // (ShareSession.prepareImageForGemini). Skip the re-encode to prevent
@@ -469,27 +516,41 @@ enum CloudAIParser {
         let b64Ms = Int(Date().timeIntervalSince(b64Start) * 1000)
         aiLog.info("parseReceiptImage: base64 built, time=\(b64Ms)ms")
 
-        let systemPrompt: String
-        if isGeminiConfig(cfg) {
-            systemPrompt = buildGeminiImagePrompt(categories: categories, contextBlock: contextBlock)
-        } else {
-            systemPrompt = buildReceiptSystemPrompt(
-                categories: categories,
-                documentType: .generic,
-                contextBlock: contextBlock,
-                isImage: true
-            )
-        }
-
         await MainActor.run { lastParseError = nil }
 
         let requestStart = Date()
-        guard let json = await callImageChatCompletions(
-            config: cfg,
-            systemPrompt: systemPrompt,
-            imageBase64: base64Image,
-            mimeType: mimeType
-        ) else {
+        let response: [String: Any]?
+        switch resolved {
+        case .tulaAI(let includeItems):
+            // Tula AI is Gemini server-side, so it gets the Gemini prompt.
+            response = await callTulaAI(
+                task: .receipt,
+                system: buildGeminiImagePrompt(categories: categories, contextBlock: contextBlock),
+                user: Self.imageUserMessage,
+                geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema),
+                imageBase64: base64Image,
+                mimeType: mimeType
+            )
+        case .byok(let cfg):
+            let systemPrompt: String
+            if isGeminiConfig(cfg) {
+                systemPrompt = buildGeminiImagePrompt(categories: categories, contextBlock: contextBlock)
+            } else {
+                systemPrompt = buildReceiptSystemPrompt(
+                    categories: categories,
+                    documentType: .generic,
+                    contextBlock: contextBlock,
+                    isImage: true
+                )
+            }
+            response = await callImageChatCompletions(
+                config: cfg,
+                systemPrompt: systemPrompt,
+                imageBase64: base64Image,
+                mimeType: mimeType
+            )
+        }
+        guard let json = response else {
             let totalMs = Int(Date().timeIntervalSince(parseStart) * 1000)
             aiLog.error("parseReceiptImage: failed, total=\(totalMs)ms")
             if await MainActor.run(body: { lastParseError }) == nil {
@@ -761,6 +822,65 @@ enum CloudAIParser {
 
         RESPOND WITH ONLY THE JSON OBJECT. NOTHING ELSE.
         """
+    }
+
+    // MARK: - Tula AI (`ai` callable)
+
+    /// Sends one request through the installed Tula AI transport. Quota
+    /// exhaustion is remembered for the month and reported once so the
+    /// caller's route chain falls through to BYOK / on-device parsing.
+    private static func callTulaAI(
+        task: TulaAITask,
+        system: String,
+        user: String,
+        geminiSchema: [String: Any],
+        imageBase64: String? = nil,
+        mimeType: String? = nil
+    ) async -> [String: Any]? {
+        guard let transport = TulaAIBridge.transport else { return nil }
+        let schema = TulaAISchema.jsonSchema(fromGemini: geminiSchema)
+        let request = TulaAIRequest(
+            task: task,
+            system: system,
+            user: user,
+            schemaJSON: try? JSONSerialization.data(withJSONObject: schema),
+            imageBase64: imageBase64,
+            imageMime: mimeType,
+            maxOutputTokens: task == .receipt ? 2048 : 1024
+        ).clamped()
+        guard request.imageByteEstimate <= TulaAIRequest.maxImageBytes else {
+            aiLog.error("[TulaAI] image exceeds the 4 MB limit")
+            return nil
+        }
+        // `receipt` needs an image of a supported type (CONTRACT.md v1.2).
+        if task == .receipt {
+            guard let mime = request.imageMime, request.imageBase64 != nil,
+                  TulaAIRequest.allowedImageMimes.contains(mime) else {
+                aiLog.error("[TulaAI] receipt requires a jpeg/png/webp/heic image")
+                return nil
+            }
+        }
+        do {
+            let response = try await transport.send(request)
+            if let usage = response.usage {
+                TulaAIBridge.onUsage?(usage)
+            }
+            guard let json = TulaAISchema.parseModelJSON(response.text) else {
+                aiLog.error("[TulaAI] \(task.rawValue): model output was not JSON")
+                return nil
+            }
+            AIUsageCounters.record(task)
+            return json
+        } catch let error as TulaAIError {
+            if error == .quotaExhausted, TulaAIQuota.markExhausted(task.quotaBucket) {
+                TulaAIBridge.onQuotaExhausted?(task)
+            }
+            aiLog.warning("[TulaAI] \(task.rawValue) failed: \(String(describing: error))")
+            return nil
+        } catch {
+            aiLog.warning("[TulaAI] \(task.rawValue) failed: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     // MARK: - Response Decoding

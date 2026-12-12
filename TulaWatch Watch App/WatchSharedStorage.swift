@@ -12,7 +12,7 @@ import WidgetKit
 //   ☑ TulaWatch Watch App
 //   ☑ TulaWatchComplicationExtension
 //
-// Both targets must also carry the `group.com.app.Tula` App Group
+// Both targets must also carry the `group.com.app.tula_native` App Group
 // entitlement, or `UserDefaults(suiteName:)` silently returns a private
 // store and the complication never sees data.
 
@@ -20,7 +20,7 @@ nonisolated enum WatchSharedStorage {
 
     /// Same identifier as the iPhone side so there's one string to keep
     /// in sync across the project.
-    static let appGroupID = "group.com.app.Tula"
+    static let appGroupID = "group.com.app.tula_native"
 
     private static let snapshotKey = "watch.snapshot.v1"
 

@@ -30,6 +30,9 @@ struct CardsCarousel: View {
     /// supply the new handlers immediately.
     var onEdit: (Account) -> Void = { _ in }
     var onArchive: (Account) -> Void = { _ in }
+    /// Called with the centred card's ID each time the carousel comes to
+    /// rest.
+    var onSettle: (UUID?) -> Void = { _ in }
     /// The currently centered card. Updated by the system as the user
     /// swipes; can also be set programmatically to scroll to a card.
     @Binding var activeID: UUID?
@@ -78,7 +81,10 @@ struct CardsCarousel: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: interCardSpacing) {
                 ForEach(accounts, id: \.id) { account in
-                    AccountCardView(account: account)
+                    AccountCardView(
+                        account: account,
+                        isActive: account.id == (activeID ?? accounts.first?.id)
+                    )
                         // ISO width (85.6 × 54 mm) unless the screen is too
                         // narrow; margins below centre it exactly.
                         .frame(width: cardWidth, height: cardHeight)
@@ -122,6 +128,9 @@ struct CardsCarousel: View {
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $activeID, anchor: .center)
+        .onScrollPhaseChange { _, newPhase in
+            if newPhase == .idle { onSettle(activeID) }
+        }
         .contentMargins(.horizontal, edgeInset, for: .scrollContent)
         // Let card drop shadows render outside the carousel's vertical
         // bounds — otherwise the bottom shadow gets clipped at the frame
@@ -154,27 +163,30 @@ struct CardsCarousel: View {
 // MARK: - Real-World Card View
 
 /// Designed to read as a physical payment card, ISO proportions
-/// (85.6 × 54 mm), laid out the way real cards are printed:
+/// (85.6 × 54 mm):
 ///
 ///     ┌──────────────────────────────────┐
 ///     │ HDFC Regalia              )))    │  issuer · contactless
-///     │ CREDIT                           │
-///     │ ▣ chip                           │  EMV chip (credit cards)
+///     │ CREDIT                    तुला   │  type · watermark
 ///     │                                  │
-///     │ ₹12,340                          │  amount owed / balance
-///     │ OUTSTANDING · ₹1L LIMIT          │
-///     │ •••• 4321                 ◔ 42%  │  last 4 · utilisation ring
+///     │ ₹12,340                          │  balance / amount owed
+///     │ OUTSTANDING                      │
+///     │ •••• 4321          ◔ 42% of ₹1L  │  last 4 · utilisation
 ///     └──────────────────────────────────┘
 ///
 /// Surface, bottom up: the account colour (deepened by `cardified()`),
-/// corner shading, a top-left light source, a specular sheen that sweeps
-/// across with device tilt, and a bevelled rim light. The whole card also
-/// tilts a few degrees with the phone, as Apple Wallet does. Motion
-/// effects are off with Reduce Motion.
+/// corner shading and a bevelled rim light. At rest the face is matte.
+/// Only the centred card (`isActive`) tilts with the phone, and a faint
+/// highlight crosses it while it tilts, as on Apple Wallet; the rest stay
+/// still so off-centre cards cost nothing per motion tick. Motion effects
+/// are off with Reduce Motion.
 struct AccountCardView: View {
     let account: Account
+    var isActive: Bool = true
     @PrimaryCurrency private var currencyCode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motionEnabled: Bool { isActive && !reduceMotion }
 
     private let cornerRadius: CGFloat = 20
 
@@ -194,29 +206,11 @@ struct AccountCardView: View {
         }
     }
 
-    /// For bank accounts the card surfaces this month's spend instead of the
-    /// all-time net flow — that's the number users actually care about when
-    /// glancing at a bank card. Other account types keep their existing
-    /// display semantics (outstanding, on hand, balance, etc.).
-    private var monthSpend: Double {
-        let cal = Calendar.current
-        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start else { return 0 }
-        let expenseTotal = account.expenses
-            .filter { $0.date >= monthStart }
-            .reduce(0) { $0 + $1.amount }
-        let outgoing = account.outgoingTransfers
-            .filter { $0.date >= monthStart }
-            .reduce(0) { $0 + $1.amount }
-        return expenseTotal + outgoing
-    }
-
-    private var cardAmount: Double {
-        account.kind == .bank ? monthSpend : account.displayAmount
-    }
-
-    private var cardLabel: String {
-        account.kind == .bank ? "Spent this month" : account.displayLabel
-    }
+    /// Every kind shows its balance (or amount owed) here, so the hero
+    /// number means the same thing on each card. Month spend lives in the
+    /// panel below the carousel.
+    private var cardAmount: Double { account.displayAmount }
+    private var cardLabel: String { account.displayLabel }
 
     private var limit: Double? {
         guard isCredit, let limit = account.creditLimit, limit > 0 else { return nil }
@@ -239,9 +233,7 @@ struct AccountCardView: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         ZStack {
             cardSurface
-            // Tula's own card mark: an embossed, holographic "तुला" that
-            // catches the light as the phone tilts.
-            TulaHoloMark(animated: !reduceMotion)
+            TulaWatermark()
             cardContent
         }
         .clipShape(shape)
@@ -257,7 +249,7 @@ struct AccountCardView: View {
                 lineWidth: 1
             )
         }
-        .modifier(CardMotionTilt(enabled: !reduceMotion))
+        .modifier(CardMotionTilt(enabled: motionEnabled))
         // Coloured bloom for atmosphere, plus a tight contact shadow for
         // the sense of a physical object resting above the page.
         .shadow(color: color.opacity(0.30), radius: 18, x: 0, y: 12)
@@ -293,20 +285,10 @@ struct AccountCardView: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-
-            // Top-left light source.
-            RadialGradient(
-                colors: [.white.opacity(0.24), .clear],
-                center: UnitPoint(x: 0.12, y: 0.05),
-                startRadius: 0,
-                endRadius: 280
-            )
-
         }
-        // Specular sheen that sweeps across with the phone's tilt. No
-        // printed wave pattern underneath: the band passing over curved
-        // line-work is what read as cloth folds.
-        .overlay { CardSheen(animated: !reduceMotion) }
+        // No painted highlight: a fixed glossy patch reads as cheap
+        // plastic. Light shows only as a response to tilt.
+        .overlay { CardSheen(animated: motionEnabled) }
         .accessibilityHidden(true)
     }
 
@@ -315,10 +297,6 @@ struct AccountCardView: View {
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             topRow
-            if isCredit {
-                EMVChip()
-                    .padding(.top, Spacing.sm)
-            }
             Spacer(minLength: Spacing.xs)
             amountBlock
             bottomRow
@@ -363,19 +341,13 @@ struct AccountCardView: View {
                 .contentTransition(.numericText(value: cardAmount))
                 .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: cardAmount)
 
-            Group {
-                if let limit {
-                    Text("\(cardLabel) · \(Currency.compact(limit, code: currencyCode)) limit")
-                } else {
-                    Text(cardLabel)
-                }
-            }
-            .textCase(.uppercase)
-            .font(.caption2.weight(.bold))
-            .tracking(1.2)
-            .foregroundStyle(.white.opacity(0.85))
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            Text(cardLabel)
+                .textCase(.uppercase)
+                .font(.caption2.weight(.bold))
+                .tracking(1.2)
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 
@@ -397,8 +369,11 @@ struct AccountCardView: View {
                 .shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5)
             }
             Spacer(minLength: 0)
-            if let utilization {
-                UtilizationRing(fraction: utilization)
+            if let utilization, let limit {
+                UtilizationPill(
+                    fraction: utilization,
+                    limitText: Currency.compact(limit, code: currencyCode)
+                )
             }
         }
     }
@@ -406,10 +381,11 @@ struct AccountCardView: View {
 
 // MARK: - Card parts
 
-/// Small ring + percentage for credit utilisation. Turns amber past 50%
+/// Ring + "42% of ₹3L" for credit utilisation. Turns amber past 50%
 /// and red past 70% — the bands lenders and credit scores care about.
-private struct UtilizationRing: View {
+private struct UtilizationPill: View {
     let fraction: Double
+    let limitText: String
     @ScaledMetric(relativeTo: .caption2) private var side: CGFloat = 18
 
     private var tint: Color {
@@ -430,10 +406,12 @@ private struct UtilizationRing: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: side, height: side)
-            Text("\(Int((fraction * 100).rounded()))%")
+            Text("\(Int((fraction * 100).rounded()))% of \(limitText)")
                 .font(.caption.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
+                .lineLimit(1)
+                .fixedSize()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -441,182 +419,48 @@ private struct UtilizationRing: View {
     }
 }
 
-/// EMV contact chip: a gold plate with the classic six-pad layout drawn
-/// as engraved lines, and a soft inner highlight so it reads as metal.
-private struct EMVChip: View {
-    @ScaledMetric(relativeTo: .headline) private var width: CGFloat = 38
-
+/// Tula's mark as a faint, static watermark in the card's open right-hand
+/// area. Decorative, so it stays out of the way of the figures.
+private struct TulaWatermark: View {
     var body: some View {
-        let height = width * 0.76
-        let plate = RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
-        plate
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.98, green: 0.88, blue: 0.58),
-                        Color(red: 0.86, green: 0.70, blue: 0.36),
-                        Color(red: 0.72, green: 0.56, blue: 0.26),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .overlay {
-                // Contact pad engraving.
-                Canvas { ctx, size in
-                    let w = size.width, h = size.height
-                    var p = Path()
-                    // Two horizontal splits across the outer columns.
-                    for y in [h / 3, 2 * h / 3] {
-                        p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: w * 0.34, y: y))
-                        p.move(to: CGPoint(x: w * 0.66, y: y)); p.addLine(to: CGPoint(x: w, y: y))
-                    }
-                    // Centre pad outline.
-                    p.addRoundedRect(
-                        in: CGRect(x: w * 0.34, y: h * 0.18, width: w * 0.32, height: h * 0.64),
-                        cornerSize: CGSize(width: 2, height: 2)
-                    )
-                    // Vertical splits.
-                    p.move(to: CGPoint(x: w * 0.34, y: 0)); p.addLine(to: CGPoint(x: w * 0.34, y: h * 0.18))
-                    p.move(to: CGPoint(x: w * 0.34, y: h * 0.82)); p.addLine(to: CGPoint(x: w * 0.34, y: h))
-                    p.move(to: CGPoint(x: w * 0.66, y: 0)); p.addLine(to: CGPoint(x: w * 0.66, y: h * 0.18))
-                    p.move(to: CGPoint(x: w * 0.66, y: h * 0.82)); p.addLine(to: CGPoint(x: w * 0.66, y: h))
-                    ctx.stroke(p, with: .color(Color(red: 0.45, green: 0.33, blue: 0.12).opacity(0.55)), lineWidth: 0.8)
-                }
-                .clipShape(plate)
-            }
-            .overlay {
-                plate.strokeBorder(.white.opacity(0.45), lineWidth: 0.5)
-            }
-            .frame(width: width, height: height)
-            .shadow(color: .black.opacity(0.30), radius: 1.5, y: 1)
+        Text("तुला")
+            .font(.system(size: 40, weight: .bold))
+            .foregroundStyle(.white.opacity(0.10))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            .padding(.trailing, Spacing.lg)
+            .offset(y: -14)
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
 
-/// Tula's signature card element: the "तुला" mark (a balance scale, the
-/// app's name) embossed into the card face with a hologram foil inside it
-/// — the Tula equivalent of the security hologram on a real card.
-///
-/// - **Emboss.** Only edges are drawn: a lit copy and a shadow copy of the
-///   glyph a point apart, with the glyph itself punched out of them, so
-///   just a thin bright rim and a thin dark rim remain —
-///   the letters look pressed into the material, not printed on it. The
-///   rims swap sides as the light swings with the tilt.
-/// - **Foil.** Narrow repeating rainbow bands inside the letters — a
-///   diffraction pattern. A hint at rest; as the phone tilts the bands
-///   slide through the letters, swing direction and brighten (capped so
-///   the material still shows through), as holograms do off-axis.
-///
-/// Sits in the card's open upper-right area, fully on the card, beneath
-/// the text.
-private struct TulaHoloMark: View {
-    let animated: Bool
-    private var motion: MotionManager { MotionManager.shared }
-
-    /// Saturated spectrum repeated many times across the (long) gradient,
-    /// so the foil shows several narrow bands instead of one wash.
-    private static let diffractionStops: [Gradient.Stop] = {
-        let spectrum: [Color] = [
-            Color(red: 1.00, green: 0.30, blue: 0.45),
-            Color(red: 1.00, green: 0.70, blue: 0.20),
-            Color(red: 0.55, green: 1.00, blue: 0.35),
-            Color(red: 0.20, green: 0.85, blue: 1.00),
-            Color(red: 0.55, green: 0.40, blue: 1.00),
-        ]
-        // ~1.5 spectrum cycles across the glyph width (span is 8×).
-        let cycles = 12
-        let count = spectrum.count * cycles
-        return (0...count).map { i in
-            Gradient.Stop(
-                color: spectrum[i % spectrum.count],
-                location: Double(i) / Double(count)
-            )
-        }
-    }()
-
-    var body: some View {
-        let roll = animated ? max(-1, min(1, motion.rollDelta * 8)) : 0
-        let pitch = animated ? max(-1, min(1, motion.pitchDelta * 8)) : 0
-        // How far from rest, 0…1 — drives the foil's flash.
-        let angle = min(1, sqrt(roll * roll + pitch * pitch))
-        // Light direction: top-left at rest, swinging with the tilt.
-        // Normalised so the rims keep the same 1pt width at any tilt.
-        let rawX = -0.7 + roll * 1.6, rawY = -0.7 + pitch * 1.6
-        let len = max(0.001, sqrt(rawX * rawX + rawY * rawY))
-        let lx = rawX / len, ly = rawY / len
-
-        GeometryReader { geo in
-            let glyph = Text("तुला")
-                .font(.system(size: geo.size.height * 0.36, weight: .bold))
-
-            // Diffraction foil: the rainbow repeats in narrow bands, and
-            // tilting slides the bands through the letters (phase) and
-            // swings their direction — the way a real hologram shifts.
-            let phase = roll * 0.9 + pitch * 0.5
-            let bandAngle = Angle.degrees(-35 + roll * 40)
-            let dx = cos(bandAngle.radians), dy = sin(bandAngle.radians)
-            // The gradient spans 8× the glyph so sliding it never runs
-            // past an end (which would clamp to one flat colour).
-            let foil = LinearGradient(
-                stops: Self.diffractionStops,
-                startPoint: UnitPoint(x: 0.5 - dx * 4 + phase, y: 0.5 - dy * 4),
-                endPoint: UnitPoint(x: 0.5 + dx * 4 + phase, y: 0.5 + dy * 4)
-            )
-
-            ZStack {
-                foil
-                    .mask(glyph)
-                    // Faint even at rest so the mark has a hint of foil;
-                    // never above ~30% so the material shows through.
-                    // Overlay tints the card's own colour rather than
-                    // painting over it, so the material shows through.
-                    .opacity(0.12 + angle * 0.5)
-                    .blendMode(.overlay)
-
-                // Rims on top of the foil, so the letters stay pressed-in.
-                // The letter shape is punched out of the two offset
-                // copies, so the real card surface shows through.
-                ZStack {
-                    glyph.foregroundStyle(.white.opacity(0.24))
-                        .offset(x: lx, y: ly)
-                    glyph.foregroundStyle(.black.opacity(0.32))
-                        .offset(x: -lx, y: -ly)
-                    glyph.blendMode(.destinationOut)
-                }
-                .compositingGroup()
-            }
-            .fixedSize()
-            .position(x: geo.size.width * 0.70, y: geo.size.height * 0.36)
-        }
-        .clipped()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Diagonal specular band. With motion on, it slides across the card as
-/// the phone rolls, like light catching laminate. Reads motion itself so
-/// only this layer updates at 30 Hz, not the card's content.
+/// Diagonal highlight that exists only while the phone is tilting: it
+/// fades in with the roll and slides across the card, then fades out as
+/// the phone comes to rest. Reads motion itself so only this layer
+/// updates at 30 Hz, not the card's content.
 private struct CardSheen: View {
     let animated: Bool
     private var motion: MotionManager { MotionManager.shared }
 
     var body: some View {
-        // A ±0.15 roll change sweeps the band most of the way across.
-        let shift = animated ? max(-0.45, min(0.45, motion.rollDelta * 3)) : 0
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: max(0, 0.30 + shift)),
-                .init(color: .white.opacity(0.16), location: min(1, max(0, 0.48 + shift))),
-                .init(color: .white.opacity(0.04), location: min(1, max(0, 0.56 + shift))),
-                .init(color: .clear, location: min(1, 0.72 + shift)),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .blendMode(.plusLighter)
-        .allowsHitTesting(false)
+        if animated {
+            // A ±0.15 roll change sweeps the band most of the way across.
+            let shift = max(-0.45, min(0.45, motion.rollDelta * 3))
+            let strength = min(1, abs(motion.rollDelta) * 8)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: max(0, 0.30 + shift)),
+                    .init(color: .white.opacity(0.10), location: min(1, max(0, 0.48 + shift))),
+                    .init(color: .white.opacity(0.03), location: min(1, max(0, 0.56 + shift))),
+                    .init(color: .clear, location: min(1, 0.72 + shift)),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .opacity(Double(strength))
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -635,5 +479,7 @@ private struct CardMotionTilt: ViewModifier {
         content
             .rotation3DEffect(.degrees(roll), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
             .rotation3DEffect(.degrees(-pitch), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
+            // Ease back to flat when the card leaves the centre.
+            .animation(.smooth(duration: 0.25), value: enabled)
     }
 }

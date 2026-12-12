@@ -283,17 +283,26 @@ struct StatsView: View {
                 VStack(spacing: Spacing.lg) {
                     periodPicker
                     heroCard
-                    if hasAnySpend {
-                        insightGrid
-                        if period != .month { insightCalloutPill }
-                        if period != .month { chartCard }
-                        if period == .month { spendingCalendarCard }
-                        if period != .month && !weekdayData.isEmpty { weekdayChartCard }
-                        if !categoryBreakdown.isEmpty { categoryBreakdownCard }
-                        if !topMerchants.isEmpty { topMerchantsCard }
-                    } else {
-                        emptyState
+                    // Free keeps the current + previous 2 months; older
+                    // periods are a blurred preview with an upgrade card.
+                    VStack(spacing: Spacing.lg) {
+                        if hasAnySpend {
+                            insightGrid
+                            if period != .month { insightCalloutPill }
+                            if period != .month { chartCard }
+                            if period == .month { spendingCalendarCard }
+                            if period != .month && !weekdayData.isEmpty { weekdayChartCard }
+                            if !categoryBreakdown.isEmpty { categoryBreakdownCard }
+                            if !topMerchants.isEmpty { topMerchantsCard }
+                        } else {
+                            emptyState
+                        }
                     }
+                    .planPreviewLock(
+                        EntitlementsStore.shared.statsAccess(periodStart: currentRange.start),
+                        title: "See your full history with Plus",
+                        message: "Free shows this month and the two before it. Your older data is safe — Plus unlocks every month."
+                    )
                 }
                 .adaptiveContentWidth(compactPadding: Spacing.md)
                 .padding(.top, Spacing.md)
@@ -312,6 +321,15 @@ struct StatsView: View {
                 .ignoresSafeArea()
             }
             .navigationTitle("Stats")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        MonthlyReportsListView()
+                    } label: {
+                        Label("Reports", systemImage: "calendar.badge.checkmark")
+                    }
+                }
+            }
             // Stats is a data-dense screen — the large-title bar (iOS 26
             // makes this ~100pt tall) eats real estate the period picker
             // and hero card should own. Inline keeps "Stats" visible as

@@ -154,6 +154,11 @@ struct ShareRootView: View {
                     if case .image(let image) = session.content {
                         receiptPreview(image)
                     }
+                    Label(SensitiveDataCopy.message, systemImage: "lock.shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
