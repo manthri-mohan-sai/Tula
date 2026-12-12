@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import VisionKit
 
 /// SwiftUI wrapper for receipt photo capture/selection. Routes to the
 /// camera or the PhotosUI picker based on the `source` parameter.
@@ -32,10 +33,15 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         switch source {
         case .camera:
-            // UIImagePickerController is the only way to get the system
-            // camera UI. PHPicker is library-only. Camera availability
-            // check is for the rare case (simulator, restricted devices)
-            // where the camera isn't reachable — we fall back to library.
+            // Document scanner first: edge detection, auto-capture and a
+            // flattened, cropped page — better input for OCR and Tula AI.
+            if VNDocumentCameraViewController.isSupported {
+                let scanner = VNDocumentCameraViewController()
+                scanner.delegate = context.coordinator
+                return scanner
+            }
+            // Plain camera where the scanner isn't supported; library when
+            // there's no camera at all (simulator, restricted devices).
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 let picker = UIImagePickerController()
                 picker.sourceType = .camera
@@ -79,7 +85,8 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     // The complexity lives here so the rest of the view tree doesn't have
     // to think about delegate methods or NSItemProvider gymnastics.
 
-    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate, PHPickerViewControllerDelegate {
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate,
+                             PHPickerViewControllerDelegate, VNDocumentCameraViewControllerDelegate {
         let onPick: (UIImage?) -> Void
 
         init(onPick: @escaping (UIImage?) -> Void) {
@@ -93,6 +100,25 @@ struct ReceiptPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onPick(nil)
+        }
+
+        // MARK: VNDocumentCameraViewController (scanner path)
+        //
+        // A long receipt can be scanned as several pages; only the first is
+        // used for now.
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController,
+                                          didFinishWith scan: VNDocumentCameraScan) {
+            onPick(scan.pageCount > 0 ? scan.imageOfPage(at: 0) : nil)
+        }
+
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+            onPick(nil)
+        }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController,
+                                          didFailWithError error: Error) {
             onPick(nil)
         }
 
