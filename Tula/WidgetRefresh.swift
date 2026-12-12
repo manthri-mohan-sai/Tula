@@ -48,6 +48,10 @@ enum WidgetRefresh {
             predicate: #Predicate { $0.date >= monthStart }
         )
         let monthExpenses = (try? context.fetch(monthExpenseFetch)) ?? []
+        // Private and vault spend stays in every total but is never named:
+        // budgets on private categories are left out and the category
+        // breakdown shows it as one "Private" slice.
+        let scope = PrivacyScope.make(in: context)
         let monthTotal = monthExpenses.reduce(0) { $0 + $1.amount }
         let todayTotal = monthExpenses
             .filter { $0.date >= dayStart }
@@ -57,7 +61,7 @@ enum WidgetRefresh {
         let budgetFetch = FetchDescriptor<Budget>(
             predicate: #Predicate { $0.isActive == true }
         )
-        let allBudgets = (try? context.fetch(budgetFetch)) ?? []
+        let allBudgets = ((try? context.fetch(budgetFetch)) ?? []).filter { !scope.isPrivate($0) }
 
         // Mirror BudgetsView: separate Overall from Category budgets.
         let overallBudget   = allBudgets.first { $0.category == nil }
@@ -109,7 +113,12 @@ enum WidgetRefresh {
         // Category breakdown — group this month's expenses by category.
         let categoryBreakdown: [WidgetSnapshot.CategorySpend] = {
             var totals: [UUID: (category: (name: String, colorHex: String, iconKey: String), amount: Double)] = [:]
+            var privateTotal = 0.0
             for expense in monthExpenses {
+                if scope.isPrivate(expense) {
+                    privateTotal += expense.amount
+                    continue
+                }
                 guard let cat = expense.category else { continue }
                 let key = cat.id
                 if var existing = totals[key] {
@@ -121,6 +130,13 @@ enum WidgetRefresh {
                         amount: expense.amount
                     )
                 }
+            }
+            if privateTotal > 0 {
+                totals[PrivateAggregate.sliceID] = (
+                    category: (name: PrivateAggregate.label, colorHex: PrivateAggregate.colorHex,
+                               iconKey: PrivateAggregate.iconKey),
+                    amount: privateTotal
+                )
             }
             return totals
                 .map { key, val in

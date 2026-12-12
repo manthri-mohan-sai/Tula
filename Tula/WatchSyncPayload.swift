@@ -54,6 +54,13 @@ nonisolated struct WatchSnapshot: Codable, Equatable {
     /// omit it and the watch falls back to Saffron.
     var accentHex: String? = nil
 
+    /// The iPhone's Hide numbers setting. Optional for wire compatibility.
+    var hideNumbers: Bool? = nil
+
+    /// Spend that can't be itemised on the watch (private expenses and the
+    /// vault). Already included in the totals; never listed.
+    var privateTodayTotal: Double? = nil
+
     struct Entry: Codable, Equatable, Identifiable {
         var id: UUID
         var amount: Double

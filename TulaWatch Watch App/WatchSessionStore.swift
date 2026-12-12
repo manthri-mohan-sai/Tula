@@ -258,6 +258,9 @@ final class WatchSessionStore: NSObject {
         // Ignore stale contexts that can arrive out of order after a reply.
         guard incoming.generatedAt >= snapshot.generatedAt else { return }
         snapshot = incoming
+        // Hide numbers is read by `Currency` on the watch and complication
+        // from the watch's App Group; set it before the reload below.
+        PrivacyDisplay.shared.hideNumbers = incoming.hideNumbers ?? false
         // Persists for the next cold launch and reloads the complication.
         WatchSharedStorage.write(incoming)
         let processed = Set(incoming.processedRequestIDs)

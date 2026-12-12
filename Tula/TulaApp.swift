@@ -290,8 +290,11 @@ nonisolated func buildUpcomingRecurrings(in context: ModelContext) -> [WidgetSna
         predicate: #Predicate { $0.isPaused == false }
     )
     let rules = (try? context.fetch(rulesFetch)) ?? []
+    let scope = PrivacyScope.make(in: context)
     let upcoming = rules.compactMap { rule -> WidgetSnapshot.UpcomingRecurring? in
         guard rule.kind == .expense else { return nil }
+        // The widget can't unlock, so private bills never appear there.
+        guard !scope.isPrivate(rule) else { return nil }
         // Zero-amount rules are hidden from the widget too — a "₹0 ·
         // overdue" row is noise, not a reminder.
         guard rule.amount > 0 else { return nil }

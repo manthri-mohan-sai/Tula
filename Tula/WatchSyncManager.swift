@@ -116,7 +116,11 @@ final class WatchSyncManager: NSObject {
 
         let todayExpenses = expenses.filter { $0.date >= dayStart }
         let todayTotal = todayExpenses.reduce(0) { $0 + $1.amount }
-        let todayEntries = todayExpenses
+        // Private and vault spend counts in the totals above but is never
+        // itemised on the watch (no unlock there).
+        let scope = PrivacyScope.make(in: context)
+        let todaySplit = PrivacyFilter.split(todayExpenses, revealed: false) { scope.isPrivate($0) }
+        let todayEntries = todaySplit.visible
             .prefix(25)
             .map { expense in
                 WatchSnapshot.Entry(
@@ -137,6 +141,7 @@ final class WatchSyncManager: NSObject {
             sortBy: [SortDescriptor(\.sortOrder)]
         )
         let categories = ((try? context.fetch(categoryFetch)) ?? [])
+            .filter { !$0.isPrivate }
             .prefix(16)
             .map { WatchSnapshot.Chip(id: $0.id, name: $0.name, colorHex: $0.colorHex, iconKey: $0.iconKey) }
 
@@ -144,7 +149,7 @@ final class WatchSyncManager: NSObject {
             predicate: #Predicate { $0.isArchived == false },
             sortBy: [SortDescriptor(\.sortOrder)]
         )
-        let activeAccounts = (try? context.fetch(accountFetch)) ?? []
+        let activeAccounts = ((try? context.fetch(accountFetch)) ?? []).filter { !$0.isVault }
         let accounts = activeAccounts
             .map { WatchSnapshot.Chip(id: $0.id, name: $0.name, colorHex: $0.colorHex, iconKey: $0.iconKey) }
 
@@ -160,7 +165,9 @@ final class WatchSyncManager: NSObject {
             accounts: accounts,
             defaultAccountID: resolveDefaultAccount(from: activeAccounts)?.id,
             processedRequestIDs: processedRequestIDs,
-            generatedAt: now
+            generatedAt: now,
+            hideNumbers: PrivacyDisplay.shared.hideNumbers,
+            privateTodayTotal: PrivacyFilter.aggregate(todaySplit.hidden, amount: \.amount).total
         )
     }
 
