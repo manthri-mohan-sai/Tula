@@ -45,23 +45,7 @@ nonisolated struct PINHash: Codable, Equatable, Sendable {
     }
 
     static func derive(pin: String, salt: Data, iterations: Int) -> Data? {
-        let password = Data(pin.utf8)
-        var derived = Data(count: keyLength)
-        let status = derived.withUnsafeMutableBytes { derivedBytes -> Int32 in
-            salt.withUnsafeBytes { saltBytes in
-                password.withUnsafeBytes { passwordBytes in
-                    CCKeyDerivationPBKDF(
-                        CCPBKDFAlgorithm(kCCPBKDF2),
-                        passwordBytes.baseAddress?.assumingMemoryBound(to: CChar.self), password.count,
-                        saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
-                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                        UInt32(iterations),
-                        derivedBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), keyLength
-                    )
-                }
-            }
-        }
-        return status == kCCSuccess ? derived : nil
+        KeyDerivation.pbkdf2SHA256(password: pin, salt: salt, iterations: iterations, keyLength: keyLength)
     }
 
     /// Compares every byte regardless of where the first mismatch is.
@@ -79,6 +63,31 @@ nonisolated struct PINHash: Codable, Equatable, Sendable {
             return SecRandomCopyBytes(kSecRandomDefault, count, base)
         }
         return status == errSecSuccess ? data : nil
+    }
+}
+
+// MARK: - Key derivation
+
+nonisolated enum KeyDerivation {
+    /// PBKDF2-HMAC-SHA256. Nil when CommonCrypto rejects the input.
+    static func pbkdf2SHA256(password: String, salt: Data, iterations: Int, keyLength: Int) -> Data? {
+        let passwordData = Data(password.utf8)
+        var derived = Data(count: keyLength)
+        let status = derived.withUnsafeMutableBytes { derivedBytes -> Int32 in
+            salt.withUnsafeBytes { saltBytes in
+                passwordData.withUnsafeBytes { passwordBytes in
+                    CCKeyDerivationPBKDF(
+                        CCPBKDFAlgorithm(kCCPBKDF2),
+                        passwordBytes.baseAddress?.assumingMemoryBound(to: CChar.self), passwordData.count,
+                        saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
+                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                        UInt32(iterations),
+                        derivedBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), keyLength
+                    )
+                }
+            }
+        }
+        return status == kCCSuccess ? derived : nil
     }
 }
 

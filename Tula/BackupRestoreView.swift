@@ -219,6 +219,13 @@ struct BackupRestoreView: View {
     private func runExport() {
         isExporting = true
         Task {
+            // A backup is a full, passphrase-encrypted copy (private items
+            // and the vault included, so a restore loses nothing); it still
+            // needs the same unlock as any export.
+            guard await PrivacySession.shared.requireUnlock(reason: "Unlock to create a backup") else {
+                isExporting = false
+                return
+            }
             // Yield so SwiftUI renders the loading overlay before blocking work.
             await Task.yield()
             do {

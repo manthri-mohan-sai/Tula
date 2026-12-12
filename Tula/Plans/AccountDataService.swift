@@ -89,7 +89,8 @@ nonisolated struct ExportManifest: Equatable, Sendable {
 
 enum AccountDataExporter {
     /// Builds the export and returns the ZIP's URL (in the temp directory).
-    static func export(context: ModelContext, currencyCode: String) async throws -> URL {
+    /// Private expenses and the vault are left out unless `includePrivate`.
+    static func export(context: ModelContext, currencyCode: String, includePrivate: Bool = false) async throws -> URL {
         let services = AppServices.shared
         var serverData: Data?
         if services.backend.isConfigured {
@@ -103,8 +104,10 @@ enum AccountDataExporter {
         try fm.createDirectory(at: root.appendingPathComponent("receipts/shared", isDirectory: true),
                                withIntermediateDirectories: true)
 
-        let expenses = (try? context.fetch(FetchDescriptor<Expense>(sortBy: [SortDescriptor(\.date, order: .reverse)]))) ?? []
-        let records = try? BackupManager.exportPlainJSON(from: context)
+        let scope = PrivacyScope.make(in: context)
+        let allExpenses = (try? context.fetch(FetchDescriptor<Expense>(sortBy: [SortDescriptor(\.date, order: .reverse)]))) ?? []
+        let expenses = ExportPrivacy.filter(allExpenses, includePrivate: includePrivate) { scope.isPrivate($0) }
+        let records = try? BackupManager.exportPlainJSON(from: context, excluding: includePrivate ? nil : scope)
         let receiptExpenses = expenses.filter { $0.receiptImageData != nil }
         let sharedDir = SharedStorage.receiptsDirectoryURL
         let sharedFiles = sharedDir.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) } ?? []

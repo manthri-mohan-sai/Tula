@@ -316,9 +316,11 @@ enum BackupManager {
 
     /// Unencrypted JSON of every record for "Export all my data". Receipt
     /// images are left out here — the account export writes them as files.
+    /// With `excluding`, private items and the vault are left out.
     @MainActor
-    static func exportPlainJSON(from context: ModelContext) throws -> Data {
-        let bundle = try buildBundle(from: context, includeAttachments: false)
+    static func exportPlainJSON(from context: ModelContext, excluding scope: PrivacyScope? = nil) throws -> Data {
+        var bundle = try buildBundle(from: context, includeAttachments: false)
+        if let scope { bundle = bundle.excludingPrivate(scope) }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

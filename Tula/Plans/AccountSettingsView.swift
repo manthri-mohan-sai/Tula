@@ -27,6 +27,8 @@ struct AccountSettingsView: View {
     @State private var infoMessage: String?
     @State private var copied = false
     @State private var exportedFile: ExportedFile?
+    @State private var showingExportPrivacyChoice = false
+    @State private var showingIncludePrivateConfirm = false
     @State private var showingSignOutConfirm = false
     @State private var showingDeleteConfirm = false
     @State private var showingCancelSubscriptionFirst = false
@@ -55,8 +57,20 @@ struct AccountSettingsView: View {
                 .tulaGlass(cornerRadius: CornerRadius.large)
             }
         }
+        .confirmationDialog("Private items", isPresented: $showingExportPrivacyChoice, titleVisibility: .visible) {
+            Button("Export without private items") { runExportAll(includePrivate: false) }
+            Button("Include private items…") { showingIncludePrivateConfirm = true }
+        } message: {
+            Text("Private expenses and the vault are left out unless you include them.")
+        }
+        .alert("Include private items?", isPresented: $showingIncludePrivateConfirm) {
+            Button("Include", role: .destructive) { runExportAll(includePrivate: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Private expenses and the vault will be in the export, readable by anyone who opens it.")
+        }
         .sheet(item: $exportedFile) { file in
-            ShareSheet(items: [file.url])
+            ShareSheet(items: file.urls)
         }
         .alert("Something went wrong", isPresented: Binding(
             get: { errorMessage != nil },
@@ -234,9 +248,25 @@ struct AccountSettingsView: View {
         }
     }
 
+    /// Every export asks for unlock; private items are opt-in (Pro).
     private func exportAll() {
+        Task {
+            let privacy = PrivacySession.shared
+            guard await privacy.requireUnlock(reason: "Unlock to export your data") else { return }
+            let expenses = (try? context.fetch(FetchDescriptor<Expense>())) ?? []
+            let hasPrivate = !privacy.scope.isEmpty || expenses.contains { privacy.isPrivate($0) }
+            if hasPrivate && PrivacyActions.canMarkPrivate {
+                showingExportPrivacyChoice = true
+            } else {
+                runExportAll(includePrivate: false)
+            }
+        }
+    }
+
+    private func runExportAll(includePrivate: Bool) {
         run("Preparing your export…") {
-            let url = try await AccountDataExporter.export(context: context, currencyCode: currencyCode)
+            let url = try await AccountDataExporter.export(context: context, currencyCode: currencyCode,
+                                                           includePrivate: includePrivate)
             exportedFile = ExportedFile(url: url)
         }
     }

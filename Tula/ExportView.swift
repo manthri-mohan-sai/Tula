@@ -17,6 +17,33 @@ struct ExportView: View {
     @State private var errorMessage: String?
     @State private var isExporting = false
     @State private var showingPaywall = false
+    @State private var proPaywallPlan: PlanTier = .plus
+
+    // Privacy: private items are left out unless included explicitly (Pro,
+    // confirmed, unlocked); any export can be sealed with a password.
+    @State private var includePrivate = false
+    @State private var showingIncludePrivateConfirm = false
+    @State private var encrypt = false
+    @State private var password = ""
+    @State private var passwordConfirm = ""
+    private let privacy = PrivacySession.shared
+
+    private var exportableExpenses: [Expense] {
+        ExportPrivacy.filter(allExpenses, includePrivate: includePrivate) { privacy.isPrivate($0) }
+    }
+
+    private var hasPrivateExpenses: Bool {
+        allExpenses.contains { privacy.isPrivate($0) }
+    }
+
+    private var passwordProblem: String? {
+        guard encrypt else { return nil }
+        if password.count < EncryptedExport.minimumPasswordLength {
+            return "Use at least \(EncryptedExport.minimumPasswordLength) characters."
+        }
+        if password != passwordConfirm { return "Passwords don't match." }
+        return nil
+    }
 
     /// PDF reports are Plus; CSV export is free on every plan.
     private var pdfLocked: Bool {
@@ -28,7 +55,7 @@ struct ExportView: View {
     /// button if the result would be empty).
     private var matchCount: Int {
         let window = selectedRange.interval()
-        return allExpenses.filter { $0.date >= window.start && $0.date < window.end }.count
+        return exportableExpenses.filter { $0.date >= window.start && $0.date < window.end }.count
     }
 
     var body: some View {
@@ -60,6 +87,8 @@ struct ExportView: View {
                     .labelsHidden()
                 }
 
+                privacySection
+
                 Section {
                     HStack {
                         Text("Expenses to export")
@@ -72,6 +101,7 @@ struct ExportView: View {
 
                     Button {
                         if pdfLocked {
+                            proPaywallPlan = .plus
                             showingPaywall = true
                         } else {
                             runExport()
@@ -97,7 +127,7 @@ struct ExportView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .disabled(matchCount == 0 || isExporting)
+                    .disabled(matchCount == 0 || isExporting || passwordProblem != nil)
                     .accessibilityValue(isExporting ? "Exporting" : "")
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 } footer: {
@@ -112,9 +142,20 @@ struct ExportView: View {
                 }
             }
             .sheet(item: $exportedFile) { file in
-                ShareSheet(items: [file.url])
+                ShareSheet(items: file.urls)
             }
-            .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
+            .paywallSheet(isPresented: $showingPaywall, highlight: proPaywallPlan)
+            .alert("Include private items?", isPresented: $showingIncludePrivateConfirm) {
+                Button("Include", role: .destructive) {
+                    Task {
+                        guard await privacy.requireUnlock(reason: "Unlock to include private items") else { return }
+                        includePrivate = true
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Private expenses will be in the file, readable by anyone who opens it. Consider encrypting it with a password.")
+            }
             .alert("Export failed", isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
@@ -124,6 +165,62 @@ struct ExportView: View {
                 if let msg = errorMessage { Text(msg) }
             }
         }
+    }
+
+    // MARK: Privacy
+
+    private var privacySection: some View {
+        Section {
+            if hasPrivateExpenses {
+                Toggle(isOn: Binding(
+                    get: { includePrivate },
+                    set: { include in
+                        if !include {
+                            includePrivate = false
+                        } else if PrivacyActions.canMarkPrivate {
+                            showingIncludePrivateConfirm = true
+                        } else {
+                            proPaywallPlan = .pro
+                            showingPaywall = true
+                        }
+                    }
+                )) {
+                    HStack {
+                        Text("Include private items")
+                        if !PrivacyActions.canMarkPrivate { LockedPlanPill(plan: .pro) }
+                    }
+                }
+            }
+            Toggle("Encrypt with a password", isOn: $encrypt)
+            if encrypt {
+                SecureField("Password", text: $password)
+                    .textContentType(.newPassword)
+                SecureField("Confirm password", text: $passwordConfirm)
+                    .textContentType(.newPassword)
+                if let passwordProblem, !password.isEmpty {
+                    Text(passwordProblem)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+        } header: {
+            Text("Privacy")
+        } footer: {
+            Text(privacyFooter)
+        }
+    }
+
+    private var privacyFooter: String {
+        var lines: [String] = []
+        if hasPrivateExpenses && !includePrivate {
+            lines.append("Private expenses are left out.")
+        }
+        if encrypt {
+            lines.append("Tula doesn't keep this password. If you forget it, the file can't be opened — not even by Tula.")
+        } else {
+            lines.append("Exporting asks for \(AppLockManager.biometricTypeName), your passcode or your Tula PIN.")
+        }
+        return lines.joined(separator: " ")
     }
 
     /// `ExportManager.export` is main-actor isolated and takes SwiftData
@@ -136,16 +233,23 @@ struct ExportView: View {
         AccessibilityNotification.Announcement("Exporting").post()
 
         Task {
+            guard await privacy.requireUnlock(reason: "Unlock to export your expenses") else {
+                isExporting = false
+                return
+            }
             await Task.yield()
             do {
                 let url = try ExportManager.export(
-                    expenses: allExpenses,
+                    expenses: exportableExpenses,
                     range: selectedRange,
                     format: selectedFormat,
                     currencyCode: currencyCode
                 )
+                let urls = encrypt ? try EncryptedExport.sealFile(at: url, password: password) : [url]
+                password = ""
+                passwordConfirm = ""
                 Haptics.success()
-                exportedFile = ExportedFile(url: url)
+                exportedFile = ExportedFile(urls: urls)
             } catch {
                 Haptics.error()
                 errorMessage = error.localizedDescription
@@ -161,7 +265,12 @@ struct ExportView: View {
 /// without a retroactive conformance on `URL`.
 struct ExportedFile: Identifiable {
     let id = UUID()
-    let url: URL
+    let urls: [URL]
+
+    init(url: URL) { urls = [url] }
+    init(urls: [URL]) { self.urls = urls }
+
+    var url: URL { urls[0] }
 }
 
 // MARK: - Share Sheet wrapper
