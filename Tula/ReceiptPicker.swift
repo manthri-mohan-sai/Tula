@@ -65,8 +65,8 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     private func libraryPicker(coordinator: Coordinator) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
         config.filter = .images
-        config.selectionLimit = ReceiptPages.maxPages
-        config.selection = .ordered
+        // One photo from the library; multi-page invoices come from the scanner.
+        config.selectionLimit = 1
         // `.compatible` is the older but more predictable PHPicker
         // delivery mode. `.current` (the default) sometimes returns
         // HEIC/RAW data the way it's stored on disk, which can fail
