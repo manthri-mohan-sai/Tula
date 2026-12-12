@@ -563,7 +563,10 @@ final class ShareSession: ObservableObject {
         // - Account: first account by sortOrder (the user's primary)
         // - Category: try to match the FM-suggested name, else "Other"
         let accountFetch = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)])
-        let allAccounts = (try? context.fetch(accountFetch))?.filter { !$0.isArchived } ?? []
+        // The share extension can't unlock: vault accounts and private
+        // categories are never offered or used here (adding is fine,
+        // showing existing private data is not).
+        let allAccounts = (try? context.fetch(accountFetch))?.filter { !$0.isArchived && !$0.isVault } ?? []
         let account: Account
         if let selected = selectedAccountName,
            let match = allAccounts.first(where: { $0.name == selected }) {
@@ -576,7 +579,7 @@ final class ShareSession: ObservableObject {
         }
 
         let categoryFetch = FetchDescriptor<Category>(sortBy: [SortDescriptor(\.sortOrder)])
-        let allCategories = (try? context.fetch(categoryFetch)) ?? []
+        let allCategories = ((try? context.fetch(categoryFetch)) ?? []).filter { !$0.isPrivate }
         let resolvedCategory: Category? = {
             // Exact match first
             if let name = categoryName,
@@ -698,7 +701,7 @@ final class ShareSession: ObservableObject {
             guard let categories = try? context.fetch(descriptor), !categories.isEmpty else {
                 return fallback
             }
-            return categories.map {
+            return categories.filter { !$0.isPrivate }.map {
                 CategoryEntry(name: $0.name, iconKey: $0.iconKey)
             }
         }
@@ -719,11 +722,11 @@ final class ShareSession: ObservableObject {
                 predicate: #Predicate { !$0.isArchived },
                 sortBy: [SortDescriptor(\.sortOrder)]
             )
-            let categories = (try? context.fetch(catDescriptor)) ?? []
+            let categories = ((try? context.fetch(catDescriptor)) ?? []).filter { !$0.isPrivate }
             let catNames = categories.map(\.name)
 
             let accDescriptor = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)])
-            let accounts = (try? context.fetch(accDescriptor))?.filter { !$0.isArchived } ?? []
+            let accounts = (try? context.fetch(accDescriptor))?.filter { !$0.isArchived && !$0.isVault } ?? []
             let accEntries = accounts.map { (name: $0.name, id: $0.id) }
 
             // Strategy 1: card_last4 exact match (strongest signal).
