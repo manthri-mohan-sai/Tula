@@ -11,17 +11,27 @@ import Security
 
 nonisolated struct KeychainStore: Sendable {
     let service: String
+    /// Keychain access group; nil uses the process's default group.
+    var accessGroup: String? = nil
 
     static let plans = KeychainStore(service: "com.app.Tula.plans")
 
-    func data(for account: String) -> Data? {
-        let query: [String: Any] = [
+    private func baseQuery(_ account: String) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+        if let accessGroup {
+            query[kSecAttrAccessGroup as String] = accessGroup
+        }
+        return query
+    }
+
+    func data(for account: String) -> Data? {
+        var query = baseQuery(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
         return result as? Data
@@ -29,11 +39,7 @@ nonisolated struct KeychainStore: Sendable {
 
     @discardableResult
     func set(_ data: Data, for account: String) -> Bool {
-        let match: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
+        let match = baseQuery(account)
         let update: [String: Any] = [kSecValueData as String: data]
         let status = SecItemUpdate(match as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return true }
@@ -46,12 +52,7 @@ nonisolated struct KeychainStore: Sendable {
     }
 
     func remove(_ account: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+        SecItemDelete(baseQuery(account) as CFDictionary)
     }
 
     /// Deletes every Keychain item this app can see (all classes). Used only

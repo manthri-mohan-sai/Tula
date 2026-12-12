@@ -20,6 +20,9 @@
 		47FE5BAD2FC7308C00E58C93 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAC2FC7308C00E58C93 /* WidgetKit.framework */; };
 		47FE5BAF2FC7308C00E58C93 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAE2FC7308C00E58C93 /* SwiftUI.framework */; };
 		47FE5BBE2FC7308D00E58C93 /* Tula WidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 47FE5BAA2FC7308C00E58C93 /* Tula WidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		9630A4FA020CD2A9DA57D865 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 594B0341DBFBEE87BB572152 /* FirebaseAppCheck */; };
+		8055142B168A68268A9D9B9F /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 50731C6E799EF2BEBCB4DCB7 /* FirebaseAuth */; };
+		757D27368C792DFD90051872 /* FirebaseFunctions in Frameworks */ = {isa = PBXBuildFile; productRef = 4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -148,14 +151,19 @@
 			membershipExceptions = (
 				AIProviderConfig.swift,
 				AIRouting.swift,
+				Automation/BankMessage.swift,
+				Automation/BankMessageParser.swift,
 				Budget.swift,
 				CategoryHint.swift,
 				CloudAIParser.swift,
 				Currency.swift,
 				Entitlements.swift,
 				FMContextBuilder.swift,
+				GoogleService-Info.plist,
 				MerchantRuleResolver.swift,
 				Models.swift,
+				Plans/FirebaseShared.swift,
+				Plans/KeychainStore.swift,
 				PrivacyDisplay.swift,
 				PrivacyScope.swift,
 				ReceiptMeta.swift,
@@ -265,6 +273,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9630A4FA020CD2A9DA57D865 /* FirebaseAppCheck in Frameworks */,
+				8055142B168A68268A9D9B9F /* FirebaseAuth in Frameworks */,
+				757D27368C792DFD90051872 /* FirebaseFunctions in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -394,6 +405,9 @@
 			);
 			name = TulaShare;
 			packageProductDependencies = (
+				594B0341DBFBEE87BB572152 /* FirebaseAppCheck */,
+				50731C6E799EF2BEBCB4DCB7 /* FirebaseAuth */,
+				4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */,
 			);
 			productName = TulaShare;
 			productReference = 47BC843A2FCAAF79000FB10E /* TulaShare.appex */;
@@ -1188,6 +1202,21 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4788593530CC2C7600CEB4FE /* XCRemoteSwiftPackageReference "purchases-ios-spm" */;
 			productName = RevenueCatUI;
+		};
+		594B0341DBFBEE87BB572152 /* FirebaseAppCheck */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAppCheck;
+		};
+		50731C6E799EF2BEBCB4DCB7 /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFunctions;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

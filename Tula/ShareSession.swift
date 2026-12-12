@@ -105,6 +105,10 @@ final class ShareSession: ObservableObject {
     @Published var availableAccounts: [(name: String, id: UUID)] = []
     @Published var selectedAccountName: String?
 
+    /// Set before `start()`: Tula AI couldn't be connected in this share
+    /// (signed out, or the app hasn't refreshed its App Check token).
+    var cloudAIUnavailable = false
+
     // MARK: - Wiring
 
     private weak var extensionContext: NSExtensionContext?
@@ -265,13 +269,15 @@ final class ShareSession: ObservableObject {
     private func runImagePipeline(image: UIImage, forceCloudAI: Bool = false) {
         phase = .parsing
         let isDirectImageMode = SmartExpenseParser.hasCloudVision
+        let aiHint = aiUnavailableHint
 
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try await self?.runImagePipelineInner(
                     image: image,
                     isDirectImageMode: isDirectImageMode,
-                    forceCloudAI: forceCloudAI
+                    forceCloudAI: forceCloudAI,
+                    aiHint: aiHint
                 )
             } catch {
                 await MainActor.run { [weak self] in
@@ -283,7 +289,8 @@ final class ShareSession: ObservableObject {
 
     private func runImagePipelineInner(image: UIImage,
                                        isDirectImageMode: Bool,
-                                       forceCloudAI: Bool) async throws {
+                                       forceCloudAI: Bool,
+                                       aiHint: String?) async throws {
         await MainActor.run { [weak self] in self?.parsingStatus = "Preparing image…" }
 
         let categoryEntries = await Self.loadCategoryEntries()
@@ -429,7 +436,7 @@ final class ShareSession: ObservableObject {
             if isDirectImageMode { return nil }
             let fmHelped = smartResult?.amount != nil && smartResult?.merchant != nil
             if fmHelped { return nil }
-            return regexResult?.confidenceReason
+            return regexResult?.confidenceReason ?? aiHint
         }()
 
         let (categoryNames, accountEntries, matchedAccountName) = await Self.loadPickerData(
@@ -467,64 +474,122 @@ final class ShareSession: ObservableObject {
         runImagePipeline(image: image, forceCloudAI: true)
     }
 
-    /// Text pipeline: smart parser only (no OCR needed). Used for SMS,
-    /// chat snippets, copied text. Falls back to a minimal "use as note"
-    /// outcome if FM can't structure the text.
+    /// Text pipeline. Bank and UPI alerts go through the same rules the
+    /// app uses for bank messages first: deterministic, offline, free, and
+    /// the amount they find is authoritative. AI fills what the rules miss
+    /// (merchant, category) and reads free text the rules can't.
     private func runTextPipeline(text: String) {
         phase = .parsing
+        let aiHint = aiUnavailableHint
         Task.detached(priority: .userInitiated) { [weak self] in
-            // Load real categories from the shared store so the FM
-            // prompt includes hint-augmented descriptions, same as
-            // the image pipeline.
             let categoryEntries = await Self.loadCategoryEntries()
-
             let fmContext = await Self.loadFMContext()
-
-            var parsedAmount: Double = 0
-            var parsedMerchant: String = ""
-            var fmCategory: String? = nil
-            var smartSucceeded = false
-
-            let smartIsAvailable = await MainActor.run { SmartExpenseParser.isAvailable }
-            if #available(iOS 26.0, *), smartIsAvailable {
-                let smart = await SmartExpenseParser.parseVoice(
-                    text,
-                    categories: categoryEntries,
-                    accounts: [],
-                    contextBlock: fmContext
-                )
-                if let smart {
-                    parsedAmount = smart.amount
-                    parsedMerchant = smart.merchant ?? ""
-                    fmCategory = smart.category
-                    smartSucceeded = true
-                }
-            }
-
-            // Same precedence as the image pipeline: MerchantRule first
-            // (deterministic, uses learned mappings), FM suggestion second.
-            let resolvedCategoryName = await Self.resolveCategoryName(
-                merchant: parsedMerchant,
-                fmSuggestion: fmCategory
+            let outcome = await Self.parseSharedText(
+                text, categories: categoryEntries, contextBlock: fmContext, aiHint: aiHint
             )
 
-            let (categoryNames, accountEntries, _) = await Self.loadPickerData(paymentMode: nil, cardLast4: nil)
+            // Same precedence as the image pipeline: MerchantRule first
+            // (deterministic, uses learned mappings), AI suggestion second.
+            let resolvedCategoryName = await Self.resolveCategoryName(
+                merchant: outcome.merchant,
+                fmSuggestion: outcome.aiCategory
+            )
+            let (categoryNames, accountEntries, matchedAccountName) = await Self.loadPickerData(
+                paymentMode: nil, cardLast4: outcome.cardLast4
+            )
 
-            let finalAmount = parsedAmount
-            let finalMerchant = parsedMerchant
-            let finalSmartSucceeded = smartSucceeded
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.amount = finalAmount
-                self.merchant = finalMerchant
-                self.note = finalAmount > 0 ? "" : text
+                self.amount = outcome.amount
+                self.merchant = outcome.merchant
+                self.date = outcome.date ?? .now
+                self.note = outcome.amount > 0 ? "" : text
                 self.categoryName = resolvedCategoryName
-                self.usedSmartParser = finalSmartSucceeded
+                self.usedSmartParser = outcome.usedAI
+                self.parseWarning = outcome.warning
                 self.availableCategories = categoryNames
                 self.availableAccounts = accountEntries
+                self.selectedAccountName = matchedAccountName
                 self.phase = .preview
             }
         }
+    }
+
+    /// Shown when the plan includes AI but this share couldn't reach it.
+    private var aiUnavailableHint: String? {
+        guard cloudAIUnavailable, EntitlementsMirror.current().plan > .free else { return nil }
+        return "Open Tula once, then share again to read this with Tula AI."
+    }
+
+    nonisolated struct SharedTextOutcome: Equatable, Sendable {
+        var amount: Double = 0
+        var merchant: String = ""
+        var date: Date?
+        var cardLast4: String?
+        var aiCategory: String?
+        var usedAI = false
+        var warning: String?
+    }
+
+    /// Rules first, AI second. Pure apart from the AI call, so the rule
+    /// branch is unit-tested with real alerts.
+    static func parseSharedText(
+        _ text: String,
+        categories: [CategoryEntry],
+        contextBlock: String,
+        aiHint: String?,
+        ai: (@Sendable (String) async -> SmartParseResult?)? = nil
+    ) async -> SharedTextOutcome {
+        var outcome = SharedTextOutcome()
+        let rule = BankMessageParser.parse(text)
+
+        if let rule {
+            outcome.amount = rule.amount
+            outcome.merchant = rule.merchant ?? ""
+            outcome.date = rule.date
+            outcome.cardLast4 = rule.accountLast4
+            switch rule.direction {
+            case .credit:
+                outcome.warning = "This looks like money coming in, not a spend. Check before adding."
+            case .unknown:
+                outcome.warning = "Couldn't tell if this was a payment. Check before adding."
+            case .debit:
+                break
+            }
+            // A debit with a merchant is complete; AI would only add cost.
+            if rule.direction == .debit, rule.merchant != nil {
+                return outcome
+            }
+        }
+
+        let aiParse: SmartParseResult?
+        if let ai {
+            aiParse = await ai(text)
+        } else if SmartExpenseParser.isAvailable {
+            aiParse = await SmartExpenseParser.parseVoice(
+                text, categories: categories, accounts: [], contextBlock: contextBlock
+            )
+        } else {
+            aiParse = nil
+        }
+
+        if let aiParse {
+            outcome.usedAI = true
+            outcome.aiCategory = aiParse.category
+            // The rules' amount stands: AI never overrides a figure read
+            // from the bank's own text.
+            if rule == nil {
+                outcome.amount = aiParse.amount
+            }
+            if outcome.merchant.isEmpty {
+                outcome.merchant = aiParse.merchant ?? ""
+            }
+        } else if rule == nil {
+            outcome.warning = aiHint ?? "Couldn't find an amount. Enter it below."
+        } else if outcome.merchant.isEmpty, let aiHint {
+            outcome.warning = outcome.warning ?? aiHint
+        }
+        return outcome
     }
 
     // MARK: - Save

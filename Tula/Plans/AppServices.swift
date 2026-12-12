@@ -64,6 +64,7 @@ final class AppServices {
         var uid: String?
         if backend.isConfigured {
             uid = try? await backend.ensureSignedIn()
+            await relayAppCheckToken()
         }
         account = backend.accountSummary
         purchases.configureIfPossible(appUserID: uid)
@@ -78,6 +79,11 @@ final class AppServices {
 
     func handleBecameActive() {
         guard started else { return }
+        // Every foreground, not throttled: the share extension can use
+        // Tula AI only while the token copied here is still valid.
+        if backend.isConfigured {
+            Task { await relayAppCheckToken() }
+        }
         if let last = lastForegroundRefresh,
            Date.now.timeIntervalSince(last) < Self.foregroundRefreshInterval {
             entitlementsDidChange()
@@ -189,6 +195,12 @@ final class AppServices {
     }
 
     // MARK: AI bridge
+
+    private func relayAppCheckToken() async {
+        #if canImport(FirebaseAppCheck) && canImport(FirebaseCore)
+        await RelayedAppCheckToken.publish()
+        #endif
+    }
 
     private func installAIBridge() {
         if backend.isConfigured {

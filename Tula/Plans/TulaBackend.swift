@@ -2,7 +2,9 @@
 //  TulaBackend.swift
 //  Tula
 //
-//  The app's only door to Firebase (Auth + callable Functions + App Check).
+//  The app's door to Firebase (Auth + callable Functions). Bootstrap, App
+//  Check and error mapping live in FirebaseShared.swift, which the share
+//  extension compiles too.
 //  Everything Firebase-specific is behind `#if canImport(...)` so the app
 //  still builds before the SPM packages are added, and behind
 //  `FirebaseBootstrap.isConfigured` so it still runs without
@@ -19,75 +21,6 @@ import FirebaseAuth
 #if canImport(FirebaseFunctions)
 import FirebaseFunctions
 #endif
-#if canImport(FirebaseAppCheck)
-import FirebaseAppCheck
-#endif
-
-// MARK: - Errors
-
-/// Callable error codes from CONTRACT.md, plus local conditions.
-nonisolated enum BackendError: Error, Equatable, LocalizedError, Sendable {
-    case notConfigured
-    case unauthenticated
-    case permissionDenied(reason: String?)
-    case resourceExhausted(reason: String?)
-    case failedPrecondition(reason: String?)
-    case notFound(reason: String?)
-    case alreadyExists(reason: String?)
-    case invalidArgument
-    case unavailable
-    case network
-    case other(String)
-
-    /// The `details.reason` string the server attached, if any.
-    var reason: String? {
-        switch self {
-        case .permissionDenied(let reason), .resourceExhausted(let reason),
-             .failedPrecondition(let reason), .notFound(let reason),
-             .alreadyExists(let reason):
-            return reason
-        default:
-            return nil
-        }
-    }
-
-    var errorDescription: String? {
-        switch self {
-        case .notConfigured: return "Tula's online services aren't set up in this build."
-        case .unauthenticated: return "Couldn't verify this device. Try again in a moment."
-        case .permissionDenied: return "This isn't available on your plan."
-        case .resourceExhausted: return "Too many requests. Try again in a minute."
-        case .failedPrecondition: return "This can't be done right now."
-        case .notFound: return "Not found."
-        case .alreadyExists: return "Already used."
-        case .invalidArgument: return "Something in the request wasn't valid."
-        case .unavailable: return "Tula's servers are busy. Try again shortly."
-        case .network: return "You're offline. Check your connection and try again."
-        case .other(let message): return message
-        }
-    }
-
-    /// Maps to the AI transport's error vocabulary.
-    var aiError: TulaAIError {
-        switch self {
-        case .resourceExhausted(let reason):
-            // "quota" / "fair-use" end Tula AI for the month, "daily" for the
-            // UTC day; "rate" / "review-used" are per-call refusals.
-            switch reason {
-            case "quota": return .quotaExhausted
-            case "daily": return .dailyLimit
-            case "fair-use": return .fairUseReached
-            default: return .rateLimited
-            }
-        case .permissionDenied: return .notEntitled
-        case .unauthenticated: return .unauthenticated
-        case .invalidArgument: return .invalidRequest
-        case .notConfigured: return .notConfigured
-        case .network: return .network
-        default: return .unavailable
-        }
-    }
-}
 
 // MARK: - Backend contract
 
@@ -150,51 +83,6 @@ enum TulaBackendFactory {
     }
 }
 
-// MARK: - Bootstrap
-
-enum FirebaseBootstrap {
-    /// Configures Firebase if GoogleService-Info.plist is bundled. Must run
-    /// before any other Firebase call (App Check's factory first).
-    @discardableResult
-    static func configureIfPossible() -> Bool {
-        #if canImport(FirebaseCore)
-        if FirebaseApp.app() != nil { return true }
-        guard let options = FirebaseOptions.defaultOptions() else { return false }
-        #if canImport(FirebaseAppCheck)
-        AppCheck.setAppCheckProviderFactory(TulaAppCheckProviderFactory())
-        #endif
-        FirebaseApp.configure(options: options)
-        return true
-        #else
-        return false
-        #endif
-    }
-
-    static var isConfigured: Bool {
-        #if canImport(FirebaseCore)
-        return FirebaseApp.app() != nil
-        #else
-        return false
-        #endif
-    }
-}
-
-#if canImport(FirebaseAppCheck) && canImport(FirebaseCore)
-/// App Attest in Release; the debug provider in every Debug build, device
-/// included (register the token printed in the console in Firebase console ›
-/// App Check). Debug device builds can't rely on App Attest's development
-/// environment.
-nonisolated final class TulaAppCheckProviderFactory: NSObject, AppCheckProviderFactory {
-    func createProvider(with app: FirebaseApp) -> AppCheckProvider? {
-        #if DEBUG
-        return AppCheckDebugProvider(app: app)
-        #else
-        return AppAttestProvider(app: app)
-        #endif
-    }
-}
-#endif
-
 // MARK: - Unavailable backend
 
 /// Used when Firebase isn't linked or configured: every call fails fast with
@@ -231,7 +119,7 @@ final class UnavailableTulaBackend: TulaBackend {
 #if canImport(FirebaseCore) && canImport(FirebaseAuth) && canImport(FirebaseFunctions)
 @MainActor
 final class FirebaseTulaBackend: TulaBackend {
-    static let region = "asia-south1"
+    static let region = FirebaseRegion.functions
 
     private enum Timeout {
         static let standard: TimeInterval = 20
@@ -410,31 +298,7 @@ final class FirebaseTulaBackend: TulaBackend {
     }
 
     static func map(_ error: Error) -> BackendError {
-        let nsError = error as NSError
-        if nsError.domain == FunctionsErrorDomain,
-           let code = FunctionsErrorCode(rawValue: nsError.code) {
-            let details = nsError.userInfo[FunctionsErrorDetailsKey] as? [String: Any]
-            let reason = details?["reason"] as? String
-            switch code {
-            case .unauthenticated: return .unauthenticated
-            case .permissionDenied: return .permissionDenied(reason: reason)
-            case .resourceExhausted: return .resourceExhausted(reason: reason)
-            case .failedPrecondition: return .failedPrecondition(reason: reason)
-            case .notFound: return .notFound(reason: reason)
-            case .alreadyExists: return .alreadyExists(reason: reason)
-            case .invalidArgument: return .invalidArgument
-            case .unavailable, .deadlineExceeded: return .unavailable
-            default: return .other(nsError.localizedDescription)
-            }
-        }
-        if nsError.domain == NSURLErrorDomain {
-            return .network
-        }
-        if nsError.domain == AuthErrors.domain,
-           nsError.code == AuthErrorCode.networkError.rawValue {
-            return .network
-        }
-        return .other(nsError.localizedDescription)
+        BackendError(firebaseError: error)
     }
 }
 #endif

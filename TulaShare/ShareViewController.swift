@@ -43,6 +43,9 @@ class ShareViewController: UIViewController {
 
         view.backgroundColor = .systemBackground
 
+        // Before the session reads routes: decides whether Tula AI is on.
+        let aiUnavailable = ShareTulaAI.install()
+
         let session = ShareSession(
             extensionContext: extensionContext,
             onComplete: { [weak self] in
@@ -56,6 +59,7 @@ class ShareViewController: UIViewController {
                 )
             }
         )
+        session.cloudAIUnavailable = aiUnavailable != nil
         self.session = session
         session.start()
 
