@@ -31,6 +31,10 @@ struct TulaApp: App {
         }
         PrivacySession.shared.configureAtLaunch()
         PrivacyOverlayWindow.shared.container = sharedContainer
+        let aiContainer = sharedContainer
+        TulaAIBridge.cloudContext = {
+            await MainActor.run { FMContextBuilder.cloudContext(modelContext: ModelContext(aiContainer)) }
+        }
     }
     /// User opt-out for the launch animation. Defaults true (animation
     /// shown). Users who've seen the तु calligraphy 200 times can flip

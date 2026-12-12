@@ -296,7 +296,9 @@ enum CloudAIParser {
                 task: isVoice ? .parseVoice : .parseText,
                 system: systemPrompt,
                 user: normalizedInput,
-                geminiSchema: expenseSchema
+                geminiSchema: expenseSchema,
+                v2: v2Input(task: isVoice ? "parseVoice" : "parseText", text: normalizedInput,
+                            categories: categories, accounts: accounts)
             )
         }
         guard let json = response else { return nil }
@@ -392,7 +394,9 @@ enum CloudAIParser {
                 task: .parseVoice,
                 system: systemPrompt,
                 user: normalizedInput,
-                geminiSchema: multiExpenseSchema
+                geminiSchema: multiExpenseSchema,
+                v2: v2Input(task: "parseVoiceMulti", text: normalizedInput,
+                            categories: categories, accounts: accounts)
             )
         case .byok(let cfg) where isGeminiConfig(cfg):
             json = await callGeminiNativeText(
@@ -551,7 +555,8 @@ enum CloudAIParser {
                 user: Self.imageUserMessage,
                 geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema),
                 imageBase64: base64Image,
-                mimeType: mimeType
+                mimeType: mimeType,
+                v2: v2Input(task: "receipt", text: nil, categories: categories, accounts: [])
             )
         case .byok(let cfg):
             let systemPrompt: String
@@ -851,25 +856,46 @@ enum CloudAIParser {
     /// Sends one request through the installed Tula AI transport. Quota
     /// exhaustion is remembered for the month and reported once so the
     /// caller's route chain falls through to BYOK / on-device parsing.
+    private static func v2Input(task: String, text: String?,
+                                categories: [CategoryEntry], accounts: [AccountEntry]) -> TulaAIV2Input {
+        TulaAIV2Input(
+            task: task,
+            text: text,
+            categories: categories.map(\.name),
+            accounts: accounts.map { .init(name: $0.name, kind: $0.kind, last4: $0.last4Digits) }
+        )
+    }
+
     private static func callTulaAI(
         task: TulaAITask,
         system: String,
         user: String,
         geminiSchema: [String: Any],
         imageBase64: String? = nil,
-        mimeType: String? = nil
+        mimeType: String? = nil,
+        v2: TulaAIV2Input? = nil
     ) async -> [String: Any]? {
         guard let transport = TulaAIBridge.transport else { return nil }
-        let schema = TulaAISchema.jsonSchema(fromGemini: geminiSchema)
-        let request = TulaAIRequest(
-            task: task,
-            system: system,
-            user: user,
-            schemaJSON: try? JSONSerialization.data(withJSONObject: schema),
-            imageBase64: imageBase64,
-            imageMime: mimeType,
-            maxOutputTokens: task == .receipt ? 2048 : 1024
-        ).clamped()
+        let request: TulaAIRequest
+        if var v2 {
+            // Contract v2: the server owns prompt and schema; send inputs only.
+            v2.context = await TulaAIBridge.cloudContext?() ?? .empty
+            var v2Request = TulaAIRequest(task: task, system: "", user: "", schemaJSON: nil,
+                                          imageBase64: imageBase64, imageMime: mimeType, maxOutputTokens: nil)
+            v2Request.v2 = v2
+            request = v2Request
+        } else {
+            let schema = TulaAISchema.jsonSchema(fromGemini: geminiSchema)
+            request = TulaAIRequest(
+                task: task,
+                system: system,
+                user: user,
+                schemaJSON: try? JSONSerialization.data(withJSONObject: schema),
+                imageBase64: imageBase64,
+                imageMime: mimeType,
+                maxOutputTokens: task == .receipt ? 2048 : 1024
+            ).clamped()
+        }
         guard request.imageByteEstimate <= TulaAIRequest.maxImageBytes else {
             aiLog.error("[TulaAI] image exceeds the 4 MB limit")
             return nil

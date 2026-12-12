@@ -170,11 +170,17 @@ nonisolated struct TulaAIRequest: Equatable, Sendable {
     var imageBase64: String?
     var imageMime: String?
     var maxOutputTokens: Int?
+    /// Contract v2: the server builds the prompt from these inputs and
+    /// `system` / `user` / `schemaJSON` are not sent.
+    var v2: TulaAIV2Input?
+    /// Same id on a retry of the same user action, so it's charged once.
+    var requestId: String = UUID().uuidString
 
     /// Enforces the server's input limits so a long context block degrades
     /// the prompt instead of failing with `invalid-argument`.
     func clamped() -> TulaAIRequest {
         var copy = self
+        if copy.v2 != nil { return copy }
         if copy.system.count > Self.maxSystemChars {
             copy.system = String(copy.system.prefix(Self.maxSystemChars))
         }
@@ -195,6 +201,9 @@ nonisolated struct TulaAIRequest: Equatable, Sendable {
 
     /// Callable payload (`ai` function input).
     func payload() -> [String: Any] {
+        if let v2 {
+            return ["v": 2, "task": v2.task, "requestId": requestId, "input": v2.inputPayload(image: imageBase64, mime: imageMime)]
+        }
         var body: [String: Any] = [
             "task": task.rawValue,
             "system": system,
@@ -207,7 +216,62 @@ nonisolated struct TulaAIRequest: Equatable, Sendable {
         if let imageBase64 { body["imageBase64"] = imageBase64 }
         if let imageMime { body["imageMime"] = imageMime }
         if let maxOutputTokens { body["maxOutputTokens"] = maxOutputTokens }
+        body["requestId"] = requestId
         return body
+    }
+}
+
+/// Context the server may use in v2 prompts. Built from non-private data
+/// only (FMContextBuilder.cloudContext).
+nonisolated struct TulaAICloudContext: Equatable, Sendable {
+    struct Correction: Equatable, Sendable { let from: String; let to: String }
+    struct AmountRange: Equatable, Sendable { let merchant: String; let low: Double; let high: Double }
+
+    var merchants: [String] = []
+    var corrections: [Correction] = []
+    var ranges: [AmountRange] = []
+
+    static let empty = TulaAICloudContext()
+}
+
+/// Inputs for an `ai` v2 request (CONTRACT.md v2.0).
+nonisolated struct TulaAIV2Input: Equatable, Sendable {
+    struct Account: Equatable, Sendable { let name: String; let kind: String; let last4: String? }
+
+    /// parseText | parseVoice | parseVoiceMulti | receipt
+    var task: String
+    var text: String?
+    var categories: [String]
+    var accounts: [Account] = []
+    var context: TulaAICloudContext = .empty
+    var now: Date = .now
+
+    func inputPayload(image: String?, mime: String?) -> [String: Any] {
+        let day = DateFormatter()
+        day.calendar = Calendar(identifier: .gregorian)
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let weekday = DateFormatter()
+        weekday.locale = Locale(identifier: "en_US_POSIX")
+        weekday.dateFormat = "EEEE"
+
+        var input: [String: Any] = [
+            "today": day.string(from: now),
+            "weekday": weekday.string(from: now),
+            "categories": Array(categories.prefix(40)).map { ["name": String($0.prefix(60))] },
+            "accounts": Array(accounts.prefix(20)).map { account -> [String: Any] in
+                var entry: [String: Any] = ["name": String(account.name.prefix(60)), "kind": String(account.kind.prefix(20))]
+                if let last4 = account.last4, last4.count == 4, last4.allSatisfy(\.isNumber) { entry["last4"] = last4 }
+                return entry
+            },
+            "merchants": Array(context.merchants.prefix(12)).map { String($0.prefix(60)) },
+            "corrections": Array(context.corrections.prefix(15)).map { ["from": String($0.from.prefix(60)), "to": String($0.to.prefix(60))] },
+            "ranges": Array(context.ranges.prefix(10)).map { ["merchant": String($0.merchant.prefix(60)), "low": $0.low, "high": $0.high] },
+        ]
+        if let text { input["text"] = String(text.prefix(4_000)) }
+        if let image { input["imageBase64"] = image }
+        if let mime { input["imageMime"] = mime }
+        return input
     }
 }
 
@@ -272,6 +336,8 @@ nonisolated enum TulaAIBridge {
     nonisolated(unsafe) static var onQuotaExhausted: (@Sendable (TulaAITask) -> Void)?
     /// Server usage after each successful call.
     nonisolated(unsafe) static var onUsage: (@Sendable (PlanUsage) -> Void)?
+    /// Non-private context for v2 requests; installed by the main app.
+    nonisolated(unsafe) static var cloudContext: (@Sendable () async -> TulaAICloudContext)?
 }
 
 // MARK: - JSON Schema bridging

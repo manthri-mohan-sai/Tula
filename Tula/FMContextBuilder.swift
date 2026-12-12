@@ -66,6 +66,39 @@ enum FMContextBuilder {
         return sections.joined(separator: "\n\n")
     }
 
+    /// Structured, non-private context for Tula AI v2 requests: the server
+    /// renders it into the prompt, so only names and numbers leave the
+    /// device, capped as CONTRACT.md v2.0 allows.
+    @MainActor
+    static func cloudContext(modelContext: ModelContext) -> TulaAICloudContext {
+        let scope = PrivacyScope.make(in: modelContext)
+        let fetched = (try? modelContext.fetch(FetchDescriptor<Expense>())) ?? []
+        var amountsByMerchant: [String: [Double]] = [:]
+        for expense in fetched where !scope.isPrivate(expense) {
+            guard let merchant = expense.merchant?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !merchant.isEmpty else { continue }
+            amountsByMerchant[merchant, default: []].append(expense.amount)
+        }
+        let byUse = amountsByMerchant.sorted { $0.value.count > $1.value.count }
+        let ranges = byUse.filter { $0.value.count >= 3 }.prefix(10).map { merchant, amounts in
+            let sorted = amounts.sorted()
+            return TulaAICloudContext.AmountRange(
+                merchant: merchant,
+                low: sorted[max(0, sorted.count / 10)],
+                high: sorted[min(sorted.count - 1, sorted.count * 9 / 10)]
+            )
+        }
+        let corrections = (publicCorrections(scope: scope) ?? [:])
+            .sorted { $0.key < $1.key }
+            .prefix(15)
+            .map { TulaAICloudContext.Correction(from: $0.key, to: $0.value) }
+        return TulaAICloudContext(
+            merchants: byUse.prefix(12).map(\.key),
+            corrections: Array(corrections),
+            ranges: Array(ranges)
+        )
+    }
+
     /// Build a TIME-ONLY context block — no DB access. **Not MainActor-
     /// isolated**, so callers without a live ModelContext (share
     /// extension, tests, off-main-actor pipelines) can use this safely.

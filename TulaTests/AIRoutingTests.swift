@@ -115,8 +115,27 @@ struct AIRoutingTests {
         let schema = try JSONSerialization.data(withJSONObject: ["type": "object", "properties": [:]])
         let payload = TulaAIRequest(task: .receipt, system: "s", user: "u", schemaJSON: schema,
                                     imageBase64: "AAAA", imageMime: "image/jpeg", maxOutputTokens: 2048).payload()
-        #expect(Set(payload.keys) == ["task", "system", "user", "schema", "imageBase64", "imageMime", "maxOutputTokens"])
+        #expect(Set(payload.keys) == ["task", "system", "user", "schema", "imageBase64", "imageMime", "maxOutputTokens", "requestId"])
         #expect(payload["task"] as? String == "receipt")
+    }
+
+    @Test("v2 payload sends inputs only, never prompt text")
+    func v2PayloadFields() {
+        var request = TulaAIRequest(task: .receipt, system: "", user: "", schemaJSON: nil,
+                                    imageBase64: "AAAA", imageMime: "image/jpeg", maxOutputTokens: nil)
+        request.v2 = TulaAIV2Input(
+            task: "receipt", text: nil, categories: ["Food"],
+            accounts: [.init(name: "HDFC", kind: "Credit Card", last4: "1234")],
+            context: TulaAICloudContext(merchants: ["Mayur Club"]),
+            now: Date(timeIntervalSince1970: 1_797_000_000)
+        )
+        let payload = request.payload()
+        #expect(Set(payload.keys) == ["v", "task", "requestId", "input"])
+        let input = payload["input"] as? [String: Any]
+        #expect(input?["today"] as? String != nil)
+        #expect(input?["imageBase64"] as? String == "AAAA")
+        #expect((input?["merchants"] as? [String]) == ["Mayur Club"])
+        #expect(input?["system"] == nil)
     }
 
     @Test("response parsing reads text, credits and usage")
