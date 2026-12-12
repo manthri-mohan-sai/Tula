@@ -23,6 +23,7 @@ struct PrivacySettingsView: View {
     @State private var pinSetup: PINSetupPurpose?
     @State private var showingPaywall = false
     @State private var showingVault = false
+    @State private var lockModeError: String?
 
     enum PINSetupPurpose: Identifiable {
         case enable(AppLockMode)
@@ -62,6 +63,14 @@ struct PrivacySettingsView: View {
         .paywallSheet(isPresented: $showingPaywall, highlight: .pro)
         .fullScreenCover(isPresented: $showingVault) {
             VaultView()
+        }
+        .alert("App lock unavailable", isPresented: Binding(
+            get: { lockModeError != nil },
+            set: { if !$0 { lockModeError = nil } }
+        )) {
+            Button("OK", role: .cancel) { lockModeError = nil }
+        } message: {
+            Text(lockModeError ?? "")
         }
     }
 
@@ -173,12 +182,13 @@ struct PrivacySettingsView: View {
         guard mode != session.lockMode else { return }
         Haptics.tap()
         Task {
-            if session.lockMode.isOn {
-                guard await session.requireUnlock(reason: "Unlock to change App lock") else { return }
-            }
+            guard await session.requireUnlock(reason: "Unlock to change App lock") else { return }
             if mode == .device {
                 let availability = AppLockManager.deviceAuthenticationAvailability()
-                guard availability.available else { return }
+                guard availability.available else {
+                    lockModeError = availability.message
+                    return
+                }
             }
             if mode.usesPIN && !session.pinStore.hasPIN {
                 pinSetup = .enable(mode)

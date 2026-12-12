@@ -15,9 +15,13 @@ struct ReviewQueueView: View {
         filter: #Predicate<Expense> { $0.category == nil },
         sort: \Expense.date, order: .reverse
     )
-    private var pending: [Expense]
+    private var queriedPending: [Expense]
 
-    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
+    /// Private and vault items aren't reviewed here while hidden.
+    private var pending: [Expense] { PrivacySession.shared.visible(queriedPending) }
+
+    @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
+    private var allCategories: [Category] { PrivacySession.shared.visibleCategories(queriedCategories) }
     @Query private var allMerchantRules: [MerchantRule]
 
     /// State for the "create rule?" confirmation dialog after assignment.

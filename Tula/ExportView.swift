@@ -245,7 +245,7 @@ struct ExportView: View {
                     format: selectedFormat,
                     currencyCode: currencyCode
                 )
-                let urls = encrypt ? try EncryptedExport.sealFile(at: url, password: password) : [url]
+                let urls = try encrypt ? EncryptedExport.sealFile(at: url, password: password) : [url]
                 password = ""
                 passwordConfirm = ""
                 Haptics.success()
