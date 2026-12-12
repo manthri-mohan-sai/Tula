@@ -1648,6 +1648,9 @@ struct AddExpenseView: View {
         let contextBlock = FMContextBuilder.build(modelContext: context)
 
         let isDirectImageMode = SmartExpenseParser.hasCloudVision
+        #if DEBUG
+        print(SmartExpenseParser.routingDiagnostics(for: .receipt) + " directImage=\(isDirectImageMode)")
+        #endif
 
         Task.detached(priority: .userInitiated) {
             let gateResult: ReceiptStorage.ReceiptLikelihoodResult?
@@ -1656,6 +1659,11 @@ struct AddExpenseView: View {
             } else {
                 gateResult = nil
             }
+            #if DEBUG
+            if let gateResult {
+                print("[AIRouting] receipt gate shouldCallAI=\(gateResult.shouldCallAI) score=\(gateResult.score) reason=\(gateResult.reason) textLength=\(gateResult.rawTextLength) keywords=\(gateResult.keywordHits) money=\(gateResult.hasMoneyPattern)")
+            }
+            #endif
 
             // For cloud AI with direct image mode: send the photo straight
             // to the AI — no OCR needed. The AI reads the image itself.

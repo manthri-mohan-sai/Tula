@@ -64,6 +64,20 @@ enum SmartExpenseParser {
         AIRouter.routes(for: task, context: routingContext(for: task))
     }
 
+    #if DEBUG
+    /// Debug-only: why a task goes where it goes. No user content.
+    static func routingDiagnostics(for task: TulaAITask) -> String {
+        let context = routingContext(for: task)
+        let chain = AIRouter.routes(for: task, context: context).map { "\($0)" }
+        let features = context.features.map { "\($0)" }.sorted().joined(separator: ",")
+        return "[AIRouting] task=\(task.rawValue) plan=\(context.plan) features=[\(features)] "
+            + "tulaAIReachable=\(context.tulaAIReachable) consented=\(context.tulaAIConsented) "
+            + "quotaExhausted=\(context.quotaExhausted) byok=\(context.byokProvider.map { "\($0)" } ?? "none") "
+            + "byokFirst=\(context.byokOverridesTulaAI) onDevice=\(context.onDeviceModelAvailable) "
+            + "routes=\(chain)"
+    }
+    #endif
+
     private static func routingContext(for task: TulaAITask) -> AIRoutingContext {
         let entitlements = EntitlementsMirror.current()
         return AIRoutingContext(
