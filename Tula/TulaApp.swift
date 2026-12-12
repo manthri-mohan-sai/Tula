@@ -435,6 +435,8 @@ struct RootTabView: View {
             .accessibilityLabel("Add expense")
             .accessibilityHint("Opens the new expense form")
         }
+        // Keeps the off-main-thread spending index in step with the store.
+        .background { SpendingIndexFeeder() }
         .sheet(item: $addExpenseMode) { mode in
             AddExpenseView(openCameraOnAppear: mode == .scan)
                 .presentationSizing(.page)

@@ -472,7 +472,39 @@ struct HomeView: View {
         return overall.amount / daysInMonth
     }
 
+    /// Tips for the current data version. The engine scans every expense,
+    /// so it runs once per data change (`.task(id:)` below), not on every
+    /// Home render; a tip computed for older data is never shown.
+    @State private var insightCache: (key: InsightsKey, insights: [Insight])?
+
+    /// Everything the tips read besides expenses: budgets, recurring rules,
+    /// accounts (card due dates) and no-spend days.
+    private struct InsightsKey: Hashable {
+        var version: Int
+        var budgets: [String]
+        var rules: [String]
+        var accounts: [String]
+        var noSpendDays: Int
+        var day: Date
+    }
+
+    private var insightsKey: InsightsKey {
+        InsightsKey(
+            version: SpendingIndex.shared.version,
+            budgets: activeBudgets.map { "\($0.id)-\($0.amount)-\($0.period)" },
+            rules: allRecurringRules.map { "\($0.id)-\($0.amount)-\($0.isPaused)" },
+            accounts: allAccounts.map { "\($0.id)-\($0.isArchived)" },
+            noSpendDays: noSpendDays.count,
+            day: Calendar.current.startOfDay(for: .now)
+        )
+    }
+
     private var insights: [Insight] {
+        guard let insightCache, insightCache.key == insightsKey else { return [] }
+        return insightCache.insights
+    }
+
+    private func computeInsights() -> [Insight] {
         var all = InsightEngine.generate(
             expenses: allExpenses,
             accounts: allAccounts,
@@ -884,6 +916,10 @@ struct HomeView: View {
         }
         .navigationTitle("Tula")
         .navigationBarTitleDisplayMode(.large)
+        .task(id: insightsKey) {
+            let key = insightsKey
+            insightCache = (key, computeInsights())
+        }
         .toolbar { homeToolbarContent }
         .navigationDestination(for: HomeDestination.self) { dest in
             destinationView(for: dest)

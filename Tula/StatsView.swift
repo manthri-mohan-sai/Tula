@@ -29,7 +29,13 @@ struct StatsView: View {
     /// (categories, merchants, day details) uses `rangeVisibleExpenses`.
     @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
     @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
     private let privacy = PrivacySession.shared
+    private let index = SpendingIndex.shared
+    /// Numbers for the shown period, computed off the main thread from the
+    /// spending index (see SpendingIndex). Only used while it matches the
+    /// current data and inputs; otherwise the screen shows placeholders.
+    @State private var computed: (version: Int, inputs: StatsSnapshot.Inputs, snapshot: StatsSnapshot)?
     private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
     @PrimaryCurrency private var currencyCode
     @AppStorage("themePresetID") private var themePresetID: String = "saffron"
@@ -127,6 +133,45 @@ struct StatsView: View {
 
     // MARK: - Derived Stats
 
+    /// Minute-granular so the key is stable across renders yet "today" moves.
+    private var statsInputs: StatsSnapshot.Inputs {
+        let minute = (Date.now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60
+        return StatsSnapshot.Inputs(
+            range: currentRange,
+            previousRange: previousRange,
+            isCurrentPeriod: isCurrentPeriod,
+            monthlyBuckets: period == .sixMonths,
+            revealed: privacy.privateRevealed,
+            now: Date(timeIntervalSinceReferenceDate: minute)
+        )
+    }
+
+    private struct StatsKey: Hashable {
+        var version: Int
+        var built: Int
+        var inputs: StatsSnapshot.Inputs
+    }
+
+    private var statsKey: StatsKey {
+        StatsKey(version: index.version, built: index.builtVersion, inputs: statsInputs)
+    }
+
+    /// The snapshot for exactly this data and period, or nil while it is
+    /// being computed. Never an older one: old totals would be wrong totals.
+    private var stats: StatsSnapshot? {
+        guard let computed, computed.version == index.version, computed.inputs == statsInputs else { return nil }
+        return computed.snapshot
+    }
+
+    private var current: StatsSnapshot { stats ?? StatsSnapshot() }
+
+    private func refreshStats() async {
+        let inputs = statsInputs
+        guard let result = await SnapshotRunner.compute({ StatsSnapshot.make(records: $0, inputs: inputs) }) else { return }
+        computed = (result.version, inputs, result.snapshot)
+    }
+
+    /// Item lists (day details, drill-downs) still read the models, on demand.
     private var rangeExpenses: [Expense] {
         let range = currentRange
         return allExpenses.filter { $0.date >= range.start && $0.date < range.end }
@@ -134,114 +179,49 @@ struct StatsView: View {
 
     private var rangeVisibleExpenses: [Expense] { privacy.visible(rangeExpenses) }
 
-    private var previousRangeExpenses: [Expense] {
-        let range = previousRange
-        return allExpenses.filter { $0.date >= range.start && $0.date < range.end }
-    }
+    private var totalThisPeriod: Double { current.total }
 
-    private var totalThisPeriod: Double {
-        rangeExpenses.reduce(0) { $0 + $1.amount }
-    }
-
-    private var totalPreviousPeriod: Double {
-        previousRangeExpenses.reduce(0) { $0 + $1.amount }
-    }
+    private var totalPreviousPeriod: Double { current.previousTotal }
 
     /// Fair like-for-like comparison: only count previous period up to the
     /// same elapsed fraction. Avoids "we're behind!" panic on day 2 of a month.
     private var trendVsPrevious: Double? {
-        guard isCurrentPeriod else {
-            // For historical periods, full-period comparison is fine.
-            guard totalPreviousPeriod > 0 else { return nil }
-            return (totalThisPeriod - totalPreviousPeriod) / totalPreviousPeriod
-        }
-        let elapsed = Date.now.timeIntervalSince(currentRange.start)
-        let total = currentRange.end.timeIntervalSince(currentRange.start)
-        let fraction = max(0, min(1, elapsed / total))
-        let cap = previousRange.start.addingTimeInterval(total * fraction)
-        let comparable = previousRangeExpenses.filter { $0.date < cap }.reduce(0) { $0 + $1.amount }
+        let comparable = current.comparablePreviousTotal
         guard comparable > 0 else { return nil }
         return (totalThisPeriod - comparable) / comparable
     }
 
-    private var transactionCount: Int { rangeExpenses.count }
+    private var transactionCount: Int { current.count }
 
     private var averagePerDay: Double {
-        let cal = Calendar.current
-        let days = max(1, cal.dateComponents([.day], from: currentRange.start, to: currentRange.end).day ?? 1)
-        let elapsedDays: Int
-        if isCurrentPeriod {
-            elapsedDays = min(days, max(1, (cal.dateComponents([.day], from: currentRange.start, to: .now).day ?? 0) + 1))
-        } else {
-            elapsedDays = days
-        }
-        return totalThisPeriod / Double(elapsedDays)
+        totalThisPeriod / Double(max(current.elapsedDays, 1))
     }
 
     private var topCategoryItem: (category: Category, amount: Double)? {
         categoryBreakdown.first
     }
 
-    private var biggestDay: (date: Date, amount: Double)? {
-        let grouped = Dictionary(grouping: rangeExpenses) {
-            Calendar.current.startOfDay(for: $0.date)
-        }
-        let totals = grouped.map { (date: $0.key, amount: $0.value.reduce(0) { $0 + $1.amount }) }
-        return totals.max(by: { $0.amount < $1.amount })
-    }
+    private var biggestDay: (date: Date, amount: Double)? { current.biggestDay }
 
     /// Private spend is one "Private" row (`PrivateSlice.category`).
     private var categoryBreakdown: [(category: Category, amount: Double)] {
-        var totals: [UUID: (Category, Double)] = [:]
-        var privateTotal = 0.0
-        for expense in rangeExpenses {
-            if privacy.isHiddenFromMainViews(expense) {
-                privateTotal += expense.amount
-                continue
-            }
-            guard let cat = expense.category else { continue }
-            if let existing = totals[cat.id] {
-                totals[cat.id] = (cat, existing.1 + expense.amount)
-            } else {
-                totals[cat.id] = (cat, expense.amount)
-            }
+        let byID = Dictionary(allCategories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var rows = current.categoryTotals.compactMap { item -> (category: Category, amount: Double)? in
+            byID[item.id].map { (category: $0, amount: item.amount) }
         }
-        if privateTotal > 0 {
-            totals[PrivateAggregate.sliceID] = (PrivateSlice.category, privateTotal)
+        if current.hiddenTotal > 0 {
+            rows.append((category: PrivateSlice.category, amount: current.hiddenTotal))
+            rows.sort { $0.amount > $1.amount }
         }
-        return totals.values
-            .sorted { $0.1 > $1.1 }
-            .map { (category: $0.0, amount: $0.1) }
+        return rows
     }
 
     private var topMerchants: [(name: String, count: Int, amount: Double)] {
-        let withMerchants = rangeVisibleExpenses.compactMap { e -> (String, Double)? in
-            guard let m = e.merchant, !m.isEmpty else { return nil }
-            return (m, e.amount)
-        }
-        let grouped = Dictionary(grouping: withMerchants, by: { $0.0 })
-        let aggregated = grouped.map { (name: $0.key,
-                                        count: $0.value.count,
-                                        amount: $0.value.reduce(0) { $0 + $1.1 }) }
-        return Array(aggregated.sorted { $0.amount > $1.amount }.prefix(5))
+        current.topMerchants.map { (name: $0.name, count: $0.count, amount: $0.amount) }
     }
 
     /// Chart data — granularity adapts to period.
-    private var chartData: [(label: Date, total: Double)] {
-        let cal = Calendar.current
-        let unit: Calendar.Component = (period == .sixMonths) ? .month : .day
-        var data: [(Date, Double)] = []
-        var current = currentRange.start
-        while current < currentRange.end {
-            let next = cal.date(byAdding: unit, value: 1, to: current) ?? currentRange.end
-            let total = rangeExpenses
-                .filter { $0.date >= current && $0.date < next }
-                .reduce(0) { $0 + $1.amount }
-            data.append((current, total))
-            current = next
-        }
-        return data
-    }
+    private var chartData: [(label: Date, total: Double)] { current.chart }
 
     private var hasAnySpend: Bool { totalThisPeriod > 0 }
 
@@ -293,16 +273,32 @@ struct StatsView: View {
 
     // MARK: - Body
 
+    /// Shown for the moment a period's numbers are being worked out, so an
+    /// old total never stands in for the new one.
+    private var statsLoadingPlaceholder: some View {
+        VStack(spacing: Spacing.lg) {
+            ForEach(0..<2, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                    .fill(Color.secondary.opacity(0.08))
+                    .frame(height: 140)
+            }
+        }
+        .accessibilityLabel("Loading stats")
+    }
+
     var body: some View {
         NavigationStack(path: $navPath) {
             ScrollView {
                 VStack(spacing: Spacing.lg) {
                     periodPicker
                     heroCard
+                        .redacted(reason: stats == nil ? .placeholder : [])
                     // Free keeps the current + previous 2 months; older
                     // periods are a blurred preview with an upgrade card.
                     VStack(spacing: Spacing.lg) {
-                        if hasAnySpend {
+                        if stats == nil {
+                            statsLoadingPlaceholder
+                        } else if hasAnySpend {
                             insightGrid
                             if period != .month { insightCalloutPill }
                             if period != .month { chartCard }
@@ -352,6 +348,7 @@ struct StatsView: View {
             // a header chip at the top while the content gets the prime
             // visual space.
             .navigationBarTitleDisplayMode(.inline)
+            .task(id: statsKey) { await refreshStats() }
             .navigationDestination(for: ExpenseFilter.self) { filter in
                 AllExpensesView(presetFilter: filter)
             }
@@ -1119,18 +1116,9 @@ struct StatsView: View {
     /// Top-spending category color for each bar chart data point (6-month view).
     /// Finds the category with the highest total in each month's date range.
     private func barColorForDate(_ date: Date) -> Color {
-        let cal = Calendar.current
-        let next = cal.date(byAdding: .month, value: 1, to: date) ?? date
-        let monthExpenses = rangeVisibleExpenses.filter { $0.date >= date && $0.date < next }
-        var categoryTotals: [String: Double] = [:]
-        for expense in monthExpenses {
-            let hex = expense.category?.colorHex ?? "#888888"
-            categoryTotals[hex, default: 0] += expense.amount
-        }
-        guard let topHex = categoryTotals.max(by: { $0.value < $1.value })?.key else {
-            return Color.tulaBrandFallback
-        }
-        return Color(hex: topHex)
+        guard let top = current.topCategoryByMonth[date] else { return Color.tulaBrandFallback }
+        guard let id = top else { return Color(hex: "#888888") }
+        return allCategories.first { $0.id == id }.map { Color(hex: $0.colorHex) } ?? Color(hex: "#888888")
     }
 
     private var barChart: some View {
@@ -1198,15 +1186,7 @@ struct StatsView: View {
     /// Daily spending totals keyed by start-of-day date. Powers the
     /// calendar heat-map — each cell's fill intensity is proportional
     /// to how much was spent that day.
-    private var dailySpending: [Date: Double] {
-        let cal = Calendar.current
-        var result: [Date: Double] = [:]
-        for expense in rangeExpenses {
-            let day = cal.startOfDay(for: expense.date)
-            result[day, default: 0] += expense.amount
-        }
-        return result
-    }
+    private var dailySpending: [Date: Double] { current.daily }
 
     /// Maximum single-day spend in the current month. The heat-map
     /// ceiling — days at this amount render at full intensity.
@@ -1545,13 +1525,8 @@ struct StatsView: View {
         let cal = Calendar.current
         let symbols = cal.shortWeekdaySymbols  // ["Sun","Mon",...] for en_US
 
-        var totals: [Int: Double] = [:]
-        var counts: [Int: Int] = [:]
-        for expense in rangeExpenses {
-            let weekday = cal.component(.weekday, from: expense.date)
-            totals[weekday, default: 0] += expense.amount
-            counts[weekday, default: 0] += 1
-        }
+        let totals = current.weekdayTotals
+        let counts = current.weekdayCounts
 
         // Only return if there's enough data to reveal a pattern.
         let totalDays = totals.keys.count
