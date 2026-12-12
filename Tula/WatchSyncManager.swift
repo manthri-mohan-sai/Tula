@@ -100,7 +100,10 @@ final class WatchSyncManager: NSObject {
             predicate: #Predicate { $0.date >= fetchStart },
             sortBy: [SortDescriptor(\.date, order: .reverse)]
         )
-        let expenses = (try? context.fetch(expenseFetch)) ?? []
+        // Like the widget, the watch has no unlock: private and vault spend
+        // is left out entirely, totals included.
+        let scope = PrivacyScope.make(in: context)
+        let expenses = ((try? context.fetch(expenseFetch)) ?? []).filter { !scope.isPrivate($0) }
 
         let monthTotal = expenses
             .filter { $0.date >= monthStart }
@@ -116,9 +119,6 @@ final class WatchSyncManager: NSObject {
 
         let todayExpenses = expenses.filter { $0.date >= dayStart }
         let todayTotal = todayExpenses.reduce(0) { $0 + $1.amount }
-        // Private and vault spend counts in the totals above but is never
-        // itemised on the watch (no unlock there).
-        let scope = PrivacyScope.make(in: context)
         let todaySplit = PrivacyFilter.split(todayExpenses, revealed: false) { scope.isPrivate($0) }
         let todayEntries = todaySplit.visible
             .prefix(25)

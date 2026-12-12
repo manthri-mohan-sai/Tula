@@ -64,10 +64,12 @@ enum PrivacyActions {
     /// user merchant rule. The rule keeps the expense's category so it
     /// doesn't change how the merchant is categorised.
     static func setMerchantPrivate(_ merchant: String, category: Category?, _ makePrivate: Bool,
-                                   context: ModelContext) async {
+                                   context: ModelContext,
+                                   onNeedsPro: @MainActor () -> Void = PrivacyActions.requestPaywall) async {
         let pattern = merchant.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard pattern.count >= PrivacyScope.minimumPatternLength else { return }
-        guard await authorize(makePrivate: makePrivate, reason: "Unlock to make \(merchant) visible") else { return }
+        guard await authorize(makePrivate: makePrivate, reason: "Unlock to make \(merchant) visible",
+                              onNeedsPro: onNeedsPro) else { return }
         let rules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
         let matching = rules.filter { $0.pattern == pattern || ($0.isPrivate && pattern.contains($0.pattern)) }
         if makePrivate {

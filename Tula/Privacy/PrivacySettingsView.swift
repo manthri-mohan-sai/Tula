@@ -23,6 +23,7 @@ struct PrivacySettingsView: View {
     @State private var pinSetup: PINSetupPurpose?
     @State private var showingPaywall = false
     @State private var showingVault = false
+    @State private var showingPrivateMerchants = false
     @State private var lockModeError: String?
 
     enum PINSetupPurpose: Identifiable {
@@ -63,6 +64,9 @@ struct PrivacySettingsView: View {
         .paywallSheet(isPresented: $showingPaywall, highlight: .pro)
         .fullScreenCover(isPresented: $showingVault) {
             VaultView()
+        }
+        .sheet(isPresented: $showingPrivateMerchants) {
+            PrivateMerchantsView()
         }
         .alert("App lock unavailable", isPresented: Binding(
             get: { lockModeError != nil },
@@ -230,6 +234,25 @@ struct PrivacySettingsView: View {
                 proRow(title: "Private expenses", icon: "lock.fill")
             }
 
+            if privateAccess.isGranted || !session.scope.isEmpty {
+                Button {
+                    Task {
+                        guard await session.requireUnlock(reason: "Unlock to see private merchants", fresh: true) else { return }
+                        showingPrivateMerchants = true
+                    }
+                } label: {
+                    HStack {
+                        SettingsRowLabel(title: "Private merchants", icon: "storefront.fill", color: .gray)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
             if vaultAccess.isGranted || hasVaultData {
                 Button {
                     Task {
@@ -253,7 +276,7 @@ struct PrivacySettingsView: View {
         } header: {
             Text("Private expenses")
         } footer: {
-            Text("Mark an expense, category or merchant private from its menu. Private items are hidden until you unlock, and count in totals as one \u{201C}Private\u{201D} line. They never go to cloud AI.")
+            Text("Mark an expense, category or merchant private from its menu, or add merchants under Private merchants. Private items are hidden until you unlock, count in totals as one \u{201C}Private\u{201D} line, never appear on the widget or watch, and never go to cloud AI.")
         }
     }
 

@@ -47,11 +47,10 @@ enum WidgetRefresh {
         let monthExpenseFetch = FetchDescriptor<Expense>(
             predicate: #Predicate { $0.date >= monthStart }
         )
-        let monthExpenses = (try? context.fetch(monthExpenseFetch)) ?? []
-        // Private and vault spend stays in every total but is never named:
-        // budgets on private categories are left out and the category
-        // breakdown shows it as one "Private" slice.
+        // The widget sits on the home screen for anyone to see, so private
+        // and vault spend is left out entirely — not even as a total.
         let scope = PrivacyScope.make(in: context)
+        let monthExpenses = ((try? context.fetch(monthExpenseFetch)) ?? []).filter { !scope.isPrivate($0) }
         let monthTotal = monthExpenses.reduce(0) { $0 + $1.amount }
         let todayTotal = monthExpenses
             .filter { $0.date >= dayStart }
@@ -161,7 +160,7 @@ enum WidgetRefresh {
             let fetch = FetchDescriptor<Expense>(
                 predicate: #Predicate { $0.date >= prevMonthStart && $0.date < monthStart }
             )
-            return (try? context.fetch(fetch)) ?? []
+            return ((try? context.fetch(fetch)) ?? []).filter { !scope.isPrivate($0) }
         }()
         let lastMonthTotal = lastMonthExpenses.reduce(0) { $0 + $1.amount }
 
