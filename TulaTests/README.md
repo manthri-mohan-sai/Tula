@@ -28,6 +28,7 @@ The target was not added by script on purpose: hand-editing `project.pbxproj` to
 | `ExportManifestTests` | "Export all my data" file list, receipt naming, README contents |
 | `MonthlyReportTests` | paise totals and previous-month change, top-5 categories with share/change, monthly budgets within/over, biggest expense, bills, no-spend days, contract wire keys, 1st-09:00 notification date and copy, email retry outcomes, eligible months |
 | `ReportInsightsTests` | v1.4 story: verdict tones and headlines, wins ranking and thresholds, category-up with "mostly <merchant>", ₹500-rounded budget suggestion, raise-or-keep, loans never flagged, big expense / weekend / no-spend tip, title/detail/kind limits, set-aside classification and exclusion from spend, whole-rupee formatting |
+| `PrivacyTests` | PIN validity, salted PBKDF2 hash/verify (RFC 7914 vector), constant-time compare, lockout schedule (5 free, 30s/1m/5m/15m/1h) and persistence, PIN-vs-biometrics rule (24h cold start, enrollment change), private scope decision and merchant patterns, split / "Private" aggregate, report exclusion and one-total mode, on-device-only AI routing and guard, account-export bundle filtering, encrypted export round-trip, amount redaction, generic notifications, Pro gating |
 
 ## Notes
 

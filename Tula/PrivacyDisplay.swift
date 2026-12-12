@@ -65,7 +65,7 @@ nonisolated final class PrivacyDisplay: Observable, @unchecked Sendable {
     /// display time; stored and transmitted text keeps real values.
     static func redactAmounts(in text: String, code: String) -> String {
         let symbol = NSRegularExpression.escapedPattern(for: Currency.symbol(for: code))
-        let pattern = "\(symbol)\\s?-?[0-9][0-9,]*(\\.[0-9]+)?\\s?(Cr|K|L|M|B)?"
+        let pattern = "\(symbol)\\s?-?[0-9][0-9,]*(?:\\.[0-9]+)?(?:\\s?(?:Cr|K|L|M|B)\\b)?"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
         let range = NSRange(text.startIndex..., in: text)
         let template = NSRegularExpression.escapedTemplate(for: masked(code: code))
