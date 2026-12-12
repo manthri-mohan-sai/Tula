@@ -69,9 +69,9 @@ nonisolated struct PlanPackage: Identifiable, Equatable, Sendable {
     /// Contract prices, shown when the store can't be reached so the paywall
     /// still explains the plans (purchase is disabled in that state).
     static let contractFallback: [PlanPackage] = [
-        PlanPackage(kind: .plusMonthly, price: 59, localizedPrice: "₹59", currencyCode: "INR", intro: nil),
-        PlanPackage(kind: .plusYearly, price: 499, localizedPrice: "₹499", currencyCode: "INR", intro: nil),
-        PlanPackage(kind: .proMonthly, price: 99, localizedPrice: "₹99", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .plusMonthly, price: 69, localizedPrice: "₹69", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .plusYearly, price: 649, localizedPrice: "₹649", currencyCode: "INR", intro: nil),
+        PlanPackage(kind: .proMonthly, price: 129, localizedPrice: "₹129", currencyCode: "INR", intro: nil),
         PlanPackage(kind: .proYearly, price: 1299, localizedPrice: "₹1,299", currencyCode: "INR", intro: nil),
     ]
 }
@@ -176,9 +176,6 @@ final class PurchasesService {
     }
 
     var isAvailable: Bool { isConfigured }
-
-    /// RevenueCatUI paywall and Customer Center need a configured SDK.
-    var usesStoreUI: Bool { isConfigured }
 
     var opensCustomerCenter: Bool { isConfigured && Self.customerCenterEnabled }
 

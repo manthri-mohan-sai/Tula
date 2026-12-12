@@ -239,7 +239,7 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
     struct Account: Equatable, Sendable { let name: String; let kind: String; let last4: String? }
     struct Page: Equatable, Sendable { let base64: String; let mime: String }
 
-    /// parseText | parseVoice | parseVoiceMulti | receipt
+    /// parseText | parseVoice | parseVoiceMulti | receipt | ask
     var task: String
     var text: String?
     var categories: [String]
@@ -268,7 +268,8 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
                 if let last4 = account.last4, last4.count == 4, last4.allSatisfy(\.isNumber) { entry["last4"] = last4 }
                 return entry
             },
-            "merchants": Array(context.merchants.prefix(12)).map { String($0.prefix(60)) },
+            // Ask Tula matches merchant names in questions, so it may send more.
+            "merchants": Array(context.merchants.prefix(task == TulaAITask.ask.rawValue ? 40 : 12)).map { String($0.prefix(60)) },
             "corrections": Array(context.corrections.prefix(15)).map { ["from": String($0.from.prefix(60)), "to": String($0.to.prefix(60))] },
             "ranges": Array(context.ranges.prefix(10)).map { ["merchant": String($0.merchant.prefix(60)), "low": $0.low, "high": $0.high] },
         ]
@@ -311,8 +312,13 @@ nonisolated struct TulaAIResponse: Equatable, Sendable {
 }
 
 nonisolated enum TulaAIError: Error, Equatable, Sendable {
-    /// `resource-exhausted` with `{ reason: "quota" }`.
+    /// `resource-exhausted` with `{ reason: "quota" }`: the month's count is used.
     case quotaExhausted
+    /// `resource-exhausted` with `{ reason: "daily" }`: today's count is used.
+    case dailyLimit
+    /// `resource-exhausted` with `{ reason: "fair-use" }`: the hidden monthly
+    /// AI allowance is used, for every task.
+    case fairUseReached
     /// `resource-exhausted` for the per-minute rate limit.
     case rateLimited
     /// `unavailable`: model error, fall back on device.
@@ -340,8 +346,8 @@ nonisolated struct TulaAITransport: Sendable {
 /// extension, which then routes past Tula AI.
 nonisolated enum TulaAIBridge {
     nonisolated(unsafe) static var transport: TulaAITransport?
-    /// Called once when a task's monthly quota is first reported exhausted.
-    nonisolated(unsafe) static var onQuotaExhausted: (@Sendable (TulaAITask) -> Void)?
+    /// Called once when a task's limit (month, day or fair use) is first reported reached.
+    nonisolated(unsafe) static var onQuotaExhausted: (@Sendable (TulaAITask, TulaAIError) -> Void)?
     /// Server usage after each successful call.
     nonisolated(unsafe) static var onUsage: (@Sendable (PlanUsage) -> Void)?
     /// Non-private context for v2 requests; installed by the main app.
@@ -483,16 +489,37 @@ nonisolated enum TulaAIQuota {
         return String(format: "%04d-%02d", comps.year ?? 0, comps.month ?? 0)
     }
 
-    static func isExhausted(_ bucket: Bucket, now: Date = .now) -> Bool {
-        UserDefaults(suiteName: AIAppGroup.id)?.string(forKey: key(bucket)) == monthKey(for: now)
+    static func dayKey(for date: Date, calendar: Calendar = utcCalendar) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
     }
 
-    /// Returns true when this call newly marked the bucket (toast once).
+    /// Stored as the month ("2027-01") or the UTC day ("2027-01-10") the
+    /// limit holds for; it lapses on its own when that period ends.
+    static func isExhausted(_ bucket: Bucket, now: Date = .now) -> Bool {
+        guard let stored = UserDefaults(suiteName: AIAppGroup.id)?.string(forKey: key(bucket)) else { return false }
+        return stored == monthKey(for: now) || stored == dayKey(for: now)
+    }
+
+    /// Marks the buckets an error closes: a daily or monthly limit closes the
+    /// task's own bucket, fair use closes both. Returns true when something
+    /// was newly marked (toast once).
     @discardableResult
-    static func markExhausted(_ bucket: Bucket, now: Date = .now) -> Bool {
-        guard !isExhausted(bucket, now: now) else { return false }
-        UserDefaults(suiteName: AIAppGroup.id)?.set(monthKey(for: now), forKey: key(bucket))
-        return true
+    static func markExhausted(for task: TulaAITask, error: TulaAIError, now: Date = .now) -> Bool {
+        let buckets: [Bucket]
+        let period: String
+        switch error {
+        case .quotaExhausted: buckets = [task.quotaBucket]; period = monthKey(for: now)
+        case .dailyLimit: buckets = [task.quotaBucket]; period = dayKey(for: now)
+        case .fairUseReached: buckets = [.scans, .credits]; period = monthKey(for: now)
+        default: return false
+        }
+        var marked = false
+        for bucket in buckets where !isExhausted(bucket, now: now) {
+            UserDefaults(suiteName: AIAppGroup.id)?.set(period, forKey: key(bucket))
+            marked = true
+        }
+        return marked
     }
 
     static func clear() {

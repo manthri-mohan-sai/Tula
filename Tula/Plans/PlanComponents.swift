@@ -12,16 +12,10 @@ import SwiftUI
 // MARK: - Paywall presentation
 
 extension View {
-    /// Presents the plans paywall from wherever the user hit a gate: the
-    /// RevenueCat paywall (designed in the dashboard) when the SDK is live,
-    /// the custom paywall otherwise.
+    /// Presents Tula's plans screen from wherever the user hit a gate.
     func paywallSheet(isPresented: Binding<Bool>, highlight: PlanTier = .plus) -> some View {
         sheet(isPresented: isPresented) {
-            if PurchasesService.shared.usesStoreUI {
-                StorePaywall()
-            } else {
-                PlansPaywallView(initialPlan: highlight)
-            }
+            PlansPaywallView(initialPlan: highlight)
         }
     }
 }
@@ -140,7 +134,7 @@ struct PlanLimitSheet: View {
     @State private var showingPaywall = false
 
     private var plusYearlyPrice: String {
-        PurchasesService.shared.package(.plusYearly)?.localizedPrice ?? "₹499"
+        PurchasesService.shared.package(.plusYearly)?.localizedPrice ?? "₹649"
     }
 
     var body: some View {

@@ -196,7 +196,7 @@ struct TulaAITransportTests {
         TulaAIQuota.clear()
         let reported = Recorder()
         TulaAIBridge.transport = TulaAITransport { _ in throw TulaAIError.quotaExhausted }
-        TulaAIBridge.onQuotaExhausted = { _ in
+        TulaAIBridge.onQuotaExhausted = { _, _ in
             reported.reports += 1
         }
         defer {
@@ -214,6 +214,22 @@ struct TulaAITransportTests {
         #expect(second == nil)
         #expect(reported.reports == 1)
         #expect(TulaAIQuota.isExhausted(.credits))
+    }
+
+    @Test("a daily limit lapses the next UTC day; fair use closes both buckets for the month")
+    func limitPeriods() {
+        TulaAIQuota.clear()
+        defer { TulaAIQuota.clear() }
+        let day = TestCalendar.day(2027, 1, 10)
+        #expect(TulaAIQuota.markExhausted(for: .receipt, error: .dailyLimit, now: day))
+        #expect(TulaAIQuota.isExhausted(.scans, now: day))
+        #expect(!TulaAIQuota.isExhausted(.credits, now: day))
+        #expect(!TulaAIQuota.isExhausted(.scans, now: day.addingTimeInterval(86_400)))
+
+        #expect(TulaAIQuota.markExhausted(for: .parseText, error: .fairUseReached, now: day))
+        #expect(TulaAIQuota.isExhausted(.scans, now: day.addingTimeInterval(5 * 86_400)))
+        #expect(TulaAIQuota.isExhausted(.credits, now: day.addingTimeInterval(5 * 86_400)))
+        #expect(!TulaAIQuota.markExhausted(for: .ask, error: .unavailable, now: day))
     }
 
     @Test("receipt without an image never reaches Tula AI")

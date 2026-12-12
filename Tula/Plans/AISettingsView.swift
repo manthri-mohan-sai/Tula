@@ -3,8 +3,8 @@
 //  Tula
 //
 //  Settings › AI per plan (AiSettingsPlans mockup). On-device parsing is
-//  always on; Tula AI is Pro (receipts also on Plus); "Use your own key"
-//  lives under Advanced for Plus and Pro.
+//  always on; Tula AI is on Plus and Pro with per-plan limits; "Use your
+//  own key" lives under Advanced for Plus and Pro.
 //
 
 import SwiftUI
@@ -30,7 +30,7 @@ struct AISettingsView: View {
                     iconTile("iphone", tint: .gray)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("On-device parsing").font(.body.weight(.medium))
-                        Text("Rules, voice and receipt OCR · always on, works offline")
+                        Text("Rules and voice · always on, works offline")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -114,48 +114,54 @@ struct AISettingsView: View {
 
     @ViewBuilder
     private var tulaAICard: some View {
-        if tulaAIAccess.isGranted {
-            proCard
-        } else if scanAccess.isGranted {
-            upsellCard(
-                title: "Tula AI is in Pro",
-                subtitle: "No key needed, smart parsing and receipt itemisation",
-                footnote: "\(store.current.usage.scans) of \(store.current.limits.scanPerMonth) receipt scans used this month"
-            )
+        if tulaAIAccess.isGranted || scanAccess.isGranted {
+            usageCard
         } else {
             freeCard
         }
     }
 
-    private var proCard: some View {
-        Card {
+    private var usageCard: some View {
+        let current = store.current
+        return Card {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(spacing: Spacing.md) {
                     iconTile("sparkles", tint: Color.tulaBrandFallback)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Tula AI").font(.headline)
-                        Text("Smart parsing and receipts")
+                        Text("Receipts, typed and spoken entries")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    PlanPill(text: "PRO", prominent: true)
+                    PlanPill(text: current.plan.displayName.uppercased(), prominent: true)
                 }
-                HStack {
-                    Text("\(store.current.usage.aiCredits) smart actions this month")
-                        .font(.subheadline.weight(.medium))
-                        .monospacedDigit()
-                    Spacer()
-                    Text("Fair use")
+                usageRow("Receipt scans", AILimitCopy.scansLine(current))
+                usageRow("AI entries", AILimitCopy.entriesLine(current))
+                if let fairUse = AILimitCopy.fairUseLine(current) {
+                    ProgressView(value: Double(current.usage.fairUsePct), total: 100)
+                        .tint(current.usage.fairUsePct >= 90 ? .orange : Color.tulaBrandFallback)
+                    Text(fairUse)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("Plenty for normal use. If you ever hit the limit, Tula quietly switches to on-device parsing for the rest of the month.")
+                Text("When a limit is reached, rules parsing keeps working and your own key, if you add one, takes over.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func usageRow(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline.weight(.medium))
+            Text(value)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var freeCard: some View {
@@ -165,7 +171,7 @@ struct AISettingsView: View {
                     iconTile("sparkles", tint: Color.tulaBrandFallback)
                     Text("Tula AI").font(.headline)
                     Spacer()
-                    LockedPlanPill(plan: .pro)
+                    LockedPlanPill(plan: .plus)
                 }
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("YOU TYPE")
@@ -192,10 +198,10 @@ struct AISettingsView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Button {
-                    paywallPlan = .pro
+                    paywallPlan = .plus
                     showingPaywall = true
                 } label: {
-                    Text("See Pro")
+                    Text("See plans")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -282,14 +288,14 @@ struct AIDataDisclosureView: View {
             Section("On this device") {
                 Text("Rule-based parsing, voice transcription and receipt OCR run on your iPhone. Nothing leaves it.")
             }
-            Section("Tula AI (Pro, and receipts on Plus)") {
-                Text("What you type or dictate to log an expense, receipt images and their text, and your category and account names go to Google (Vertex AI), which processes them on Tula's behalf.")
+            Section("Tula AI (Plus and Pro)") {
+                Text("What you type or dictate to log an expense, receipt images, Ask Tula questions, and your category, account and frequent merchant names go to Google (Vertex AI), which processes them on Tula's behalf. Ask Tula's answers are worked out on your iPhone; your expenses are not sent.")
             }
             Section("Your own key") {
                 Text("The same data goes directly from your iPhone to the provider you chose (Google Gemini or OpenAI) under your own account with them.")
             }
             Section("Never sent") {
-                Text("Your balances, other expenses, contacts or your Tula ID.")
+                Text("Private items, your balances, other expenses, contacts or your Tula ID.")
             }
             Section {
                 SensitiveDataNotice()

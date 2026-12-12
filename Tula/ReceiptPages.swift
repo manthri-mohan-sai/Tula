@@ -8,6 +8,7 @@
 //
 
 import UIKit
+import Vision
 
 enum ReceiptPages {
     static let maxPages = 3
@@ -98,5 +99,88 @@ nonisolated enum ReceiptFingerprintStore {
             .filter { $0.1 <= matchThreshold }
             .sorted { $0.1 < $1.1 }
             .map(\.0)
+    }
+}
+
+// MARK: - More than one receipt in a photo
+
+/// On-device check, run before anything is uploaded: does this photo hold
+/// more than one receipt? Tula AI reads one receipt per scan, so a photo of
+/// several mixes their amounts. Deliberately conservative (a false alarm
+/// costs a tap, a miss costs a wrong expense), and run per page so the
+/// pages of one long invoice never count as several receipts.
+nonisolated enum ReceiptCountCheck {
+    /// Lines that close a bill. Plain "total" is left out: sub-totals and
+    /// "total qty" appear on single receipts all the time.
+    private static let closingLine = try! NSRegularExpression(
+        pattern: #"\b(grand\s*total|net\s*(amount|payable|total)|total\s*(amount|payable|due)|amount\s*(payable|due|paid)|bill\s*amount)\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let totalWord = try! NSRegularExpression(pattern: #"\b(total|amount|payable)\b"#, options: [.caseInsensitive])
+
+    /// Normalised (0...1) box of a recognised line, Vision coordinates.
+    struct Line: Equatable, Sendable {
+        var text: String
+        var box: CGRect
+    }
+
+    /// Runs Vision off the main thread. Any page that looks like several
+    /// receipts makes the whole scan count as several.
+    static func looksLikeSeveral(_ pages: [UIImage]) async -> Bool {
+        let images = pages.compactMap(\.cgImage)
+        return await Task.detached(priority: .userInitiated) {
+            images.contains { decide(lines: recognizeLines($0), rectangles: detectRectangles($0)) }
+        }.value
+    }
+
+    /// Pure decision, unit-tested.
+    static func decide(lines: [Line], rectangles: [CGRect]) -> Bool {
+        // Two closing lines side by side: receipts laid next to each other.
+        let closing = lines.filter { matches(closingLine, $0.text) }
+        for (i, a) in closing.enumerated() {
+            for b in closing[(i + 1)...] where abs(a.box.midX - b.box.midX) > 0.3 {
+                return true
+            }
+        }
+        // Two separate paper outlines, each with its own total.
+        let large = rectangles.filter { $0.width * $0.height >= 0.08 }
+        let withTotals = large.filter { rect in
+            lines.contains { rect.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) && matches(totalWord, $0.text) }
+        }
+        for (i, a) in withTotals.enumerated() {
+            for b in withTotals[(i + 1)...] {
+                let overlap = a.intersection(b)
+                let smaller = min(a.width * a.height, b.width * b.height)
+                if overlap.isNull || overlap.width * overlap.height < 0.1 * smaller { return true }
+            }
+        }
+        return false
+    }
+
+    private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    // Vision's perform is synchronous; results are read after it returns
+    // (no completion handler, so nothing can resume twice).
+    private static func recognizeLines(_ cgImage: CGImage) -> [Line] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: cgImage).perform([request])
+        return (request.results ?? []).compactMap { observation in
+            observation.topCandidates(1).first.map { Line(text: $0.string, box: observation.boundingBox) }
+        }
+    }
+
+    private static func detectRectangles(_ cgImage: CGImage) -> [CGRect] {
+        let request = VNDetectRectanglesRequest()
+        request.maximumObservations = 6
+        request.minimumSize = 0.2
+        request.minimumConfidence = 0.6
+        request.minimumAspectRatio = 0.15
+        request.quadratureTolerance = 30
+        try? VNImageRequestHandler(cgImage: cgImage).perform([request])
+        return (request.results ?? []).map(\.boundingBox)
     }
 }

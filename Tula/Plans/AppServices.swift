@@ -204,16 +204,10 @@ final class AppServices {
                 EntitlementsStore.shared.applyUsage(usage)
             }
         }
-        TulaAIBridge.onQuotaExhausted = { task in
+        TulaAIBridge.onQuotaExhausted = { task, error in
             Task { @MainActor in
-                let current = EntitlementsStore.shared.current
-                let message: String
-                if task == .receipt, current.plan == .plus {
-                    message = "\(current.limits.scanPerMonth) scans used · resets on the 1st"
-                } else {
-                    message = "Using on-device parsing for the rest of the month"
-                }
-                AppNoticeCenter.shared.post(message, systemImage: "cpu")
+                let message = AILimitCopy.notice(task: task, error: error, limits: EntitlementsStore.shared.current.limits)
+                AppNoticeCenter.shared.post(message, systemImage: "gauge.with.needle")
             }
         }
     }

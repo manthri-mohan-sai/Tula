@@ -71,9 +71,14 @@ nonisolated enum BackendError: Error, Equatable, LocalizedError, Sendable {
     var aiError: TulaAIError {
         switch self {
         case .resourceExhausted(let reason):
-            // "quota" ends Tula AI for the month; "rate" / "review-used" are
-            // per-call refusals.
-            return reason == "quota" ? .quotaExhausted : .rateLimited
+            // "quota" / "fair-use" end Tula AI for the month, "daily" for the
+            // UTC day; "rate" / "review-used" are per-call refusals.
+            switch reason {
+            case "quota": return .quotaExhausted
+            case "daily": return .dailyLimit
+            case "fair-use": return .fairUseReached
+            default: return .rateLimited
+            }
         case .permissionDenied: return .notEntitled
         case .unauthenticated: return .unauthenticated
         case .invalidArgument: return .invalidRequest

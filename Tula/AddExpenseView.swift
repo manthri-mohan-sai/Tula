@@ -129,6 +129,9 @@ struct AddExpenseView: View {
     @State private var duplicateReceiptExpense: Expense?
     @State private var possibleDuplicateText: String?
     @State private var receiptNotice: String?
+    /// The photo seems to hold more than one receipt: nothing is sent until
+    /// the user confirms it's one.
+    @State private var severalReceiptsWarning = false
     @State private var canRetryAIGate: Bool = false
     /// Free plan: a receipt photo is attached without being read.
     @State private var scanLockedForPlan: Bool = false
@@ -402,6 +405,15 @@ struct AddExpenseView: View {
                 }
             } message: {
                 Text(duplicateReceiptMessage)
+            }
+            .alert("More than one receipt?", isPresented: $severalReceiptsWarning) {
+                Button("Remove photo", role: .destructive) { clearReceipt() }
+                Button("It's one receipt") {
+                    if let image = receiptImage { runReceiptOCR(on: image) }
+                }
+                Button("Keep photo only", role: .cancel) { }
+            } message: {
+                Text("This photo seems to hold more than one receipt. Tula reads one at a time, so scan each receipt separately and the amounts won't mix. Nothing has been sent.")
             }
             .alert("Check this receipt", isPresented: Binding(
                 get: { receiptNotice != nil },
@@ -1696,7 +1708,23 @@ struct AddExpenseView: View {
             duplicateReceiptExpense = match
             return
         }
-        runReceiptOCR(on: combined)
+        guard EntitlementsStore.shared.access(.scanCloud).isGranted else {
+            runReceiptOCR(on: combined)
+            return
+        }
+        receiptOCRInFlight = true
+        let checked = Array(pages.prefix(ReceiptPages.maxPages))
+        Task {
+            let several = await ReceiptCountCheck.looksLikeSeveral(checked)
+            // A newer photo replaced this one while the check ran.
+            guard receiptImage === combined else { return }
+            if several {
+                receiptOCRInFlight = false
+                severalReceiptsWarning = true
+            } else {
+                runReceiptOCR(on: combined)
+            }
+        }
     }
 
     private func clearReceipt() {

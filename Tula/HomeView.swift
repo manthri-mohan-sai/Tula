@@ -121,6 +121,7 @@ struct HomeView: View {
     @State private var appeared = false
     @State private var showingAPIKeyPrompt = false
     @State private var showingTransfer = false
+    @State private var showingAskTula = false
     @State private var showingReceiptGallery = false
     @State private var showingEMISheet = false
     /// Explicit state-driven accent color for the glow. Updated via
@@ -760,6 +761,9 @@ struct HomeView: View {
             .sheet(isPresented: $showingTransfer) {
                 TransferFormView()
             }
+            .sheet(isPresented: $showingAskTula) {
+                AskTulaView()
+            }
             .sheet(isPresented: $showingCatchUp) {
                 CatchUpSheet(
                     state: catchUpState,
@@ -914,8 +918,9 @@ struct HomeView: View {
     @ToolbarContentBuilder
     private var homeToolbarContent: some ToolbarContent {
         // Balance the bar: search on the leading side, actions on the trailing.
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItemGroup(placement: .topBarLeading) {
             toolbarSearchButton
+            toolbarAskTulaButton
         }
 
         // More menu + Settings, grouped together on the right.
@@ -1136,6 +1141,19 @@ struct HomeView: View {
         }
         .tint(.primary)
         .accessibilityLabel("Search expenses")
+    }
+
+    /// Ask Tula: questions about spending, answered on the device. Shown on
+    /// every plan; the sheet explains Pro when it's locked.
+    private var toolbarAskTulaButton: some View {
+        Button {
+            Haptics.tap()
+            showingAskTula = true
+        } label: {
+            Image(systemName: "bubble.left.and.text.bubble.right")
+        }
+        .tint(.primary)
+        .accessibilityLabel("Ask Tula")
     }
 
     /// Overflow menu — Transfer + Receipts.

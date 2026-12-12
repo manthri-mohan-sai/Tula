@@ -130,7 +130,7 @@ final class EntitlementsStore {
     }
 
     func applyUsage(_ usage: PlanUsage) {
-        server.usage = usage
+        server.usage = server.usage.merging(usage)
         saveCache()
         publish()
     }

@@ -17,10 +17,10 @@ struct EntitlementsTests {
             "expiresAt": 1_767_225_600_000,
             "trial": ["eligible": false, "endsAt": 1_767_225_600_000, "used": true, "promoEndsAt": NSNull()],
             "limits": ["accounts": -1, "budgets": -1, "recurring": -1, "statsMonths": -1,
-                       "scanPerMonth": -1, "aiCreditsPerMonth": 300],
-            "usage": ["month": "2027-01", "scans": 2, "aiCredits": 41],
-            "features": ["byok", "pdfExport", "themes", "onDeviceScanFallback", "scanCloud",
-                         "receiptItems", "tulaAi", "askTula", "aiReview",
+                       "scanPerMonth": 10, "scanPerDay": 5, "aiCreditsPerMonth": 30, "aiPerDay": 15, "askPerMonth": 3],
+            "usage": ["month": "2027-01", "scans": 2, "aiCredits": 21, "asks": 1,
+                      "today": ["scans": 1, "aiCredits": 4], "fairUsePct": 72],
+            "features": ["byok", "pdfExport", "scanCloud", "receiptItems", "tulaAi", "askTula", "aiReview",
                          "privateExpenses", "privateVault"],
             "tulaId": "AB12-CD34", "serverTime": 1_767_225_600_000,
         ]
@@ -31,9 +31,11 @@ struct EntitlementsTests {
         #expect(entitlements.expiresAt == Date(timeIntervalSince1970: 1_767_225_600))
         #expect(entitlements.trial.used)
         #expect(entitlements.trial.promoEndsAt == nil)
-        #expect(entitlements.limits.aiCreditsPerMonth == 300)
-        #expect(entitlements.usage.aiCredits == 41)
-        #expect(entitlements.features == Set(PlanFeature.allCases))
+        #expect(entitlements.limits == .trial)
+        #expect(entitlements.usage == PlanUsage(month: "2027-01", scans: 2, aiCredits: 21, asks: 1,
+                                                today: .init(scans: 1, aiCredits: 4), fairUsePct: 72))
+        #expect(entitlements.usage.showsFairUseMeter)
+        #expect(entitlements.features == Entitlements.defaultFeatures(for: .pro))
         #expect(entitlements.tulaId == "AB12-CD34")
     }
 
@@ -84,28 +86,52 @@ struct EntitlementsTests {
         let free = Entitlements.free
         #expect(free.access(.pdfExport) == .locked(requires: .plus))
         #expect(free.access(.scanCloud) == .locked(requires: .plus))
-        #expect(free.access(.tulaAi) == .locked(requires: .pro))
-        #expect(free.access(.receiptItems) == .locked(requires: .pro))
+        #expect(free.access(.tulaAi) == .locked(requires: .plus))
+        #expect(free.access(.askTula) == .locked(requires: .pro))
     }
 
-    @Test("Plus unlocks BYOK, PDF, themes and receipt scans but not Tula AI")
+    @Test("Plus unlocks BYOK, PDF, scans with line items and AI entry, not Ask Tula or themes")
     func plusAccess() {
         let plus = Entitlements.local(plan: .plus, source: .store)
-        #expect(plus.access(.byok) == .granted)
-        #expect(plus.access(.pdfExport) == .granted)
-        #expect(plus.access(.themes) == .granted)
-        #expect(plus.access(.scanCloud) == .granted)
-        #expect(plus.access(.onDeviceScanFallback) == .granted)
-        #expect(plus.access(.tulaAi) == .locked(requires: .pro))
-        #expect(plus.access(.receiptItems) == .locked(requires: .pro))
+        for feature in [PlanFeature.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi] {
+            #expect(plus.access(feature) == .granted)
+        }
+        #expect(plus.access(.themes) != .granted)
+        #expect(plus.access(.askTula) == .locked(requires: .pro))
+        #expect(plus.access(.privateVault) == .locked(requires: .pro))
     }
 
-    @Test("Pro unlocks everything")
+    @Test("Pro unlocks everything except the retired themes and on-device scan features")
     func proAccess() {
         let pro = Entitlements.local(plan: .pro, source: .store)
-        for feature in PlanFeature.allCases {
+        for feature in PlanFeature.allCases where feature != .themes && feature != .onDeviceScanFallback {
             #expect(pro.access(feature) == .granted)
         }
+    }
+
+    @Test("pre-2.2 limits decode with no daily caps")
+    func oldLimitsDecode() throws {
+        let json: [String: Any] = ["plan": "plus", "limits": ["scanPerMonth": 30, "aiCreditsPerMonth": 0]]
+        let limits = try Entitlements.decode(jsonObject: json).limits
+        #expect(limits.scanPerDay == -1)
+        #expect(limits.aiPerDay == 0)
+        #expect(limits.askPerMonth == 0)
+    }
+
+    @Test("an ai reply's month totals move today's counts by the difference")
+    func usageMerge() {
+        let current = PlanUsage(month: "2027-01", scans: 4, aiCredits: 10, asks: 2, today: .init(scans: 1, aiCredits: 3), fairUsePct: 40)
+        let merged = current.merging(PlanUsage(month: "2027-01", scans: 5, aiCredits: 10))
+        #expect(merged.scans == 5)
+        #expect(merged.today == .init(scans: 2, aiCredits: 3))
+        #expect(merged.asks == 2)
+        #expect(merged.fairUsePct == 40)
+    }
+
+    @Test("trial-sourced Pro gets the trial limits locally")
+    func trialLocalLimits() {
+        #expect(Entitlements.local(plan: .pro, source: .trial).limits == .trial)
+        #expect(Entitlements.local(plan: .pro, source: .store).limits == .pro)
     }
 
     // MARK: - Limits

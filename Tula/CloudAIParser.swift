@@ -924,8 +924,8 @@ enum CloudAIParser {
             AIUsageCounters.record(task)
             return json
         } catch let error as TulaAIError {
-            if error == .quotaExhausted, TulaAIQuota.markExhausted(task.quotaBucket) {
-                TulaAIBridge.onQuotaExhausted?(task)
+            if TulaAIQuota.markExhausted(for: task, error: error) {
+                TulaAIBridge.onQuotaExhausted?(task, error)
             }
             aiLog.warning("[TulaAI] \(task.rawValue) failed: \(String(describing: error))")
             return nil

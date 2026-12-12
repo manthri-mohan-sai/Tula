@@ -148,7 +148,7 @@ struct PlanSettingsView: View {
                 title: "Tula Free",
                 subtitle: "Logging, bank alerts and Catch Up included",
                 progress: nil,
-                body: "Plus adds unlimited budgets, full history and PDF reports. Pro adds Tula AI.",
+                body: "Plus adds unlimited budgets, full history, PDF reports and Tula AI for receipts and entries. Pro adds fair-use scans, Ask Tula and private expenses.",
                 cta: "Compare plans",
                 ctaIsPrimary: false,
                 ctaAction: .comparePlans
@@ -176,7 +176,7 @@ struct PlanSettingsView: View {
                 title: "Tula \(current.plan.displayName) · \(term)",
                 subtitle: renewal,
                 progress: nil,
-                body: usageLine(current) + " Manage or cancel any time in the App Store.",
+                body: usageLine(current) + "\nManage or cancel any time in the App Store.",
                 cta: "Manage subscription",
                 ctaIsPrimary: false,
                 ctaAction: .manage
@@ -185,14 +185,11 @@ struct PlanSettingsView: View {
     }
 
     private func usageLine(_ current: Entitlements) -> String {
-        switch current.plan {
-        case .pro:
-            return "\(current.usage.aiCredits) smart actions this month · fair use."
-        case .plus:
-            return "\(current.usage.scans) of \(current.limits.scanPerMonth) receipt scans used this month."
-        case .free:
-            return ""
-        }
+        guard current.plan > .free else { return "" }
+        let lines = ["Receipts: " + AILimitCopy.scansLine(current),
+                     "AI entries: " + AILimitCopy.entriesLine(current),
+                     AILimitCopy.fairUseLine(current)]
+        return lines.compactMap { $0 }.joined(separator: "\n")
     }
 
     private var statusCard: some View {

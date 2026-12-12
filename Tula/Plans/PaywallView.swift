@@ -1,11 +1,12 @@
 //
-//  PaywallView.swift (PlansPaywallView: custom fallback paywall)
+//  PaywallView.swift (PlansPaywallView)
 //  Tula
 //
-//  Plans paywall (PlansPaywall mockup) in Tula's own design language.
-//  RevenueCat `default` offering with custom package ids; intro offers from
-//  the store product; per-day framing; restore; App Store offer codes and
-//  Tula promo codes. No store free trial — the 14-day trial is automatic.
+//  Tula's plans screen, the only paywall: what Plus and Pro add, monthly or
+//  yearly packages from the RevenueCat `default` offering (prices come from
+//  the store), and a Free / Plus / Pro comparison. Restore, App Store offer
+//  codes and Tula promo codes. No store free trial: the 14-day trial is
+//  automatic.
 //
 
 import SwiftUI
@@ -50,6 +51,7 @@ struct PlansPaywallView: View {
                     benefitsCard
                     termCards
                     ctaSection
+                    PlanComparisonCard(highlight: plan, current: store.current.plan)
                     footer
                 }
                 .padding(.bottom, Spacing.xxxl)
@@ -106,7 +108,7 @@ struct PlansPaywallView: View {
             Text("Spend less time tracking.")
                 .font(.largeTitle.weight(.bold))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Logging, bank alerts and Catch Up stay free forever. Upgrade for depth and Tula AI.")
+            Text("Logging, bank alerts and Catch Up stay free forever. Plus and Pro add Tula AI: receipts read for you, entries typed or spoken in plain words.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -133,26 +135,32 @@ struct PlansPaywallView: View {
     private var benefits: [Benefit] {
         switch plan {
         case .pro:
+            let pro = PlanLimits.pro
             return [
-                Benefit(icon: "sparkles", title: "Tula AI, no key needed",
-                        detail: "\"chai 40, auto 120 yesterday\" just works"),
-                Benefit(icon: "doc.text.viewfinder", title: "Receipt itemisation",
-                        detail: "Every line item, split into categories"),
-                Benefit(icon: "camera.viewfinder", title: "Receipt scans, fair use",
-                        detail: "Total, merchant, date and payment method"),
+                Benefit(icon: "doc.text.viewfinder", title: "Receipt scans, fair use",
+                        detail: "Up to \(pro.scanPerDay) a day, with line items and multi-page bills"),
+                Benefit(icon: "sparkles", title: "\(pro.aiCreditsPerMonth) AI entries a month",
+                        detail: "\"chai 40, auto 120 yesterday\" just works, typed or spoken"),
+                Benefit(icon: "bubble.left.and.text.bubble.right.fill", title: "Ask Tula",
+                        detail: "\"Food this month vs last?\" Worked out on your phone"),
+                Benefit(icon: "lock.fill", title: "Private expenses and vault",
+                        detail: "Hidden from lists, widgets, reports and AI"),
                 Benefit(icon: "checkmark.seal.fill", title: "Everything in Plus",
                         detail: "Unlimited budgets, full history, PDF reports"),
             ]
         default:
+            let plus = PlanLimits.plus
             return [
                 Benefit(icon: "chart.pie.fill", title: "Unlimited budgets & accounts",
                         detail: "And unlimited recurring rules and bills"),
                 Benefit(icon: "clock.arrow.circlepath", title: "Full history & PDF reports",
                         detail: "Every month, not just the last three"),
-                Benefit(icon: "doc.text.viewfinder", title: "30 receipt scans a month",
-                        detail: "Total, merchant, date and payment method"),
-                Benefit(icon: "paintpalette.fill", title: "All themes and app icons",
-                        detail: "Plus use your own Gemini or OpenAI key"),
+                Benefit(icon: "doc.text.viewfinder", title: "\(plus.scanPerMonth) receipt scans a month",
+                        detail: "With line items, up to \(plus.scanPerDay) a day"),
+                Benefit(icon: "sparkles", title: "\(plus.aiCreditsPerMonth) AI entries a month",
+                        detail: "Typed or spoken in plain words, up to \(plus.aiPerDay) a day"),
+                Benefit(icon: "key.fill", title: "Use your own AI key",
+                        detail: "Unlimited with your Gemini or OpenAI key"),
             ]
         }
     }
