@@ -94,6 +94,8 @@ nonisolated struct ReportExpense: Equatable, Sendable {
     var categoryName: String?
     /// Logged from a recurring rule marked as a bill.
     var isBill: Bool
+    /// Private expense or vault item (`PrivacyScope.isPrivate`).
+    var isPrivate: Bool = false
 }
 
 nonisolated struct ReportBudget: Equatable, Sendable {
@@ -101,6 +103,32 @@ nonisolated struct ReportBudget: Equatable, Sendable {
     var amount: Double
     /// Nil = Overall budget.
     var categoryID: UUID?
+    /// On a private category, or a vault budget: never named in the report.
+    var isPrivate: Bool = false
+}
+
+/// How private items enter the monthly report (screen and email alike).
+nonisolated enum ReportPrivacyMode: Equatable, Sendable {
+    /// Left out entirely (default).
+    case exclude
+    /// Pro option: one "Private" category line, never itemised — no
+    /// merchant, not the biggest expense, not named in wins / watch items.
+    case oneTotal
+
+    /// Applies the mode to the builder's input.
+    static func prepare(_ expenses: [ReportExpense], mode: ReportPrivacyMode) -> [ReportExpense] {
+        switch mode {
+        case .exclude:
+            return expenses.filter { !$0.isPrivate }
+        case .oneTotal:
+            return expenses.map { expense in
+                guard expense.isPrivate else { return expense }
+                return ReportExpense(amount: expense.amount, date: expense.date, merchant: nil,
+                                     categoryID: nil, categoryName: PrivateAggregate.label,
+                                     isBill: false, isPrivate: true)
+            }
+        }
+    }
 }
 
 // MARK: - Builder
@@ -150,7 +178,12 @@ enum MonthlyReportBuilder {
                       streakDays: Int,
                       currency: String,
                       calendar: Calendar,
-                      billsDue: Int = 0) -> MonthlyReport {
+                      billsDue: Int = 0,
+                      privacy: ReportPrivacyMode = .exclude) -> MonthlyReport {
+        // Private items are filtered before any maths, so neither the
+        // in-app report nor the email payload can carry them itemised.
+        let expenses = ReportPrivacyMode.prepare(expenses, mode: privacy)
+        let budgets = budgets.filter { !$0.isPrivate }
         let interval = calendar.dateInterval(of: .month, for: month)
             ?? DateInterval(start: month, duration: 0)
         let previousStart = calendar.date(byAdding: .month, value: -1, to: interval.start) ?? interval.start
@@ -219,7 +252,7 @@ enum MonthlyReportBuilder {
         }
         over.sort { $0.overBy > $1.overBy }
 
-        let biggestSpend = current.max { lhs, rhs in lhs.amount < rhs.amount }
+        let biggestSpend = current.filter { !$0.isPrivate }.max { lhs, rhs in lhs.amount < rhs.amount }
         let biggest = biggestSpend.map {
             MonthlyReport.BiggestExpense(
                 merchant: $0.merchant.map { clean($0, max: MonthlyReport.maxMerchantLength) }.flatMap { $0.isEmpty ? nil : $0 },
@@ -266,7 +299,7 @@ enum MonthlyReportBuilder {
         }.sorted { $0.name < $1.name }
 
         let biggestForStory = current
-            .filter { kind($0) != .loan }
+            .filter { kind($0) != .loan && !$0.isPrivate }
             .max { lhs, rhs in lhs.amount < rhs.amount }
             .map { expense -> ReportInsightsInput.Expense in
                 let merchant = merchantKey(expense)
@@ -365,13 +398,15 @@ extension MonthlyReportBuilder {
                       context: ModelContext,
                       noSpendRaw: String,
                       currency: String,
-                      calendar: Calendar = .current) -> MonthlyReport {
+                      calendar: Calendar = .current,
+                      privacy: ReportPrivacyMode = .exclude) -> MonthlyReport {
         let interval = calendar.dateInterval(of: .month, for: month)
             ?? DateInterval(start: month, duration: 0)
         let from = calendar.date(byAdding: .month, value: -1, to: interval.start) ?? interval.start
         let end = interval.end
         let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= from && $0.date < end })
         let expenses = (try? context.fetch(descriptor)) ?? []
+        let scope = PrivacyScope.make(in: context)
 
         let snapshots = expenses.map { expense in
             ReportExpense(
@@ -380,13 +415,15 @@ extension MonthlyReportBuilder {
                 merchant: expense.merchant,
                 categoryID: expense.category?.id,
                 categoryName: expense.category?.name,
-                isBill: expense.recurringRule?.isBill ?? false
+                isBill: expense.recurringRule?.isBill ?? false,
+                isPrivate: scope.isPrivate(expense)
             )
         }
 
         let budgets = ((try? context.fetch(FetchDescriptor<Budget>())) ?? [])
             .filter { $0.isActive && $0.period == .monthly }
-            .map { ReportBudget(name: $0.displayName, amount: $0.amount, categoryID: $0.category?.id) }
+            .map { ReportBudget(name: $0.displayName, amount: $0.amount, categoryID: $0.category?.id,
+                                isPrivate: scope.isPrivate($0)) }
 
         // Streak as of the month's last moment, over all logging history.
         let lastMoment = end.addingTimeInterval(-1)
@@ -404,6 +441,7 @@ extension MonthlyReportBuilder {
         }.count
 
         return build(month: month, expenses: snapshots, budgets: budgets, noSpendKeys: noSpendKeys,
-                     streakDays: streak, currency: currency, calendar: calendar, billsDue: billsDue)
+                     streakDays: streak, currency: currency, calendar: calendar, billsDue: billsDue,
+                     privacy: privacy)
     }
 }

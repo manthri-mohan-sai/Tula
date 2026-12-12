@@ -37,6 +37,14 @@ final class MonthlyReportCenter {
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var isSubmitting = false
+    /// Kept from the last run so privacy changes can rebuild the archive.
+    @ObservationIgnored private var container: ModelContainer?
+
+    /// Private items: one total only with the Pro option on, else left out.
+    static var privacyMode: ReportPrivacyMode {
+        PrivacySettings.reportIncludesPrivate && EntitlementsStore.shared.access(.privateExpenses).isGranted
+            ? .oneTotal : .exclude
+    }
 
     private init() {
         reload()
@@ -77,6 +85,7 @@ final class MonthlyReportCenter {
     /// Builds last month's report if it isn't stored yet, then keeps the
     /// notification and email in sync. Safe to call often.
     func runIfNeeded(container: ModelContainer, now: Date = .now, calendar: Calendar = .current) async {
+        self.container = container
         let previous = MonthlyReportBuilder.previousMonth(of: now, calendar: calendar)
         let key = MonthlyReportBuilder.monthKey(previous, calendar: calendar)
         // Build last month, and rebuild any stored report from before the
@@ -98,13 +107,33 @@ final class MonthlyReportCenter {
                     context: context,
                     noSpendRaw: defaults.string(forKey: "noSpendDaysRaw") ?? "",
                     currency: defaults.string(forKey: "primaryCurrencyCode") ?? "INR",
-                    calendar: calendar
+                    calendar: calendar,
+                    privacy: Self.privacyMode
                 ))
             }
         }
         scheduleNotification(now: now, calendar: calendar)
         scheduleBackgroundBuild(now: now, calendar: calendar)
         await submitPendingEmails(now: now, calendar: calendar)
+    }
+
+    /// Something was marked (un)private or the report option changed:
+    /// rebuild every stored report so neither the screens nor a pending
+    /// email carry stale private data.
+    func privacySettingsChanged(calendar: Calendar = .current) {
+        guard let container else { return }
+        let context = ModelContext(container)
+        for report in reports {
+            guard let date = DayKey.date(from: report.month + "-15", calendar: calendar) else { continue }
+            store(MonthlyReportBuilder.build(
+                month: date,
+                context: context,
+                noSpendRaw: defaults.string(forKey: "noSpendDaysRaw") ?? "",
+                currency: report.currency,
+                calendar: calendar,
+                privacy: Self.privacyMode
+            ))
+        }
     }
 
     private func store(_ report: MonthlyReport) {
