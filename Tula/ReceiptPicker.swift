@@ -11,7 +11,8 @@ import VisionKit
 /// we need the older UIImagePickerController, which is also the only
 /// path for "take a photo right now."
 ///
-/// Calls `onPick` with the chosen image, or nil if the user cancelled.
+/// Calls `onPick` with up to `ReceiptPages.maxPages` images (pages of one
+/// receipt, in order), or an empty array if the user cancelled.
 /// The picker never dismisses itself: it is the root of a SwiftUI
 /// sheet / fullScreenCover, so the caller flips the presenting state in
 /// `onPick` and SwiftUI tears the picker down. (Dismissing from UIKit as
@@ -20,7 +21,7 @@ import VisionKit
 struct ReceiptPicker: UIViewControllerRepresentable {
 
     let source: AddExpenseView.ReceiptSource
-    let onPick: (UIImage?) -> Void
+    let onPick: ([UIImage]) -> Void
     /// Called (on the main actor, before the picker appears) when the
     /// camera was requested but isn't available on this device, so the
     /// host can tell the user why the photo library opened instead.
@@ -64,7 +65,8 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     private func libraryPicker(coordinator: Coordinator) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
         config.filter = .images
-        config.selectionLimit = 1
+        config.selectionLimit = ReceiptPages.maxPages
+        config.selection = .ordered
         // `.compatible` is the older but more predictable PHPicker
         // delivery mode. `.current` (the default) sometimes returns
         // HEIC/RAW data the way it's stored on disk, which can fail
@@ -81,45 +83,46 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     // MARK: - Coordinator
     //
     // Bridges UIKit's two different delegate protocols (legacy UIImagePicker
-    // and modern PHPicker) into a single `onPick(UIImage?)` callback.
+    // and modern PHPicker) into a single `onPick([UIImage])` callback.
     // The complexity lives here so the rest of the view tree doesn't have
     // to think about delegate methods or NSItemProvider gymnastics.
 
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate,
                              PHPickerViewControllerDelegate, VNDocumentCameraViewControllerDelegate {
-        let onPick: (UIImage?) -> Void
+        let onPick: ([UIImage]) -> Void
 
-        init(onPick: @escaping (UIImage?) -> Void) {
+        init(onPick: @escaping ([UIImage]) -> Void) {
             self.onPick = onPick
         }
 
         // MARK: UIImagePickerController (camera path)
 
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey : Any]) {
-            onPick(info[.originalImage] as? UIImage)
+            onPick((info[.originalImage] as? UIImage).map { [$0] } ?? [])
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            onPick(nil)
+            onPick([])
         }
 
         // MARK: VNDocumentCameraViewController (scanner path)
         //
-        // A long receipt can be scanned as several pages; only the first is
-        // used for now.
+        // A long invoice can be scanned as several pages; the first
+        // `ReceiptPages.maxPages` are read together as one receipt.
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController,
                                           didFinishWith scan: VNDocumentCameraScan) {
-            onPick(scan.pageCount > 0 ? scan.imageOfPage(at: 0) : nil)
+            let count = min(scan.pageCount, ReceiptPages.maxPages)
+            onPick((0..<count).map { scan.imageOfPage(at: $0) })
         }
 
         func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
-            onPick(nil)
+            onPick([])
         }
 
         func documentCameraViewController(_ controller: VNDocumentCameraViewController,
                                           didFailWithError error: Error) {
-            onPick(nil)
+            onPick([])
         }
 
         // MARK: PHPickerViewController (library path)
@@ -132,34 +135,41 @@ struct ReceiptPicker: UIViewControllerRepresentable {
         // is backed by the picker's internal photo storage and gets
         // invalidated once the host dismisses the sheet in `onPick`.
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            // User tapped Cancel — empty results, propagate nil.
-            guard let provider = results.first?.itemProvider else {
-                onPick(nil)
+            let providers = results.prefix(ReceiptPages.maxPages).map(\.itemProvider)
+            guard !providers.isEmpty else {
+                onPick([])
                 return
             }
+            // Load every page before reporting, keeping the selection order.
+            var images = [UIImage?](repeating: nil, count: providers.count)
+            let group = DispatchGroup()
+            for (index, provider) in providers.enumerated() {
+                group.enter()
+                Self.loadImage(from: provider) { image in
+                    images[index] = image
+                    group.leave()
+                }
+            }
+            group.notify(queue: .main) { [weak self] in
+                self?.onPick(images.compactMap { $0 })
+            }
+        }
 
-            // Strategy 1: standard UIImage load. Works for the vast
-            // majority of photos.
+        /// Standard UIImage load first (JPEG/PNG and `.compatible` HEIC);
+        /// raw data for anything the provider can't hand over as UIImage.
+        /// Completes on the main queue.
+        private static func loadImage(from provider: NSItemProvider, completion: @escaping (UIImage?) -> Void) {
             if provider.canLoadObject(ofClass: UIImage.self) {
-                provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+                provider.loadObject(ofClass: UIImage.self) { object, _ in
                     let image = object as? UIImage
-                    DispatchQueue.main.async {
-                        self?.onPick(image)
-                    }
+                    DispatchQueue.main.async { completion(image) }
                 }
                 return
             }
-
-            // Strategy 2: fall back to raw data → UIImage manually.
-            // Some HEIC/RAW photos don't conform to UIImage class
-            // through the provider but ARE decodable via UIImage(data:).
-            // Try the public.image type which covers most formats.
             let typeID = provider.registeredTypeIdentifiers.first ?? "public.image"
-            provider.loadDataRepresentation(forTypeIdentifier: typeID) { [weak self] data, _ in
+            provider.loadDataRepresentation(forTypeIdentifier: typeID) { data, _ in
                 let image = data.flatMap { UIImage(data: $0) }
-                DispatchQueue.main.async {
-                    self?.onPick(image)
-                }
+                DispatchQueue.main.async { completion(image) }
             }
         }
     }

@@ -237,6 +237,7 @@ nonisolated struct TulaAICloudContext: Equatable, Sendable {
 /// Inputs for an `ai` v2 request (CONTRACT.md v2.0).
 nonisolated struct TulaAIV2Input: Equatable, Sendable {
     struct Account: Equatable, Sendable { let name: String; let kind: String; let last4: String? }
+    struct Page: Equatable, Sendable { let base64: String; let mime: String }
 
     /// parseText | parseVoice | parseVoiceMulti | receipt
     var task: String
@@ -245,6 +246,9 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
     var accounts: [Account] = []
     var context: TulaAICloudContext = .empty
     var now: Date = .now
+    /// Pages of one multi-page receipt (CONTRACT.md v2.1); replaces the
+    /// single image when more than one.
+    var pages: [Page] = []
 
     func inputPayload(image: String?, mime: String?) -> [String: Any] {
         let day = DateFormatter()
@@ -269,8 +273,12 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
             "ranges": Array(context.ranges.prefix(10)).map { ["merchant": String($0.merchant.prefix(60)), "low": $0.low, "high": $0.high] },
         ]
         if let text { input["text"] = String(text.prefix(4_000)) }
-        if let image { input["imageBase64"] = image }
-        if let mime { input["imageMime"] = mime }
+        if pages.count > 1 {
+            input["images"] = pages.prefix(3).map { ["base64": $0.base64, "mime": $0.mime] }
+        } else {
+            if let image { input["imageBase64"] = image }
+            if let mime { input["imageMime"] = mime }
+        }
         return input
     }
 }

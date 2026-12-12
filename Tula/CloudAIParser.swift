@@ -507,7 +507,8 @@ enum CloudAIParser {
                                    contextBlock: String = "",
                                    config: CloudAIConfig? = nil,
                                    skipResize: Bool = false,
-                                   backend: Backend? = nil) async -> ReceiptSmartParseResult? {
+                                   backend: Backend? = nil,
+                                   pages: [Data] = []) async -> ReceiptSmartParseResult? {
         let categories = cloudSafe(categories)
         let parseStart = Date()
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
@@ -556,7 +557,8 @@ enum CloudAIParser {
                 geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema),
                 imageBase64: base64Image,
                 mimeType: mimeType,
-                v2: v2Input(task: "receipt", text: nil, categories: categories, accounts: [])
+                v2: v2Input(task: "receipt", text: nil, categories: categories, accounts: [],
+                            pages: pages.count > 1 ? pages : [])
             )
         case .byok(let cfg):
             let systemPrompt: String
@@ -857,12 +859,14 @@ enum CloudAIParser {
     /// exhaustion is remembered for the month and reported once so the
     /// caller's route chain falls through to BYOK / on-device parsing.
     private static func v2Input(task: String, text: String?,
-                                categories: [CategoryEntry], accounts: [AccountEntry]) -> TulaAIV2Input {
+                                categories: [CategoryEntry], accounts: [AccountEntry],
+                                pages: [Data] = []) -> TulaAIV2Input {
         TulaAIV2Input(
             task: task,
             text: text,
             categories: categories.map(\.name),
-            accounts: accounts.map { .init(name: $0.name, kind: $0.kind, last4: $0.last4Digits) }
+            accounts: accounts.map { .init(name: $0.name, kind: $0.kind, last4: $0.last4Digits) },
+            pages: pages.prefix(3).map { .init(base64: $0.base64EncodedString(), mime: $0.detectMimeType()) }
         )
     }
 
@@ -975,7 +979,8 @@ enum CloudAIParser {
             cardLast4: cardLast4,
             items: items,
             discount: discount,
-            tax: tax
+            tax: tax,
+            receiptCount: (json["receipt_count"] as? Int) ?? flexDouble(json["receipt_count"]).map { Int($0) }
         )
     }
 
@@ -1047,7 +1052,8 @@ enum CloudAIParser {
             cardLast4: cardLast4,
             items: items,
             discount: result.discount,
-            tax: result.tax
+            tax: result.tax,
+            receiptCount: result.receiptCount
         )
     }
 

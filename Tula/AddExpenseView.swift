@@ -121,6 +121,14 @@ struct AddExpenseView: View {
     /// Once the user types in a field, it leaves this set.
     @State private var ocrExtractedFields: Set<OCRField> = []
     @State private var scanErrorMessage: String?
+    /// Pages of a multi-page receipt, sent separately to Tula AI. Empty for
+    /// single photos (`receiptImage` then is the only page).
+    @State private var receiptPages: [UIImage] = []
+    @State private var receiptFingerprint: UInt64?
+    /// A saved expense whose receipt looks like the one just picked.
+    @State private var duplicateReceiptExpense: Expense?
+    @State private var possibleDuplicateText: String?
+    @State private var receiptNotice: String?
     @State private var canRetryAIGate: Bool = false
     /// Free plan: a receipt photo is attached without being read.
     @State private var scanLockedForPlan: Bool = false
@@ -376,6 +384,32 @@ struct AddExpenseView: View {
                 if newValue != nil {
                     showingScanErrorAlert = true
                 }
+            }
+            .alert("Already saved?", isPresented: Binding(
+                get: { duplicateReceiptExpense != nil },
+                set: { if !$0 { duplicateReceiptExpense = nil } }
+            )) {
+                Button("Scan anyway") {
+                    duplicateReceiptExpense = nil
+                    if let image = receiptImage { runReceiptOCR(on: image) }
+                }
+                Button("Remove photo", role: .destructive) {
+                    duplicateReceiptExpense = nil
+                    clearReceipt()
+                }
+                Button("Keep photo only", role: .cancel) {
+                    duplicateReceiptExpense = nil
+                }
+            } message: {
+                Text(duplicateReceiptMessage)
+            }
+            .alert("Check this receipt", isPresented: Binding(
+                get: { receiptNotice != nil },
+                set: { if !$0 { receiptNotice = nil } }
+            )) {
+                Button("OK", role: .cancel) { receiptNotice = nil }
+            } message: {
+                Text(receiptNotice ?? "")
             }
             .alert("Unable to Read Receipt",
                    isPresented: $showingScanErrorAlert) {
@@ -1356,22 +1390,16 @@ struct AddExpenseView: View {
             Button("Cancel", role: .cancel) { }
         }
         .fullScreenCover(isPresented: $showingCamera) {
-            ReceiptPicker(source: .camera) { image in
+            ReceiptPicker(source: .camera) { pages in
                 showingCamera = false
-                guard let image else { return }
-                Haptics.success()
-                receiptImage = image
-                runReceiptOCR(on: image)
+                acceptReceiptPages(pages)
             }
             .ignoresSafeArea()
         }
         .sheet(isPresented: $showingLibraryPicker) {
-            ReceiptPicker(source: .library) { image in
+            ReceiptPicker(source: .library) { pages in
                 showingLibraryPicker = false
-                guard let image else { return }
-                Haptics.success()
-                receiptImage = image
-                runReceiptOCR(on: image)
+                acceptReceiptPages(pages)
             }
         }
     }
@@ -1486,6 +1514,12 @@ struct AddExpenseView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+                    if let possibleDuplicateText {
+                        Label(possibleDuplicateText, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer()
@@ -1515,7 +1549,7 @@ struct AddExpenseView: View {
 
                 Button {
                     Haptics.tap()
-                    receiptImage = nil
+                    clearReceipt()
                     ocrExtractedFields.removeAll()
                 } label: {
                     Image(systemName: "trash")
@@ -1647,6 +1681,84 @@ struct AddExpenseView: View {
         return "Filled: \(parts.joined(separator: " + "))"
     }
 
+    // MARK: Receipt pages & duplicates
+
+    private func acceptReceiptPages(_ pages: [UIImage]) {
+        guard let combined = ReceiptPages.stitch(pages) else { return }
+        Haptics.success()
+        receiptImage = combined
+        receiptPages = pages.count > 1 ? Array(pages.prefix(ReceiptPages.maxPages)) : []
+        possibleDuplicateText = nil
+        receiptFingerprint = pages.first.flatMap(ReceiptFingerprint.hash)
+        if let fingerprint = receiptFingerprint, let match = savedExpense(matching: fingerprint) {
+            // Ask before reading again: a re-scan costs a scan and usually
+            // means a duplicate expense.
+            duplicateReceiptExpense = match
+            return
+        }
+        runReceiptOCR(on: combined)
+    }
+
+    private func clearReceipt() {
+        receiptImage = nil
+        receiptPages = []
+        receiptFingerprint = nil
+        possibleDuplicateText = nil
+    }
+
+    private func savedExpense(matching fingerprint: UInt64) -> Expense? {
+        let editingID = existingExpense?.id
+        for id in ReceiptFingerprintStore.matches(for: fingerprint) where id != editingID {
+            var descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.id == id })
+            descriptor.fetchLimit = 1
+            if let expense = try? context.fetch(descriptor).first { return expense }
+        }
+        return nil
+    }
+
+    private var duplicateReceiptMessage: String {
+        guard let expense = duplicateReceiptExpense else { return "" }
+        let day = expense.date.formatted(date: .abbreviated, time: .omitted)
+        if PrivacyScope.make(in: context).isPrivate(expense) {
+            return "This receipt looks like one you already saved on \(day). Scanning it again may create a duplicate."
+        }
+        let place = expense.merchant.map { " at \($0)" } ?? ""
+        return "This receipt looks like one you saved on \(day): \(Currency.format(expense.amount))\(place). Scanning it again may create a duplicate."
+    }
+
+    /// Same amount within a day of the form's date and a matching merchant
+    /// (when both have one) — a likely second entry for one purchase.
+    private func duplicateHint(amount: Double?, merchant: String?) -> String? {
+        guard let amount, amount > 0 else { return nil }
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: date)
+        guard let from = calendar.date(byAdding: .day, value: -1, to: day),
+              let to = calendar.date(byAdding: .day, value: 2, to: day) else { return nil }
+        let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= from && $0.date < to })
+        guard let candidates = try? context.fetch(descriptor) else { return nil }
+        let scope = PrivacyScope.make(in: context)
+        let key = merchant.map(Self.merchantKey)
+        let editingID = existingExpense?.id
+        let match = candidates.first { candidate in
+            guard candidate.id != editingID, !scope.isPrivate(candidate),
+                  abs(candidate.amount - amount) < 0.5 else { return false }
+            guard let key, !key.isEmpty, let other = candidate.merchant.map(Self.merchantKey), !other.isEmpty else { return true }
+            return key.contains(other) || other.contains(key)
+        }
+        guard let match else { return nil }
+        let place = match.merchant.map { " at \($0)" } ?? ""
+        return "Possible duplicate: \(Currency.format(match.amount))\(place) on \(match.date.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    private static func merchantKey(_ name: String) -> String {
+        name.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    private func recordReceiptFingerprint(for expense: Expense) {
+        guard let receiptFingerprint, expense.receiptImageData != nil else { return }
+        ReceiptFingerprintStore.record(receiptFingerprint, expenseID: expense.id)
+    }
+
     /// Trigger Vision OCR on the freshly attached image. Runs as a
     /// detached task so it doesn't block the UI. Results pre-fill the
     /// form's amount + merchant fields when present, and mark those
@@ -1689,6 +1801,7 @@ struct AddExpenseView: View {
         let contextBlock = FMContextBuilder.build(modelContext: context)
 
         let isDirectImageMode = SmartExpenseParser.hasCloudVision
+        let extraPages = receiptPages
         #if DEBUG
         print(SmartExpenseParser.routingDiagnostics(for: .receipt) + " directImage=\(isDirectImageMode)")
         #endif
@@ -1726,11 +1839,15 @@ struct AddExpenseView: View {
                             return nil
                         }
                         guard let optimizedData = CloudAIParser.prepareImageForGemini(image) else { return nil }
+                        let pageData = extraPages.count > 1
+                            ? extraPages.compactMap { CloudAIParser.prepareImageForGemini($0) }
+                            : []
                         return await SmartExpenseParser.parseReceiptImage(
                             optimizedData,
                             categories: categoryEntries,
                             contextBlock: contextBlock,
-                            skipResize: true
+                            skipResize: true,
+                            pages: pageData
                         )
                     }
 
@@ -1767,6 +1884,9 @@ struct AddExpenseView: View {
 
             await MainActor.run {
                 receiptOCRInFlight = false
+                if let count = smartResult?.receiptCount, count > 1 {
+                    receiptNotice = "Found \(count) receipts in this photo, but only one was read. Scan each receipt on its own so amounts don't get mixed up."
+                }
 
                 if directMode,
                    let gateResult,
@@ -1944,6 +2064,11 @@ struct AddExpenseView: View {
                         selectedAccount = matched
                     }
                 }
+
+                possibleDuplicateText = duplicateHint(
+                    amount: amount > 0 ? amount : nil,
+                    merchant: merchant.isEmpty ? nil : merchant
+                )
             }
         }
     }
@@ -2272,6 +2397,7 @@ struct AddExpenseView: View {
                 // Attach receipt to first split only — avoids N copies of same blob.
                 if i == 0 { expense.receiptImageData = receiptData }
                 context.insert(expense)
+                if i == 0 { recordReceiptFingerprint(for: expense) }
                 UserLearningEngine.learn(
                     merchant: expense.merchant,
                     category: expense.category?.name,
@@ -2325,6 +2451,7 @@ struct AddExpenseView: View {
             // receiptImage = nil), clear the stored blob.
             if receiptImage != nil {
                 existingExpense.receiptImageData = receiptData
+                recordReceiptFingerprint(for: existingExpense)
             } else {
                 existingExpense.receiptImageData = nil
             }
@@ -2340,6 +2467,7 @@ struct AddExpenseView: View {
             expense.discount = discount > 0 ? discount : nil
             expense.receiptImageData = receiptData
             context.insert(expense)
+            recordReceiptFingerprint(for: expense)
             UserLearningEngine.learn(
                 merchant: expense.merchant,
                 category: expense.category?.name,

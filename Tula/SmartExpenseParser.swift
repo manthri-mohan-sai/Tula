@@ -566,7 +566,8 @@ enum SmartExpenseParser {
     static func parseReceiptImage(_ imageData: Data,
                                    categories: [CategoryEntry],
                                    contextBlock: String = "",
-                                   skipResize: Bool = false) async -> ReceiptSmartParseResult? {
+                                   skipResize: Bool = false,
+                                   pages: [Data] = []) async -> ReceiptSmartParseResult? {
         guard !categories.isEmpty, !imageData.isEmpty else { return nil }
 
         // Cloud routes read the image directly (Tula AI, then the user's own
@@ -574,7 +575,7 @@ enum SmartExpenseParser {
         for route in routes(for: .receipt) {
             switch route {
             case .tulaAI:
-                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, skipResize: skipResize, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed)) {
+                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, skipResize: skipResize, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed), pages: pages) {
                     return result
                 }
             case .byok(let provider):
@@ -1401,6 +1402,8 @@ struct ReceiptSmartParseResult: Codable, Sendable {
     let items: [ReceiptLineItem]
     let discount: Double?
     let tax: Double?
+    /// Separate receipts the model saw in the photo; > 1 means several bills.
+    var receiptCount: Int? = nil
 }
 
 /// Public line item type — one row in a receipt's purchased-items list.
