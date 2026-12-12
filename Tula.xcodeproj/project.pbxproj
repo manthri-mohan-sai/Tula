@@ -107,6 +107,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Currency.swift,
+				PrivacyDisplay.swift,
 				WatchSyncPayload.swift,
 			);
 			target = 47379212307CFD19002030D7 /* TulaWatch Watch App */;
@@ -115,6 +116,7 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Currency.swift,
+				PrivacyDisplay.swift,
 				WatchSyncPayload.swift,
 			);
 			target = 47379429307D0043002030D7 /* TulaWatchComplicationExtension */;
@@ -154,6 +156,8 @@
 				FMContextBuilder.swift,
 				MerchantRuleResolver.swift,
 				Models.swift,
+				PrivacyDisplay.swift,
+				PrivacyScope.swift,
 				ReceiptMeta.swift,
 				ReceiptStorage.swift,
 				SharedStorage.swift,
@@ -177,6 +181,7 @@
 			membershipExceptions = (
 				Currency.swift,
 				OpenTulaActionIntent.swift,
+				PrivacyDisplay.swift,
 				SharedAppearance.swift,
 				TulaSpendWave.swift,
 				WidgetSnapshot.swift,

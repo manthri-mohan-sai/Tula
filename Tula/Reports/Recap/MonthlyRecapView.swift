@@ -341,7 +341,7 @@ private struct RecapVerdictPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RecapHeadline(report.verdict?.headline ?? report.homeTitle)
+            RecapHeadline(ReportFormat.text(report.verdict?.headline ?? report.homeTitle, currency: report.currency))
             if let sub = report.verdict?.sub {
                 Text(sub)
                     .font(.body.weight(.semibold))
@@ -600,7 +600,7 @@ private struct RecapWinsPage: View {
                 }
             }
             ForEach(Array(extras.enumerated()), id: \.offset) { index, extra in
-                textRow("\(extra.figure) \(extra.caption)", extra.detail, delay: 0.5 + Double(index) * 0.1)
+                textRow(ReportFormat.text("\(extra.figure) \(extra.caption)", currency: report.currency), ReportFormat.text(extra.detail, currency: report.currency), delay: 0.5 + Double(index) * 0.1)
             }
             if let setAside = report.setAside, setAside.total > 0, hero?.kind != "setAside" {
                 setAsideStrip(setAside)
@@ -627,7 +627,7 @@ private struct RecapWinsPage: View {
                 RecapBarView(bar: bar, tint: RecapStyle.green)
                     .padding(.top, Spacing.md)
             } else {
-                Text(hero.detail)
+                Text(ReportFormat.text(hero.detail, currency: report.currency))
                     .font(.subheadline)
                     .foregroundStyle(RecapStyle.soft)
             }
@@ -639,7 +639,7 @@ private struct RecapWinsPage: View {
     }
 
     private func heroFigure(_ hero: RecapHighlight) -> some View {
-        Text(hero.figure)
+        Text(ReportFormat.text(hero.figure, currency: report.currency))
             .font(.system(size: 56, weight: .bold, design: .rounded))
             .foregroundStyle(RecapStyle.green)
             .lineLimit(1)
@@ -654,7 +654,7 @@ private struct RecapWinsPage: View {
 
     private func tileView(_ tile: Tile, delay: Double) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text(tile.figure)
+            Text(ReportFormat.text(tile.figure, currency: report.currency))
                 .font(.system(.title, design: .rounded, weight: .bold))
                 .foregroundStyle(RecapStyle.green)
                 .lineLimit(1)
@@ -729,10 +729,10 @@ private struct RecapWatchPage: View {
         VStack(alignment: .leading, spacing: 0) {
             RecapEyebrow(text: "Worth a look", color: RecapStyle.orange)
                 .padding(.bottom, Spacing.sm)
-            RecapHeadline(items.first?.title ?? "")
+            RecapHeadline(ReportFormat.text(items.first?.title ?? "", currency: report.currency))
             Spacer(minLength: Spacing.xxl)
             if let top {
-                Text(top.figure)
+                Text(ReportFormat.text(top.figure, currency: report.currency))
                     .font(.system(size: 64, weight: .bold, design: .rounded))
                     .foregroundStyle(RecapStyle.orange)
                     .lineLimit(1)
@@ -745,20 +745,20 @@ private struct RecapWatchPage: View {
                     RecapBarView(bar: bar, tint: RecapStyle.orange)
                         .padding(.top, Spacing.xxl)
                 } else {
-                    Text(top.detail)
+                    Text(ReportFormat.text(top.detail, currency: report.currency))
                         .font(.subheadline)
                         .padding(.top, Spacing.md)
                 }
             } else if let first = items.first {
-                Text(first.detail)
+                Text(ReportFormat.text(first.detail, currency: report.currency))
                     .font(.body)
                     .foregroundStyle(RecapStyle.soft)
             }
             ForEach(Array(items.dropFirst().prefix(2).enumerated()), id: \.offset) { index, item in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
+                    Text(ReportFormat.text(item.title, currency: report.currency))
                         .font(.subheadline.weight(.semibold))
-                    Text(item.detail)
+                    Text(ReportFormat.text(item.detail, currency: report.currency))
                         .font(.footnote)
                         .foregroundStyle(RecapStyle.soft)
                 }
@@ -792,7 +792,7 @@ private struct RecapNextStepPage: View {
             RecapEyebrow(text: eyebrow, color: RecapStyle.amber)
                 .padding(.bottom, Spacing.sm)
             if let step = report.nextStep {
-                RecapHeadline(step.title)
+                RecapHeadline(ReportFormat.text(step.title, currency: report.currency))
                 Spacer(minLength: Spacing.xxl)
                 if let title = actionTitle(for: step) {
                     Button {

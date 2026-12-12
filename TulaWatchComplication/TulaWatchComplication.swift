@@ -74,6 +74,7 @@ struct TodaySpendProvider: TimelineProvider {
 /// below 10K we keep one decimal ("₹1.2K", "₹2K", "₹250") and only hand
 /// off to `Currency.compact` for lakh / crore / million figures.
 private func compactAmount(_ amount: Double, code: String) -> String {
+    if PrivacyDisplay.shared.hideNumbers { return PrivacyDisplay.masked(code: code) }
     guard Swift.abs(amount) < 10_000 else {
         return Currency.compact(amount, code: code)
     }

@@ -75,7 +75,18 @@ enum Currency {
     /// for fields where alignment matters (e.g. ledger columns). Passing
     /// `false` is no longer common — kept for backward-compat with
     /// callers that explicitly want integer display regardless.
+    ///
+    /// **Hide numbers**: returns the mask ("₹ ••••") while
+    /// `PrivacyDisplay.hideNumbers` is on. Anything that leaves the screen
+    /// as data (exports, stored notes, prompts, report payloads) must use
+    /// `plainFormat` instead.
     nonisolated static func format(_ amount: Double, code: String, showDecimals: Bool = false) -> String {
+        if PrivacyDisplay.shared.hideNumbers { return PrivacyDisplay.masked(code: code) }
+        return plainFormat(amount, code: code, showDecimals: showDecimals)
+    }
+
+    /// `format` without the Hide numbers mask, for data rather than display.
+    nonisolated static func plainFormat(_ amount: Double, code: String, showDecimals: Bool = false) -> String {
         let f = NumberFormatter()
         f.numberStyle = .currency
         f.currencyCode = code
@@ -107,6 +118,12 @@ enum Currency {
     }
 
     static func compact(_ amount: Double, code: String) -> String {
+        if PrivacyDisplay.shared.hideNumbers { return PrivacyDisplay.masked(code: code) }
+        return plainCompact(amount, code: code)
+    }
+
+    /// `compact` without the Hide numbers mask (PDF export).
+    static func plainCompact(_ amount: Double, code: String) -> String {
         let sym = symbol(for: code)
         let abs = Swift.abs(amount)
 

@@ -82,7 +82,7 @@ enum AppLockManager {
     /// Attempts authentication and reports *why* it didn't succeed. When
     /// the device cannot authenticate at all, the lock is disabled so the
     /// user is never locked out of their own data.
-    static func authenticateDetailed() async -> Outcome {
+    static func authenticateDetailed(reason: String = "Unlock Tula to view your expenses") async -> Outcome {
         let context = LAContext()
         context.localizedCancelTitle = "Cancel"
 
@@ -96,7 +96,7 @@ enum AppLockManager {
         do {
             let ok = try await context.evaluatePolicy(
                 .deviceOwnerAuthentication,
-                localizedReason: "Unlock Tula to view your expenses"
+                localizedReason: reason
             )
             return ok ? .success : .failed
         } catch let error as LAError {
@@ -116,10 +116,41 @@ enum AppLockManager {
         }
     }
 
-    /// Turns the lock off. Writes the same key the Settings toggle and
-    /// `TulaApp` read, so the change is picked up everywhere.
+    /// Turns the device lock off when the device can no longer
+    /// authenticate. Tula PIN modes don't depend on the device and stay on.
     static func disableLock() {
         UserDefaults.standard.set(false, forKey: enabledKey)
+        if PrivacySettings.lockMode == .device {
+            PrivacySettings.lockMode = .off
+        }
+    }
+
+    /// Current biometric enrollment fingerprint (`evaluatedPolicyDomainState`),
+    /// nil when biometrics aren't available.
+    static func currentBiometricDomainState() -> Data? {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            return nil
+        }
+        return context.evaluatedPolicyDomainState
+    }
+
+    /// Biometrics only — no device-passcode fallback. Used by "Tula PIN +
+    /// biometrics", where the fallback is the Tula PIN.
+    static func authenticateBiometricsOnly(reason: String) async -> Bool {
+        let context = LAContext()
+        context.localizedFallbackTitle = "Use PIN"
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            return false
+        }
+        do {
+            return try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                                    localizedReason: reason)
+        } catch {
+            return false
+        }
     }
 
     private static func unavailableMessage(for error: NSError?) -> String {
@@ -133,117 +164,6 @@ enum AppLockManager {
             return "Biometric authentication isn't available on this device. App Lock has been turned off."
         default:
             return "This device can't authenticate right now, so App Lock has been turned off."
-        }
-    }
-}
-
-/// Overlay view shown when the app is locked. Displays a blurred
-/// background with a lock icon and "Unlock" button.
-struct AppLockView: View {
-    let onUnlock: () -> Void
-
-    @State private var isAuthenticating = false
-    @State private var feedback: String?
-    @State private var lockDisabled = false
-
-    // Resolved once per view instance instead of building an LAContext
-    // on every render.
-    private let biometricName = AppLockManager.biometricTypeName
-    private let biometricIcon = AppLockManager.biometricIconName
-
-    @ScaledMetric(relativeTo: .largeTitle) private var watermarkSize: CGFloat = 80
-    @ScaledMetric(relativeTo: .largeTitle) private var glyphSize: CGFloat = 48
-
-    var body: some View {
-        ZStack {
-            Color(uiColor: .systemBackground)
-                .ignoresSafeArea()
-
-            VStack(spacing: Spacing.xl) {
-                Spacer()
-
-                Text("तुला")
-                    .font(.system(size: watermarkSize, weight: .bold))
-                    .foregroundStyle(Color.tulaBrandFallback.opacity(0.3))
-                    .accessibilityHidden(true)
-
-                Image(systemName: biometricIcon)
-                    .font(.system(size: glyphSize))
-                    .foregroundStyle(Color.tulaBrandFallback)
-                    .padding(.bottom, Spacing.sm)
-                    .accessibilityHidden(true)
-
-                Text("Tula is Locked")
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-
-                Text(lockDisabled ? "App Lock has been turned off." : "Use \(biometricName) to unlock")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, Spacing.xl)
-
-                if let feedback {
-                    HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-                        Image(systemName: lockDisabled ? "info.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(lockDisabled ? Color.secondary : .orange)
-                            .accessibilityHidden(true)
-                        Text(feedback)
-                            .font(.footnote)
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .padding(.horizontal, Spacing.xl)
-                    .accessibilityElement(children: .combine)
-                }
-
-                Button {
-                    if lockDisabled {
-                        onUnlock()
-                    } else {
-                        unlock()
-                    }
-                } label: {
-                    Text(lockDisabled ? "Continue" : (feedback == nil ? "Unlock" : "Try Again"))
-                        .font(.headline)
-                        .foregroundStyle(Color.onBrand)
-                        .frame(maxWidth: 320)
-                        .frame(minHeight: 44)
-                        .padding(.vertical, Spacing.xs)
-                        .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.medium))
-                }
-                .padding(.horizontal, Spacing.xl)
-                .disabled(isAuthenticating)
-
-                Spacer()
-                Spacer()
-            }
-        }
-        .onAppear { unlock() }
-    }
-
-    private func unlock() {
-        guard !isAuthenticating else { return }
-        isAuthenticating = true
-        Task {
-            let outcome = await AppLockManager.authenticateDetailed()
-            await MainActor.run {
-                isAuthenticating = false
-                switch outcome {
-                case .success:
-                    feedback = nil
-                    onUnlock()
-                case .cancelled:
-                    feedback = "Authentication was cancelled. Tap Try Again to unlock."
-                case .failed:
-                    feedback = "\(biometricName) didn't match. Tap Try Again to unlock."
-                    AccessibilityNotification.Announcement("Authentication failed. Try again.").post()
-                case .unavailable(let message):
-                    lockDisabled = true
-                    feedback = message
-                    AccessibilityNotification.Announcement(message).post()
-                }
-            }
         }
     }
 }

@@ -41,6 +41,7 @@ struct AccountDTO: Codable {
     let creditLimit: Double?
     let openingBalance: Double
     let last4Digits: String?     // Added in schema v2
+    var isVault: Bool? = nil     // Privacy fields: optional so older backups decode
 }
 
 struct CategoryDTO: Codable {
@@ -51,6 +52,7 @@ struct CategoryDTO: Codable {
     let isArchived: Bool
     let sortOrder: Int
     let createdAt: Date
+    var isPrivate: Bool? = nil
 }
 
 struct ExpenseDTO: Codable {
@@ -67,6 +69,7 @@ struct ExpenseDTO: Codable {
     let recurringRuleID: UUID?
     /// Receipt image JPEG data. Optional so v1 backups (without images) decode.
     let receiptImageData: Data?
+    var isPrivate: Bool? = nil
 }
 
 struct TransferDTO: Codable {
@@ -121,6 +124,7 @@ struct MerchantRuleDTO: Codable {
     let createdAt: Date
     let categoryID: UUID?
     let accountID: UUID?
+    var isPrivate: Bool? = nil
 }
 
 struct BudgetDTO: Codable {
@@ -131,6 +135,7 @@ struct BudgetDTO: Codable {
     let isActive: Bool
     let createdAt: Date
     let categoryID: UUID?
+    var isVault: Bool? = nil
 }
 
 // MARK: - Backup Manager
@@ -369,6 +374,7 @@ enum BackupManager {
             account.isArchived = dto.isArchived
             account.createdAt = dto.createdAt
             account.last4Digits = dto.last4Digits
+            account.isVault = dto.isVault ?? false
             context.insert(account)
             accountByID[dto.id] = account
         }
@@ -384,6 +390,7 @@ enum BackupManager {
             cat.id = dto.id
             cat.isArchived = dto.isArchived
             cat.createdAt = dto.createdAt
+            cat.isPrivate = dto.isPrivate ?? false
             context.insert(cat)
             categoryByID[dto.id] = cat
         }
@@ -397,6 +404,7 @@ enum BackupManager {
             )
             rule.id = dto.id
             rule.createdAt = dto.createdAt
+            rule.isPrivate = dto.isPrivate ?? false
             context.insert(rule)
         }
 
@@ -455,6 +463,7 @@ enum BackupManager {
             expense.createdAt = dto.createdAt
             expense.recurringRule = dto.recurringRuleID.flatMap { ruleByID[$0] }
             expense.receiptImageData = dto.receiptImageData
+            expense.isPrivate = dto.isPrivate ?? false
             context.insert(expense)
         }
 
@@ -486,6 +495,7 @@ enum BackupManager {
             budget.id = dto.id
             budget.isActive = dto.isActive
             budget.createdAt = dto.createdAt
+            budget.isVault = dto.isVault ?? false
             context.insert(budget)
         }
 
@@ -618,7 +628,8 @@ extension AccountDTO {
             currencyCode: a.currencyCode, iconKey: a.iconKey, colorHex: a.colorHex,
             isArchived: a.isArchived, sortOrder: a.sortOrder, createdAt: a.createdAt,
             creditLimit: a.creditLimit, openingBalance: a.openingBalance,
-            last4Digits: a.last4Digits
+            last4Digits: a.last4Digits,
+            isVault: a.isVault
         )
     }
 }
@@ -628,7 +639,8 @@ extension CategoryDTO {
     static func from(_ c: Category) -> CategoryDTO {
         CategoryDTO(
             id: c.id, name: c.name, iconKey: c.iconKey, colorHex: c.colorHex,
-            isArchived: c.isArchived, sortOrder: c.sortOrder, createdAt: c.createdAt
+            isArchived: c.isArchived, sortOrder: c.sortOrder, createdAt: c.createdAt,
+            isPrivate: c.isPrivate
         )
     }
 }
@@ -642,7 +654,8 @@ extension ExpenseDTO {
             source: e.source.rawValue, createdAt: e.createdAt,
             categoryID: e.category?.id, accountID: e.account?.id,
             recurringRuleID: e.recurringRule?.id,
-            receiptImageData: includeAttachment ? e.receiptImageData : nil
+            receiptImageData: includeAttachment ? e.receiptImageData : nil,
+            isPrivate: e.isPrivate
         )
     }
 }
@@ -686,7 +699,8 @@ extension MerchantRuleDTO {
         MerchantRuleDTO(
             id: m.id, pattern: m.pattern, isUserDefined: m.isUserDefined,
             createdAt: m.createdAt,
-            categoryID: m.category?.id, accountID: m.account?.id
+            categoryID: m.category?.id, accountID: m.account?.id,
+            isPrivate: m.isPrivate
         )
     }
 }
@@ -696,7 +710,8 @@ extension BudgetDTO {
         BudgetDTO(
             id: b.id, amount: b.amount, periodRaw: b.periodRaw,
             startDate: b.startDate, isActive: b.isActive,
-            createdAt: b.createdAt, categoryID: b.category?.id
+            createdAt: b.createdAt, categoryID: b.category?.id,
+            isVault: b.isVault
         )
     }
 }

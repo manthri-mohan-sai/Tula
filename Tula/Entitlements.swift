@@ -50,14 +50,27 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     case tulaAi
     case askTula
     case aiReview
+    /// Mark expenses, categories and merchants private; "include private
+    /// items" options for export and the monthly report.
+    case privateExpenses
+    case privateVault
 
     /// Cheapest plan that unlocks the feature — drives upsell copy.
     var minimumPlan: PlanTier {
         switch self {
         case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud:
             return .plus
-        case .receiptItems, .tulaAi, .askTula, .aiReview:
+        case .receiptItems, .tulaAi, .askTula, .aiReview, .privateExpenses, .privateVault:
             return .pro
+        }
+    }
+
+    /// Device-only features the plan implies even when the server's feature
+    /// list predates them (nothing server-side depends on them).
+    var isImpliedByPlan: Bool {
+        switch self {
+        case .privateExpenses, .privateVault: return true
+        default: return false
         }
     }
 }
@@ -332,7 +345,9 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
     // MARK: Gating
 
     func access(_ feature: PlanFeature) -> PlanAccess {
-        features.contains(feature) ? .granted : .locked(requires: feature.minimumPlan)
+        if features.contains(feature) { return .granted }
+        if feature.isImpliedByPlan && plan >= feature.minimumPlan { return .granted }
+        return .locked(requires: feature.minimumPlan)
     }
 
     /// Whether one more item of `resource` may be created. `current` is the

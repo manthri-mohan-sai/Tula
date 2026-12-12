@@ -224,7 +224,7 @@ nonisolated struct ReportStory: Equatable, Sendable {
 nonisolated enum ReportInsights {
 
     static func rupees(_ paise: Int, currency: String) -> String {
-        Currency.format((Double(paise) / 100).rounded(), code: currency)
+        Currency.plainFormat((Double(paise) / 100).rounded(), code: currency)
     }
 
     static func wholePct(_ value: Double) -> Int {

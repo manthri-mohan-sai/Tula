@@ -268,13 +268,13 @@ struct AccountSettingsView: View {
 
     // MARK: Nonce
 
-    private static func randomNonce(length: Int = 32) -> String {
+    static func randomNonce(length: Int = 32) -> String {
         let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
         var generator = SystemRandomNumberGenerator()
         return String((0..<length).map { _ in charset[Int.random(in: 0..<charset.count, using: &generator)] })
     }
 
-    private static func sha256(_ input: String) -> String {
+    static func sha256(_ input: String) -> String {
         SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }

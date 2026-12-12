@@ -246,7 +246,7 @@ enum ReceiptStorage {
             // but keeping each formatter self-contained avoids
             // import gymnastics in the share extension.
             let maxInline = 5
-            let parts = items.map { "\($0.name) \(Currency.format($0.price, code: currencyCode))" }
+            let parts = items.map { "\($0.name) \(Currency.plainFormat($0.price, code: currencyCode))" }
             let itemStr: String
             if parts.count > maxInline {
                 let visible = parts.prefix(maxInline).joined(separator: " · ")
@@ -256,7 +256,7 @@ enum ReceiptStorage {
                 itemStr = parts.joined(separator: " · ")
             }
             if let total = amount {
-                return "\(itemStr) (Total \(Currency.format(total, code: currencyCode)))"
+                return "\(itemStr) (Total \(Currency.plainFormat(total, code: currencyCode)))"
             }
             return itemStr
         }

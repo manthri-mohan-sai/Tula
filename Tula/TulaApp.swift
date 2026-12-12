@@ -29,6 +29,8 @@ struct TulaApp: App {
         WidgetRefresh.onRefresh = { context in
             WatchSyncManager.shared.pushSnapshot(using: context)
         }
+        PrivacySession.shared.configureAtLaunch()
+        PrivacyOverlayWindow.shared.container = sharedContainer
     }
     /// User opt-out for the launch animation. Defaults true (animation
     /// shown). Users who've seen the तु calligraphy 200 times can flip
@@ -53,15 +55,8 @@ struct TulaApp: App {
     @State private var shareExtensionDidSaveTick: Int = 0
 
     @State private var launchAnimationDone: Bool = false
-    @AppStorage("appLockEnabled") private var appLockEnabled: Bool = false
-    @AppStorage("appLockDelay") private var appLockDelay: Int = 0
-    /// Reads UserDefaults directly so the lock is active on cold launch.
-    @State private var isLocked: Bool = UserDefaults.standard.bool(forKey: "appLockEnabled")
-    /// Timestamp when the app last entered background. Used with
-    /// `appLockDelay` to implement a grace period — if the user returns
-    /// within the configured window, the lock screen auto-dismisses
-    /// without requiring biometric auth.
-    @State private var backgroundedAt: Date?
+    /// Lock state, unlock session and the private scope.
+    private let privacy = PrivacySession.shared
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -141,6 +136,7 @@ struct TulaApp: App {
                             SeedData.installIfNeeded(into: context)
                             seedDataInstalled = true
                         }
+                        privacy.refreshScope(using: context)
                         // Heavy work runs on a background thread with its
                         // own ModelContext. RecurringEngine.generateMissing
                         // loops through every rule doing repeated SwiftData
@@ -198,18 +194,13 @@ struct TulaApp: App {
                             .interactiveDismissDisabled()
                     }
 
-                // Lock screen sits behind the splash animation so it's
-                // already rendered when the splash finishes — no flash.
-                // FaceID triggers silently during the splash via onAppear;
-                // if it succeeds, the lock clears before splash ends and
-                // the user goes straight to home.
-                if isLocked {
-                    AppLockView {
-                        withAnimation(AppAnimation.gentle) {
-                            isLocked = false
-                        }
-                    }
-                    .zIndex(2)
+                // Opaque cover behind the splash so no content shows on a
+                // locked cold start. The lock screen itself lives in
+                // `PrivacyOverlayWindow` (above sheets) and appears once the
+                // splash is done.
+                if privacy.isLocked {
+                    PrivacyCoverView()
+                        .zIndex(2)
                 }
 
                 if !launchAnimationDone {
@@ -224,42 +215,20 @@ struct TulaApp: App {
                     .zIndex(3)
                 }
             }
+            .onChange(of: launchAnimationDone, initial: true) { _, done in
+                if done { PrivacyOverlayWindow.shared.isReadyForLockScreen = true }
+            }
         }
         .modelContainer(sharedContainer)
-        .onChange(of: scenePhase) { oldPhase, newPhase in
+        .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 AppServices.shared.handleBecameActive()
                 let reportContainer = sharedContainer
                 Task { await MonthlyReportCenter.shared.runIfNeeded(container: reportContainer) }
 
-                // Grace period: if the user returns within the configured
-                // delay, auto-unlock without requiring biometric auth.
-                // The lock screen was shown on background to hide content
-                // from the app switcher; this just lifts it silently.
-                if appLockEnabled && isLocked && appLockDelay > 0,
-                   let bg = backgroundedAt,
-                   Date.now.timeIntervalSince(bg) < Double(appLockDelay) {
-                    withAnimation(AppAnimation.gentle) {
-                        isLocked = false
-                    }
-                }
-
-                // Auto-trigger FaceID when returning from background
-                // while still locked (beyond grace period). AppLockView's
-                // onAppear only fires once; this covers subsequent returns.
-                // Only from `.background`: the Face ID sheet itself bounces
-                // the scene through `.inactive`, and re-prompting on that
-                // would immediately re-launch Face ID after a failure.
-                if appLockEnabled && isLocked && launchAnimationDone && oldPhase == .background {
-                    Task {
-                        let success = await AppLockManager.authenticate()
-                        if success {
-                            withAnimation(AppAnimation.gentle) {
-                                isLocked = false
-                            }
-                        }
-                    }
-                }
+                // Lifts the lock within the auto-lock grace period; the
+                // lock screen prompts for Face ID / PIN on appear otherwise.
+                privacy.scenePhaseChanged(to: .active)
 
                 let activeContainer = sharedContainer
                 Task.detached {
@@ -276,11 +245,10 @@ struct TulaApp: App {
                         TulaShortcuts.updateAppShortcutParameters()
                     }
                 }
+            } else if newPhase == .inactive {
+                privacy.scenePhaseChanged(to: .inactive)
             } else if newPhase == .background {
-                if appLockEnabled {
-                    isLocked = true
-                    backgroundedAt = .now
-                }
+                privacy.scenePhaseChanged(to: .background)
                 appDelegate.scheduleWidgetRefresh()
                 let ctx = ModelContext(sharedContainer)
                 BackupManager.autoBackupIfNeeded(context: ctx)
@@ -365,6 +333,7 @@ struct RootTabView: View {
     @State private var addExpenseMode: AddExpenseMode?
     @AppStorage("onboardingComplete") private var onboardingComplete: Bool = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
     /// One root-level plan sheet at a time (terms update, trial ending,
     /// Tula AI consent). Re-evaluated on launch, foreground and dismissal.
     @State private var planSheet: RootPlanSheet?
@@ -477,6 +446,10 @@ struct RootTabView: View {
         .onOpenURL { url in
             if !launchAnimationDone { launchAnimationDone = true }
             handleDeepLink(url)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .tulaDeviceShaken)) { _ in
+            guard PrivacySettings.shakeToHide, !PrivacySession.shared.isLocked else { return }
+            HideNumbersToggle.toggle { WidgetRefresh.refresh(using: modelContext) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .tulaQuickAction)) { note in
             if let url = note.object as? URL {

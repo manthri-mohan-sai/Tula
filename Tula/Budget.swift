@@ -29,6 +29,10 @@ final class Budget {
 
     var createdAt: Date = Date()
 
+    /// Pro: a vault budget. Shown only inside the open vault, measured
+    /// against vault expenses.
+    var isVault: Bool = false
+
     /// Nil = Overall budget (all spending counts). Otherwise scoped to one category.
     var category: Category?
 

@@ -524,7 +524,7 @@ enum ExportManager {
             .font: UIFont.monospacedDigitSystemFont(ofSize: 48, weight: .bold),
             .foregroundColor: textPrimary
         ]
-        NSAttributedString(string: Currency.format(total, code: currencyCode), attributes: amountAttrs)
+        NSAttributedString(string: Currency.plainFormat(total, code: currencyCode), attributes: amountAttrs)
             .draw(at: CGPoint(x: PDF.margin, y: y + 16))
 
         let countAttrs: [NSAttributedString.Key: Any] = [
@@ -548,16 +548,16 @@ enum ExportManager {
 
         let tiles: [(label: String, value: String, sub: String?)] = [
             ("AVERAGE PER EXPENSE",
-             Currency.format(insights.averagePerExpense, code: currencyCode),
+             Currency.plainFormat(insights.averagePerExpense, code: currencyCode),
              nil),
             ("DAILY AVERAGE",
-             Currency.format(insights.averagePerDay, code: currencyCode),
+             Currency.plainFormat(insights.averagePerDay, code: currencyCode),
              nil),
             ("LARGEST EXPENSE",
-             insights.largestExpense.map { Currency.format($0.amount, code: currencyCode) } ?? "—",
+             insights.largestExpense.map { Currency.plainFormat($0.amount, code: currencyCode) } ?? "—",
              insights.largestExpense?.label),
             ("BIGGEST DAY",
-             insights.biggestDay.map { Currency.format($0.total, code: currencyCode) } ?? "—",
+             insights.biggestDay.map { Currency.plainFormat($0.total, code: currencyCode) } ?? "—",
              insights.biggestDay.map { formatDay($0.day) })
         ]
 
@@ -672,7 +672,7 @@ enum ExportManager {
             .font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold),
             .foregroundColor: textPrimary
         ]
-        let totalStr = NSAttributedString(string: Currency.compact(total, code: currencyCode),
+        let totalStr = NSAttributedString(string: Currency.plainCompact(total, code: currencyCode),
                                             attributes: totalAttrs)
         let tsize = totalStr.size()
         totalStr.draw(at: CGPoint(x: center.x - tsize.width / 2,
@@ -713,7 +713,7 @@ enum ExportManager {
 
         // Right side — percent + amount
         let pct = Int((fraction * 100).rounded())
-        let pctText = "\(pct)% · \(Currency.format(amount, code: currencyCode))"
+        let pctText = "\(pct)% · \(Currency.plainFormat(amount, code: currencyCode))"
         let pctAttrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
             .foregroundColor: textSecondary
@@ -795,7 +795,7 @@ enum ExportManager {
             .font: UIFont.monospacedDigitSystemFont(ofSize: 8, weight: .medium),
             .foregroundColor: textTertiary
         ]
-        let maxStr = NSAttributedString(string: "max \(Currency.compact(maxVal, code: currencyCode))",
+        let maxStr = NSAttributedString(string: "max \(Currency.plainCompact(maxVal, code: currencyCode))",
                                           attributes: maxAttrs)
         let mSize = maxStr.size()
         maxStr.draw(at: CGPoint(x: chartRect.maxX - mSize.width,
@@ -868,7 +868,7 @@ enum ExportManager {
             .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: textPrimary
         ]
-        let amountText = "\(Currency.format(stat.amount, code: currencyCode))   \(percent)%"
+        let amountText = "\(Currency.plainFormat(stat.amount, code: currencyCode))   \(percent)%"
         let amountStr = NSAttributedString(string: amountText, attributes: amountAttrs)
         let aSize = amountStr.size()
         amountStr.draw(at: CGPoint(x: rect.maxX - aSize.width - 8,
@@ -920,7 +920,7 @@ enum ExportManager {
             .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: textPrimary
         ]
-        let amountStr = NSAttributedString(string: Currency.format(stat.amount, code: currencyCode),
+        let amountStr = NSAttributedString(string: Currency.plainFormat(stat.amount, code: currencyCode),
                                              attributes: amountAttrs)
         let as_ = amountStr.size()
         amountStr.draw(at: CGPoint(x: rect.maxX - as_.width, y: rect.midY - 7))
@@ -981,7 +981,7 @@ enum ExportManager {
 
             let row = [
                 dateFmt.string(from: expense.date),
-                Currency.format(expense.amount, code: currencyCode),
+                Currency.plainFormat(expense.amount, code: currencyCode),
                 expense.merchant ?? "—",
                 expense.category?.name ?? "—",
                 expense.account?.name ?? "—"

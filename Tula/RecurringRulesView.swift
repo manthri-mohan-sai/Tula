@@ -43,7 +43,7 @@ struct RecurringRulesView: View {
     private var monthlySubtitle: String {
         let total = monthlyTotal(for: activeRules)
         guard total > 0 else { return "" }
-        return "~\(total.formatted(.currency(code: currencyCode).precision(.fractionLength(0))))/month"
+        return "~\(Currency.format(total.rounded(), code: currencyCode))/month"
     }
 
     private var overdueRules: [RecurringRule] {

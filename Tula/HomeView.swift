@@ -890,9 +890,24 @@ struct HomeView: View {
 
         // More menu + Settings, grouped together on the right.
         ToolbarItemGroup(placement: .topBarTrailing) {
+            toolbarHideNumbersButton
             toolbarMoreMenu
             toolbarSettingsButton
         }
+    }
+
+    /// One-tap Hide numbers. Showing amounts again asks for unlock while
+    /// App lock is on.
+    private var toolbarHideNumbersButton: some View {
+        let hidden = PrivacyDisplay.shared.hideNumbers
+        return Button {
+            Haptics.tap()
+            HideNumbersToggle.toggle { WidgetRefresh.refresh(using: context) }
+        } label: {
+            Image(systemName: hidden ? "eye.slash" : "eye")
+        }
+        .tint(.primary)
+        .accessibilityLabel(hidden ? "Show amounts" : "Hide amounts")
     }
 
     private var scrollContent: some View {

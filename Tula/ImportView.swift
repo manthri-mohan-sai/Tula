@@ -339,7 +339,7 @@ struct ImportView: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(row.amount.formatted(.currency(code: currencyCode)))
+                Text(Currency.format(row.amount, code: currencyCode, showDecimals: true))
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(row.isDuplicate ? .secondary : .primary)

@@ -284,8 +284,17 @@ final class MonthlyReportCenter {
 enum ReportFormat {
     /// Paise → whole rupees, "₹45,230" (Indian grouping for INR). The
     /// report never shows paise.
+    /// Display only: masked while Hide numbers is on. Story text built into
+    /// the report uses `ReportInsights.rupees` (never masked) and is masked
+    /// at display time with `PrivacyDisplay.display(_:code:)`.
     static func money(_ paise: Int, currency: String) -> String {
-        ReportInsights.rupees(paise, currency: currency)
+        Currency.format((Double(paise) / 100).rounded(), code: currency)
+    }
+
+    /// Pre-built story text (verdict, wins, watch items) with amounts masked
+    /// while Hide numbers is on.
+    static func text(_ text: String, currency: String) -> String {
+        PrivacyDisplay.shared.display(text, code: currency)
     }
 
     static func monthName(_ monthKey: String, style: Date.FormatStyle = .dateTime.month(.wide).year()) -> String {

@@ -319,9 +319,6 @@ struct SettingsView: View {
         }
     }
 
-    @AppStorage("appLockEnabled") private var appLockEnabled: Bool = false
-    @AppStorage("appLockDelay") private var appLockDelay: Int = 0
-
     /// How many days to keep receipt images before auto-deleting.
     /// 0 = never delete (default).
     @AppStorage("receiptAutoDeleteDays") private var receiptAutoDeleteDays: Int = 0
@@ -337,37 +334,26 @@ struct SettingsView: View {
         }
     }
 
-    private var lockDelayLabel: String {
-        switch appLockDelay {
-        case 0:    return "Immediately"
-        case 60:   return "After 1 min"
-        case 300:  return "After 5 min"
-        case 900:  return "After 15 min"
-        case 1800: return "After 30 min"
-        default:   return "Immediately"
+    private var privacySummary: String {
+        switch PrivacySession.shared.lockMode {
+        case .off: return PrivacyDisplay.shared.hideNumbers ? "Numbers hidden" : "Off"
+        case .device: return AppLockManager.biometricTypeName
+        case .pinOnly: return "PIN"
+        case .pinAndBiometrics: return "PIN + \(AppLockManager.biometricTypeName)"
         }
     }
 
     private var privacySection: some View {
         Section {
-            Toggle(isOn: $appLockEnabled) {
-                settingsLabel("App Lock",
-                              icon: AppLockManager.biometricIconName,
-                              color: .blue)
-            }
-            .tint(Color.tulaBrandFallback)
-
-            if appLockEnabled {
-                Picker(selection: $appLockDelay) {
-                    Text("Immediately").tag(0)
-                    Text("After 1 minute").tag(60)
-                    Text("After 5 minutes").tag(300)
-                    Text("After 15 minutes").tag(900)
-                    Text("After 30 minutes").tag(1800)
-                } label: {
-                    settingsLabel("Require \(AppLockManager.biometricTypeName)",
-                                  icon: "timer",
-                                  color: .blue)
+            NavigationLink {
+                PrivacySettingsView()
+            } label: {
+                HStack {
+                    settingsLabel("Privacy & App Lock", icon: "hand.raised.fill", color: .blue)
+                    Spacer()
+                    Text(privacySummary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -403,13 +389,7 @@ struct SettingsView: View {
         } header: {
             Text("Privacy")
         } footer: {
-            if appLockEnabled {
-                if appLockDelay == 0 {
-                    Text("Tula will require \(AppLockManager.biometricTypeName) each time you return to the app.")
-                } else {
-                    Text("Tula will require \(AppLockManager.biometricTypeName) if you've been away for more than \(lockDelayLabel.lowercased().replacingOccurrences(of: "after ", with: "")).")
-                }
-            } else if let lastDate = BackupManager.lastAutoBackupDate {
+            if let lastDate = BackupManager.lastAutoBackupDate {
                 Text("Auto-backup: \(lastDate.formatted(.relative(presentation: .named))). Keeps last 7 days on device.")
             } else {
                 Text("Auto-backup runs daily. Your data never leaves your device unless you share it.")

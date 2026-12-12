@@ -80,7 +80,7 @@ struct MonthlyReportHomeCard: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(report.verdict?.sub ?? "\(ReportFormat.money(report.total, currency: report.currency)) spent")
+                Text(report.verdict.map { ReportFormat.text($0.sub, currency: report.currency) } ?? "\(ReportFormat.money(report.total, currency: report.currency)) spent")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("See your \(ReportFormat.shortMonthName(report.month)) report")
@@ -216,7 +216,7 @@ struct MonthlyReportDetailView: View {
                 .tracking(1.2)
                 .foregroundStyle(RecapStyle.amber)
             if let verdict = report.verdict {
-                Text(verdict.headline)
+                Text(ReportFormat.text(verdict.headline, currency: report.currency))
                     .font(.title2.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -275,7 +275,7 @@ struct MonthlyReportDetailView: View {
 
     private var vsLine: String {
         if let sub = report.verdict?.sub, report.previousTotal > 0 {
-            return "spent · \(sub)"
+            return "spent · \(ReportFormat.text(sub, currency: report.currency))"
         }
         if report.previousTotal > 0 {
             return "spent · \(money(report.previousTotal)) in \(previousName)"
@@ -379,9 +379,9 @@ struct MonthlyReportDetailView: View {
                                 .frame(width: 24)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(row.insight.title)
+                                Text(ReportFormat.text(row.insight.title, currency: report.currency))
                                     .font(.subheadline.weight(.semibold))
-                                Text(row.insight.detail)
+                                Text(ReportFormat.text(row.insight.detail, currency: report.currency))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -390,7 +390,7 @@ struct MonthlyReportDetailView: View {
                         }
                         .padding(Spacing.md)
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(row.isWin ? "Win" : "Worth a look"): \(row.insight.title). \(row.insight.detail)")
+                        .accessibilityLabel("\(row.isWin ? "Win" : "Worth a look"): \(ReportFormat.text(row.insight.title, currency: report.currency)). \(ReportFormat.text(row.insight.detail, currency: report.currency))")
                         if row.id < rows.count - 1 {
                             Divider().padding(.leading, 52)
                         }
@@ -519,7 +519,7 @@ struct MonthlyReportDetailView: View {
                             .font(.title3)
                             .foregroundStyle(Color.tulaBrandFallback)
                             .accessibilityHidden(true)
-                        Text(step.title)
+                        Text(ReportFormat.text(step.title, currency: report.currency))
                             .font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
                     }

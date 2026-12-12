@@ -34,6 +34,10 @@ final class Account {
     /// Used by receipt scanning to auto-match payment method.
     var last4Digits: String? = nil
 
+    /// Pro: the account lives in the private vault. Everything on it is
+    /// private (hidden while locked, one "Private" total elsewhere).
+    var isVault: Bool = false
+
     @Relationship(deleteRule: .cascade, inverse: \Expense.account)
     var expenses: [Expense] = []
 
@@ -140,6 +144,9 @@ final class Category {
     var sortOrder: Int = 0
     var createdAt: Date = Date()
 
+    /// Pro: every expense in this category is private, current and future.
+    var isPrivate: Bool = false
+
     @Relationship(deleteRule: .nullify, inverse: \Expense.category)
     var expenses: [Expense] = []
 
@@ -175,6 +182,10 @@ final class Expense {
 
     /// Discount amount subtracted from this expense. Nil when not applicable.
     var discount: Double? = nil
+
+    /// Pro: marked private by the user. Category, merchant-rule and vault
+    /// privacy also apply; `PrivacyScope.isPrivate(_:)` is the decision.
+    var isPrivate: Bool = false
 
     /// Optional receipt photo attached to this expense. JPEG-compressed
     /// to ~200KB before storage (1600px max dimension, quality 0.7) —
@@ -644,6 +655,9 @@ final class MerchantRule {
 
     /// User-defined rules outrank default-shipped ones when both match.
     var isUserDefined: Bool = false
+
+    /// Pro: expenses whose merchant matches this pattern are private.
+    var isPrivate: Bool = false
 
     init(pattern: String, category: Category?, account: Account? = nil,
          isUserDefined: Bool = false) {
