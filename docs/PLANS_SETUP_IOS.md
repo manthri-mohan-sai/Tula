@@ -17,7 +17,7 @@ Do **not** add these products to `TulaShare`, `Tula WidgetExtension` or the watc
 
 ## 2. Firebase config
 
-1. Firebase console › Project settings › Your apps › iOS app `com.app.Tula` › download `GoogleService-Info.plist`.
+1. Firebase console › Project settings › Your apps › iOS app `com.app.tula-native` (App ID `1:826687779594:ios:03b50122dfa9800fed00f3`) › download `GoogleService-Info.plist`, or `npx firebase apps:sdkconfig IOS <that App ID> --project tula-balance-spend`. The older `com.app.Tula` app is unused.
 2. Put it at `Tula/GoogleService-Info.plist`. The `Tula` folder is a synchronized group, so it joins the Tula target automatically. Check File Inspector › Target Membership: **Tula only** (untick TulaShare/widget if Xcode ticked them).
 3. It is gitignored (`.gitignore`); every developer downloads their own copy.
 
