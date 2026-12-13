@@ -134,8 +134,7 @@ extension Budget {
 
     /// Progress ratio (0...n). Can exceed 1.0 when over budget.
     func progress(in expenses: [Expense], now: Date = .now) -> Double {
-        guard amount > 0 else { return 0 }
-        return spent(in: expenses, now: now) / amount
+        progress(spent: spent(in: expenses, now: now))
     }
 
     /// Remaining headroom. Negative when over budget.
@@ -151,10 +150,7 @@ extension Budget {
     }
 
     func status(in expenses: [Expense], now: Date = .now) -> Status {
-        let p = progress(in: expenses, now: now)
-        if p > 1.0 { return .overBudget }
-        if p >= 0.75 { return .warning }
-        return .healthy
+        status(spent: spent(in: expenses, now: now))
     }
 }
 
@@ -239,12 +235,6 @@ extension Budget {
     }
 
     func pace(in expenses: [Expense], now: Date = .now) -> BudgetPace {
-        let spentFrac = progress(in: expenses, now: now)
-        if spentFrac > 1.0 { return .overBudget }
-        let elapsed = elapsedFraction(now: now)
-        let delta = spentFrac - elapsed
-        if delta > 0.1 { return .overPace }
-        if delta < -0.1 { return .underPace }
-        return .onTrack
+        pace(spent: spent(in: expenses, now: now), now: now)
     }
 }

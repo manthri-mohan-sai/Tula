@@ -24,8 +24,55 @@ struct BudgetsView: View {
         return queriedBudgets.filter { !scope.isPrivate($0) }
     }
 
+    /// Only for the detail screen's transaction list; every total here
+    /// comes from `spend`, computed off the main thread.
     @Query private var expenses: [Expense]
     @Query private var planCountedBudgets: [Budget]
+    @Query private var categories: [Category]
+
+    private let index = SpendingIndex.shared
+    @State private var spendCache: (version: Int, inputs: BudgetSpendSnapshot.Inputs, snapshot: BudgetSpendSnapshot)?
+
+    private var spendInputs: BudgetSpendSnapshot.Inputs {
+        let cal = Calendar.current
+        let month = cal.dateInterval(of: .month, for: .now) ?? DateInterval(start: .now, duration: 0)
+        let previous = cal.date(byAdding: .month, value: -1, to: month.start) ?? month.start
+        return BudgetSpendSnapshot.Inputs(
+            specs: budgets.map(\.spendSpec),
+            month: month,
+            lastMonth: cal.dateInterval(of: .month, for: previous) ?? month,
+            revealed: PrivacySession.shared.privateRevealed
+        )
+    }
+
+    private struct SpendKey: Hashable {
+        var version: Int
+        var built: Int
+        var inputs: BudgetSpendSnapshot.Inputs
+    }
+
+    private var spendKey: SpendKey {
+        SpendKey(version: index.version, built: index.builtVersion, inputs: spendInputs)
+    }
+
+    /// Numbers for exactly this data, or nil while they're computed. Never
+    /// an older snapshot: old totals would be wrong totals.
+    private var spend: BudgetSpendSnapshot? {
+        guard let spendCache, spendCache.version == index.version,
+              spendCache.inputs == spendInputs else { return nil }
+        return spendCache.snapshot
+    }
+
+    private var shownSpend: BudgetSpendSnapshot { spend ?? BudgetSpendSnapshot() }
+
+    private func refreshSpend() async {
+        // `.task(id:)` restarts on every tab appearance; skip when current.
+        guard spend == nil else { return }
+        let inputs = spendInputs
+        guard let result = await SnapshotRunner.compute({ BudgetSpendSnapshot.make(records: $0, inputs: inputs) })
+        else { return }
+        spendCache = (result.version, inputs, result.snapshot)
+    }
 
     /// Budgets beyond the Free cap after a downgrade ("Paused · Plus").
     private var pausedBudgetIDs: Set<UUID> {
@@ -79,13 +126,7 @@ struct BudgetsView: View {
     }
 
     /// Actual spending in the current calendar month across all categories.
-    private var totalMonthlySpent: Double {
-        let cal = Calendar.current
-        guard let window = cal.dateInterval(of: .month, for: .now) else { return 0 }
-        return expenses
-            .filter { $0.date >= window.start && $0.date < window.end }
-            .reduce(0) { $0 + $1.amount }
-    }
+    private var totalMonthlySpent: Double { shownSpend.monthTotal }
 
     // MARK: - Sectioning
 
@@ -97,7 +138,7 @@ struct BudgetsView: View {
             let items = budgets
                 .filter { $0.period == p && $0.category != nil }
                 .sorted { a, b in
-                    a.progress(in: expenses) > b.progress(in: expenses)
+                    a.progress(spent: shownSpend.spent(a)) > b.progress(spent: shownSpend.spent(b))
                 }
             return items.isEmpty ? nil : (p, items)
         }
@@ -106,8 +147,9 @@ struct BudgetsView: View {
     // MARK: - Budget Callout
 
     private var budgetCallout: some View {
-        let overCount = allCategoryBudgets.filter { $0.status(in: expenses) == .overBudget }.count
-        let warningCount = allCategoryBudgets.filter { $0.status(in: expenses) == .warning }.count
+        let spend = shownSpend
+        let overCount = allCategoryBudgets.filter { $0.status(spent: spend.spent($0)) == .overBudget }.count
+        let warningCount = allCategoryBudgets.filter { $0.status(spent: spend.spent($0)) == .warning }.count
         let attentionCount = overCount + warningCount
 
         return Group {
@@ -163,7 +205,8 @@ struct BudgetsView: View {
                     displayTotal:      overallDisplayTotal,
                     uncategorized:     uncategorizedAmount,
                     totalMonthlySpent: totalMonthlySpent,
-                    expenses:          expenses,
+                    spend:             shownSpend,
+                    categoriesByID:    Dictionary(categories.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
                     currencyCode:      currencyCode
                 ) {
                     showingOverallEdit = true
@@ -191,7 +234,7 @@ struct BudgetsView: View {
                                     )
                                 } label: {
                                     BudgetCard(budget: budget,
-                                               expenses: expenses,
+                                               spent: shownSpend.spent(budget),
                                                currencyCode: currencyCode)
                                         .overlay(alignment: .topTrailing) {
                                             if pausedBudgetIDs.contains(budget.id) {
@@ -222,6 +265,8 @@ struct BudgetsView: View {
             }
             .ignoresSafeArea()
         }
+        .redacted(reason: spend == nil ? .placeholder : [])
+        .task(id: spendKey) { await refreshSpend() }
         .navigationTitle("Budgets")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
@@ -318,7 +363,8 @@ struct OverallBudgetCard: View {
     let displayTotal:      Double
     let uncategorized:     Double
     let totalMonthlySpent: Double
-    let expenses:          [Expense]
+    let spend:             BudgetSpendSnapshot
+    let categoriesByID:    [UUID: Category]
     let currencyCode:      String
     let onEdit:            () -> Void
 
@@ -352,14 +398,7 @@ struct OverallBudgetCard: View {
         return remaining / Double(daysRemainingThisMonth)
     }
 
-    private var lastMonthSpent: Double {
-        let cal = Calendar.current
-        guard let lastMonth = cal.date(byAdding: .month, value: -1, to: .now),
-              let window = cal.dateInterval(of: .month, for: lastMonth) else { return 0 }
-        return expenses
-            .filter { $0.date >= window.start && $0.date < window.end }
-            .reduce(0) { $0 + $1.amount }
-    }
+    private var lastMonthSpent: Double { spend.lastMonthTotal }
 
     private var vsLastMonth: (pct: Int, isUp: Bool)? {
         guard lastMonthSpent > 0 else { return nil }
@@ -370,21 +409,17 @@ struct OverallBudgetCard: View {
     }
 
     private var topCategory: (name: String, amount: Double, color: Color)? {
-        let cal = Calendar.current
-        guard let window = cal.dateInterval(of: .month, for: .now) else { return nil }
-        let monthExpenses = expenses.filter { $0.date >= window.start && $0.date < window.end }
-        let privacy = PrivacySession.shared
-        let grouped = Dictionary(grouping: monthExpenses, by: {
-            privacy.isHiddenFromMainViews($0) ? PrivateAggregate.label : ($0.category?.name ?? "Uncategorized")
-        })
-        guard let top = grouped.max(by: {
-            $0.value.reduce(0) { $0 + $1.amount } < $1.value.reduce(0) { $0 + $1.amount }
-        }) else { return nil }
-        let amount = top.value.reduce(0) { $0 + $1.amount }
-        let hex = top.key == PrivateAggregate.label
-            ? PrivateAggregate.colorHex
-            : (top.value.first?.category?.colorHex ?? "#D97706")
-        return (top.key, amount, Color(hex: hex))
+        guard let top = spend.top else { return nil }
+        switch top.key {
+        case .hidden:
+            return (PrivateAggregate.label, top.amount, Color(hex: PrivateAggregate.colorHex))
+        case .uncategorized:
+            return ("Uncategorized", top.amount, Color(hex: "#D97706"))
+        case .category(let id):
+            let category = categoriesByID[id]
+            return (category?.name ?? "Uncategorized", top.amount,
+                    Color(hex: category?.colorHex ?? "#D97706"))
+        }
     }
 
     // MARK: - Body
@@ -570,8 +605,8 @@ struct OverallBudgetCard: View {
 
     private var spentSortedBudgets: [Budget] {
         categoryBudgets
-            .filter { $0.spent(in: expenses) > 0 }
-            .sorted { $0.spent(in: expenses) > $1.spent(in: expenses) }
+            .filter { spend.spent($0) > 0 }
+            .sorted { spend.spent($0) > spend.spent($1) }
     }
 
     private var legendRows: some View {
@@ -590,7 +625,7 @@ struct OverallBudgetCard: View {
             GeometryReader { geo in
                 HStack(spacing: 1.5) {
                     ForEach(spentSortedBudgets) { budget in
-                        let spent = budget.spent(in: expenses)
+                        let spent = spend.spent(budget)
                         let fraction = displayTotal > 0 ? min(spent / displayTotal, 1.0) : 0
                         let catColor = Color(hex: budget.category?.colorHex ?? "#D97706")
 
@@ -628,14 +663,13 @@ struct OverallBudgetCard: View {
 /// the detail screen — keeping the list scannable even with many budgets.
 struct BudgetCard: View {
     let budget: Budget
-    let expenses: [Expense]
+    let spent: Double
     let currencyCode: String
 
-    private var spent: Double { budget.spent(in: expenses) }
-    private var progressValue: Double { budget.progress(in: expenses) }
-    private var remaining: Double { budget.remaining(in: expenses) }
-    private var status: Budget.Status { budget.status(in: expenses) }
-    private var pace: BudgetPace { budget.pace(in: expenses) }
+    private var progressValue: Double { budget.progress(spent: spent) }
+    private var remaining: Double { budget.amount - spent }
+    private var status: Budget.Status { budget.status(spent: spent) }
+    private var pace: BudgetPace { budget.pace(spent: spent) }
     private var daysLeft: Int { budget.daysRemaining() }
 
     private var iconColor: Color {

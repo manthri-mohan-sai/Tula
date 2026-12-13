@@ -166,6 +166,9 @@ struct StatsView: View {
     private var current: StatsSnapshot { stats ?? StatsSnapshot() }
 
     private func refreshStats() async {
+        // `.task(id:)` restarts on every tab appearance; recomputing an
+        // unchanged snapshot re-renders the whole screen mid-transition.
+        guard stats == nil else { return }
         let inputs = statsInputs
         guard let result = await SnapshotRunner.compute({ StatsSnapshot.make(records: $0, inputs: inputs) }) else { return }
         computed = (result.version, inputs, result.snapshot)

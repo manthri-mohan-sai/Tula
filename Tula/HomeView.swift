@@ -917,7 +917,9 @@ struct HomeView: View {
         .navigationTitle("Tula")
         .navigationBarTitleDisplayMode(.large)
         .task(id: insightsKey) {
+            // Restarts on every tab appearance; only recompute on change.
             let key = insightsKey
+            guard insightCache?.key != key else { return }
             insightCache = (key, computeInsights())
         }
         .toolbar { homeToolbarContent }
