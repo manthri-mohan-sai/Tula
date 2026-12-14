@@ -94,24 +94,4 @@ extension Budget {
         return BudgetSpec(id: id, categoryID: category?.id, isVault: isVault,
                           start: window.start, end: window.end)
     }
-
-    func progress(spent: Double) -> Double {
-        amount > 0 ? spent / amount : 0
-    }
-
-    func status(spent: Double) -> Status {
-        let p = progress(spent: spent)
-        if p > 1.0 { return .overBudget }
-        if p >= 0.75 { return .warning }
-        return .healthy
-    }
-
-    func pace(spent: Double, now: Date = .now) -> BudgetPace {
-        let spentFrac = progress(spent: spent)
-        if spentFrac > 1.0 { return .overBudget }
-        let delta = spentFrac - elapsedFraction(now: now)
-        if delta > 0.1 { return .overPace }
-        if delta < -0.1 { return .underPace }
-        return .onTrack
-    }
 }
