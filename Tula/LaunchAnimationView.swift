@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// **Equilibrium** — Tula's launch animation.
 ///
@@ -37,8 +38,19 @@ import SwiftUI
 ///   • 2.46 – 2.90s — portal grows: home view revealed
 ///   • 2.95s        — onComplete fires; overlay removed
 ///
-/// No haptics: this is a passive splash, and the HIG discourages haptic
-/// feedback the user did not cause.
+/// **Haptics:** a light tap as the dot splits and a soft impact as the
+/// portal opens, so the motion is felt as well as seen. Both follow the
+/// Haptics setting.
+///
+/// **Hold:** while `isHeld` (Tula is locked on a cold start and Face ID
+/// is being asked for) the splash shows only the single dot. The timeline
+/// runs once the hold lifts, so the animation plays after unlock instead
+/// of finishing unseen behind the Face ID sheet.
+///
+/// **Start on a drawn frame:** the timeline's clock starts only after the
+/// splash's first frames are on screen. Each step is scheduled by delay
+/// from the start, so starting while launch work still holds the main
+/// thread would drop the opening (the single dot and the split).
 ///
 /// **Tap anywhere** to skip to home immediately. The whole overlay is one
 /// accessibility button ("Skip intro"); when VoiceOver is running the
@@ -46,6 +58,7 @@ import SwiftUI
 /// unlabeled dots.
 struct LaunchAnimationView: View {
 
+    var isHeld: Bool = false
     let onComplete: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -90,6 +103,9 @@ struct LaunchAnimationView: View {
     /// The scheduled hand-off. Cancelled when the user skips so the
     /// original timeline cannot fire a second completion.
     @State private var timelineTask: Task<Void, Never>?
+
+    @State private var hasRunTimeline = false
+    @State private var hapticsTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
@@ -193,11 +209,20 @@ struct LaunchAnimationView: View {
                 // hand off immediately rather than making them wait.
                 portalRadius = 1500
                 finish()
+            } else if isHeld {
+                withAnimation(.easeOut(duration: 0.18)) { dotOpacity = 1.0 }
             } else {
-                runTimeline()
+                startOnDrawnFrame()
             }
         }
-        .onDisappear { timelineTask?.cancel() }
+        .onChange(of: isHeld) { _, held in
+            guard !held, hasStarted, !hasCompleted else { return }
+            startOnDrawnFrame()
+        }
+        .onDisappear {
+            timelineTask?.cancel()
+            hapticsTask?.cancel()
+        }
     }
 
     /// Beam tilt computed from the dots' vertical offsets. Beam pivots
@@ -213,6 +238,7 @@ struct LaunchAnimationView: View {
     private func finish() {
         guard !hasCompleted else { return }
         hasCompleted = true
+        hapticsTask?.cancel()
         timelineTask?.cancel()
         timelineTask = nil
         onComplete()
@@ -225,6 +251,29 @@ struct LaunchAnimationView: View {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             finish()
+        }
+    }
+
+    private func startOnDrawnFrame() {
+        guard !hasRunTimeline else { return }
+        hasRunTimeline = true
+        Task { @MainActor in
+            await FrameClock.waitForFrames(2)
+            guard !hasCompleted else { return }
+            runTimeline()
+        }
+    }
+
+    /// Fires the haptics at their points in the timeline. Separate from
+    /// `timelineTask` so a skip cancels both without racing the hand-off.
+    private func scheduleHaptics() {
+        hapticsTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.22))
+            guard !Task.isCancelled else { return }
+            Haptics.tap()
+            try? await Task.sleep(for: .seconds(2.46 - 0.22))
+            guard !Task.isCancelled else { return }
+            Haptics.soft()
         }
     }
 
@@ -243,6 +292,8 @@ struct LaunchAnimationView: View {
             scheduleFinish(after: 1.2)
             return
         }
+
+        scheduleHaptics()
 
         // 0.00 – 0.18s — single dot fades in
         withAnimation(.easeOut(duration: 0.18)) {
@@ -317,7 +368,8 @@ struct LaunchAnimationView: View {
     /// Skip flow — instantly opens the portal to full size. Total
     /// duration ~0.5s. The dot fades quickly as the portal grows.
     private func skip() {
-        guard !hasCompleted else { return }
+        guard !hasCompleted, !isHeld else { return }
+        hapticsTask?.cancel()
         Haptics.tap()
         withAnimation(.easeOut(duration: 0.12)) {
             dotOpacity = 0
@@ -338,4 +390,36 @@ struct LaunchAnimationView: View {
 
 #Preview {
     LaunchAnimationView(onComplete: {})
+}
+
+/// Awaits display refreshes, so work can start once a frame has actually
+/// been drawn rather than when the view was merely created.
+@MainActor
+enum FrameClock {
+    static func waitForFrames(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            let waiter = FrameWaiter(frames: count, continuation: continuation)
+            CADisplayLink(target: waiter, selector: #selector(FrameWaiter.tick(_:)))
+                .add(to: .main, forMode: .common)
+        }
+    }
+}
+
+/// The display link retains its target, so the waiter lives until it
+/// invalidates the link.
+private final class FrameWaiter: NSObject {
+    private var remaining: Int
+    private let continuation: CheckedContinuation<Void, Never>
+
+    init(frames: Int, continuation: CheckedContinuation<Void, Never>) {
+        self.remaining = max(1, frames)
+        self.continuation = continuation
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        remaining -= 1
+        guard remaining == 0 else { return }
+        link.invalidate()
+        continuation.resume()
+    }
 }

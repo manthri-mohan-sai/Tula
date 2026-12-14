@@ -26,6 +26,11 @@ final class PrivacyOverlayWindow {
         didSet { sync() }
     }
 
+    /// Set when Face ID was just asked for over the launch splash and
+    /// didn't succeed: the lock screen then waits for a tap instead of
+    /// prompting again straight away.
+    var skipNextAutoPrompt = false
+
     private var window: UIWindow?
 
     private init() {}
@@ -149,6 +154,10 @@ struct PrivacyLockScreen: View {
     }
 
     private func autoPrompt() {
+        if PrivacyOverlayWindow.shared.skipNextAutoPrompt {
+            PrivacyOverlayWindow.shared.skipNextAutoPrompt = false
+            return
+        }
         guard UIApplication.shared.applicationState == .active, !showingForgotPIN else { return }
         if session.lockMode == .device || session.biometricsAllowed {
             Task { await tryBiometrics() }

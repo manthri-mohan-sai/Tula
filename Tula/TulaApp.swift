@@ -18,7 +18,6 @@ struct TulaApp: App {
     /// holds an optional closure that, when set, routes OCR through
     /// VisionKit; when nil (share extension) it falls through to Vision.
     init() {
-        TulaShortcuts.updateAppShortcutParameters()
         ReceiptStorage.visionKitRecognizer = { image in
             await recognizeTextWithVisionKit(image)
         }
@@ -59,6 +58,12 @@ struct TulaApp: App {
     @State private var shareExtensionDidSaveTick: Int = 0
 
     @State private var launchAnimationDone: Bool = false
+    /// Face ID was asked for over the held splash on this cold start.
+    @State private var launchUnlockAttempted = false
+    /// Foreground refresh work (widgets, reminders, shortcuts, monthly
+    /// report) held back until the launch animation is done, so it can't
+    /// take main-thread time from the animation's first frames.
+    @State private var foregroundRefreshPending = false
     /// Lock state, unlock session and the private scope.
     private let privacy = PrivacySession.shared
 
@@ -213,7 +218,7 @@ struct TulaApp: App {
                 }
 
                 if !launchAnimationDone {
-                    LaunchAnimationView {
+                    LaunchAnimationView(isHeld: privacy.isLocked) {
                         launchAnimationDone = true
                     }
                     .onAppear {
@@ -225,42 +230,81 @@ struct TulaApp: App {
                 }
             }
             .onChange(of: launchAnimationDone, initial: true) { _, done in
-                if done { PrivacyOverlayWindow.shared.isReadyForLockScreen = true }
+                guard done else { return }
+                PrivacyOverlayWindow.shared.isReadyForLockScreen = true
+                if foregroundRefreshPending {
+                    foregroundRefreshPending = false
+                    runForegroundRefresh()
+                }
             }
         }
         .modelContainer(sharedContainer)
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 AppServices.shared.handleBecameActive()
-                let reportContainer = sharedContainer
-                Task { await MonthlyReportCenter.shared.runIfNeeded(container: reportContainer) }
 
                 // Lifts the lock within the auto-lock grace period; the
                 // lock screen prompts for Face ID / PIN on appear otherwise.
                 privacy.scenePhaseChanged(to: .active)
+                promptUnlockOverSplashIfNeeded()
 
-                let activeContainer = sharedContainer
-                Task.detached {
-                    let ctx = ModelContext(activeContainer)
-
-                    let upcomingRecurrings = buildUpcomingRecurrings(in: ctx)
-                    await MainActor.run {
-                        let mainCtx = ModelContext(activeContainer)
-                        WidgetRefresh.refresh(
-                            using: mainCtx,
-                            upcomingRecurrings: upcomingRecurrings
-                        )
-                        NotificationManager.refreshDailyReminder(using: mainCtx)
-                        TulaShortcuts.updateAppShortcutParameters()
-                    }
+                if launchAnimationDone {
+                    runForegroundRefresh()
+                } else {
+                    foregroundRefreshPending = true
                 }
             } else if newPhase == .inactive {
                 privacy.scenePhaseChanged(to: .inactive)
             } else if newPhase == .background {
                 privacy.scenePhaseChanged(to: .background)
+                // Leaving mid-prompt: ask again when Tula is back, or the
+                // held splash would wait with no prompt.
+                if !launchAnimationDone { launchUnlockAttempted = false }
                 appDelegate.scheduleWidgetRefresh()
                 let ctx = ModelContext(sharedContainer)
                 BackupManager.autoBackupIfNeeded(context: ctx)
+            }
+        }
+    }
+
+    /// Locked cold start: asks for Face ID straight away over the held
+    /// splash (the animation plays after unlock). When Face ID isn't
+    /// allowed (PIN due) or doesn't succeed, the lock screen appears at
+    /// once instead of after the animation, without re-prompting a cancel.
+    private func promptUnlockOverSplashIfNeeded() {
+        guard !launchAnimationDone, launchAnimationEnabled,
+              appDelegate.pendingShortcutURL == nil, !appDelegate.launchedFromDeepLink,
+              privacy.isLocked, !launchUnlockAttempted,
+              UIApplication.shared.applicationState == .active else { return }
+        launchUnlockAttempted = true
+        guard privacy.biometricsAllowed else {
+            PrivacyOverlayWindow.shared.isReadyForLockScreen = true
+            return
+        }
+        Task {
+            let outcome = await privacy.unlockWithBiometrics(reason: "Unlock Tula to view your expenses")
+            guard outcome != .success, privacy.isLocked else { return }
+            PrivacyOverlayWindow.shared.skipNextAutoPrompt = true
+            PrivacyOverlayWindow.shared.isReadyForLockScreen = true
+        }
+    }
+
+    /// Widgets, daily reminder, Siri shortcut parameters and the monthly
+    /// report, refreshed on each foreground.
+    private func runForegroundRefresh() {
+        let container = sharedContainer
+        Task { await MonthlyReportCenter.shared.runIfNeeded(container: container) }
+        Task.detached {
+            let ctx = ModelContext(container)
+            let upcomingRecurrings = buildUpcomingRecurrings(in: ctx)
+            await MainActor.run {
+                let mainCtx = ModelContext(container)
+                WidgetRefresh.refresh(
+                    using: mainCtx,
+                    upcomingRecurrings: upcomingRecurrings
+                )
+                NotificationManager.refreshDailyReminder(using: mainCtx)
+                TulaShortcuts.updateAppShortcutParameters()
             }
         }
     }
@@ -323,13 +367,16 @@ nonisolated func buildUpcomingRecurrings(in context: ModelContext) -> [WidgetSna
 // MARK: - Root Tabs
 
 enum TulaTab: Hashable {
-    case home, stats, budgets, accounts
+    case home, stats, budgets, accounts, add
 }
 
-/// Four navigation tabs (Home, Stats, Budgets, Accounts) plus a floating
-/// Add button above the tab bar's trailing edge. Add is a real button, not
-/// a tab: a tab (even one intercepted in the selection binding) makes iOS
-/// start switching to it, which flashed an empty screen before the sheet.
+/// Four navigation tabs (Home, Stats, Budgets, Accounts) plus a separate
+/// Add accessory rendered via the `.search` role — iOS 26 shows it as a
+/// distinct pill/button in the tab bar, visually separated from the
+/// navigation tabs. The role is for placement only; an explicit
+/// accessibility label/hint keeps VoiceOver from calling it "search".
+/// Selecting it never switches tabs: `tabBinding` intercepts the selection
+/// and presents the Add Expense sheet. Settings lives in Home's toolbar.
 struct RootTabView: View {
     let appDelegate: TulaAppDelegate
     @Binding var launchAnimationDone: Bool
@@ -378,34 +425,37 @@ struct RootTabView: View {
         }
     }
 
-    /// Height the Add button sits above the bottom safe area: clears the
-    /// floating tab bar (about 62pt) with a little air.
-    private static let addButtonLift: CGFloat = 70
+    static let addTabTitle = "Add"
 
-    private var addButton: some View {
-        Button {
-            Haptics.impact()
-            addExpenseMode = .normal
-        } label: {
-            Image(systemName: "plus")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background(Color.tulaBrandFallback, in: Circle())
-                .shadow(color: Color.tulaBrandFallback.opacity(0.35), radius: 12, y: 6)
-                .contentShape(Circle())
+    /// Fallback for when `AddTabSelectionGuard` couldn't install.
+    /// Intercepts selection of the `.add` tab to present the sheet
+    /// instead of switching tabs. All other tabs behave normally.
+    private var tabBinding: Binding<TulaTab> {
+        Binding(
+            get: { selectedTab },
+            set: { newValue in
+                if newValue == .add {
+                    Haptics.impact()
+                    addExpenseMode = .normal
+                } else {
+                    selectedTab = newValue
+                }
+            }
+        )
+    }
+
+    /// `.prominent` (iOS 27+) renders Add as its own pill, filled with the
+    /// app tint (brand colour), detached from the navigation tab group.
+    /// On iOS 26 `.search` is the closest equivalent: a separate pill.
+    private var addTabRole: TabRole {
+        if #available(iOS 27.0, *) {
+            return .prominent
         }
-        .buttonStyle(PressableScaleStyle(scale: 0.92))
-        .padding(.trailing, 20)
-        .padding(.bottom, Self.addButtonLift)
-        // Stays put under the keyboard instead of riding up with it.
-        .ignoresSafeArea(.keyboard)
-        .accessibilityLabel("Add expense")
-        .accessibilityHint("Opens the new expense form")
+        return .search
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabBinding) {
             Tab("Home", systemImage: "house.fill", value: TulaTab.home) {
                 HomeView()
             }
@@ -425,8 +475,24 @@ struct RootTabView: View {
                     CardsView()
                 }
             }
+
+            Tab(Self.addTabTitle, systemImage: "plus", value: TulaTab.add, role: addTabRole) {
+                // Never shown: `tabBinding` presents the Add sheet instead
+                // of selecting this tab. Kept non-empty so the tab is valid.
+                Color.tulaBackground.ignoresSafeArea()
+            }
+            // The role is used purely for the separated, brand-tinted
+            // placement; the explicit label/hint stop VoiceOver describing
+            // it as search on the fallback path.
+            .accessibilityLabel("Add expense")
+            .accessibilityHint("Opens the new expense form")
         }
-        .overlay(alignment: .bottomTrailing) { addButton }
+        .background {
+            AddTabSelectionGuard(addTabTitle: Self.addTabTitle) {
+                Haptics.impact()
+                addExpenseMode = .normal
+            }
+        }
         // Keeps the off-main-thread spending index in step with the store.
         .background { SpendingIndexFeeder() }
         .sheet(item: $addExpenseMode) { mode in

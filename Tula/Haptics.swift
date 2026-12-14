@@ -28,6 +28,12 @@ enum Haptics {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
+    /// Soft, rounded impact — the launch animation's portal opening.
+    static func soft() {
+        guard isEnabled else { return }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+    }
+
     /// Soft success — save an expense, complete a transfer.
     static func success() {
         guard isEnabled else { return }
