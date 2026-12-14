@@ -258,7 +258,7 @@ struct LaunchAnimationView: View {
         guard !hasRunTimeline else { return }
         hasRunTimeline = true
         Task { @MainActor in
-            await FrameClock.waitForFrames(2)
+            await FrameClock.waitForFrames(2, timeout: .milliseconds(500))
             guard !hasCompleted else { return }
             runTimeline()
         }
@@ -393,23 +393,30 @@ struct LaunchAnimationView: View {
 }
 
 /// Awaits display refreshes, so work can start once a frame has actually
-/// been drawn rather than when the view was merely created.
+/// been drawn rather than when the view was merely created. Gives up after
+/// `timeout` so a display link that never fires can't stall the caller.
 @MainActor
 enum FrameClock {
-    static func waitForFrames(_ count: Int) async {
+    static func waitForFrames(_ count: Int, timeout: Duration) async {
         await withCheckedContinuation { continuation in
             let waiter = FrameWaiter(frames: count, continuation: continuation)
-            CADisplayLink(target: waiter, selector: #selector(FrameWaiter.tick(_:)))
-                .add(to: .main, forMode: .common)
+            let link = CADisplayLink(target: waiter, selector: #selector(FrameWaiter.tick(_:)))
+            waiter.link = link
+            link.add(to: .main, forMode: .common)
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                waiter.finish()
+            }
         }
     }
 }
 
 /// The display link retains its target, so the waiter lives until it
-/// invalidates the link.
+/// invalidates the link. Resumes its continuation exactly once.
 private final class FrameWaiter: NSObject {
+    weak var link: CADisplayLink?
     private var remaining: Int
-    private let continuation: CheckedContinuation<Void, Never>
+    private var continuation: CheckedContinuation<Void, Never>?
 
     init(frames: Int, continuation: CheckedContinuation<Void, Never>) {
         self.remaining = max(1, frames)
@@ -418,8 +425,12 @@ private final class FrameWaiter: NSObject {
 
     @objc func tick(_ link: CADisplayLink) {
         remaining -= 1
-        guard remaining == 0 else { return }
-        link.invalidate()
-        continuation.resume()
+        if remaining <= 0 { finish() }
+    }
+
+    func finish() {
+        link?.invalidate()
+        continuation?.resume()
+        continuation = nil
     }
 }

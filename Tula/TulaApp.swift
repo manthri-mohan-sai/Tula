@@ -60,6 +60,7 @@ struct TulaApp: App {
     @State private var launchAnimationDone: Bool = false
     /// Face ID was asked for over the held splash on this cold start.
     @State private var launchUnlockAttempted = false
+    @State private var launchPromptInFlight = false
     /// Foreground refresh work (widgets, reminders, shortcuts, monthly
     /// report) held back until the launch animation is done, so it can't
     /// take main-thread time from the animation's first frames.
@@ -225,6 +226,13 @@ struct TulaApp: App {
                         if !launchAnimationEnabled || appDelegate.pendingShortcutURL != nil || appDelegate.launchedFromDeepLink {
                             launchAnimationDone = true
                         }
+                        promptUnlockOverSplashIfNeeded()
+                        showLockScreenIfSplashStalls()
+                    }
+                    // The scene can report active before UIKit does, so the
+                    // prompt is also tried when the app is truly active.
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                        promptUnlockOverSplashIfNeeded()
                     }
                     .zIndex(3)
                 }
@@ -281,10 +289,25 @@ struct TulaApp: App {
             PrivacyOverlayWindow.shared.isReadyForLockScreen = true
             return
         }
+        launchPromptInFlight = true
         Task {
             let outcome = await privacy.unlockWithBiometrics(reason: "Unlock Tula to view your expenses")
+            launchPromptInFlight = false
             guard outcome != .success, privacy.isLocked else { return }
             PrivacyOverlayWindow.shared.skipNextAutoPrompt = true
+            PrivacyOverlayWindow.shared.isReadyForLockScreen = true
+        }
+    }
+
+    /// Safety net: a locked splash must never wait without a way in. If no
+    /// Face ID prompt is running shortly after launch, the lock screen
+    /// (Face ID / PIN) takes over.
+    private func showLockScreenIfSplashStalls() {
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !launchAnimationDone, privacy.isLocked, !launchPromptInFlight,
+                  !PrivacyOverlayWindow.shared.isReadyForLockScreen else { return }
+            launchUnlockAttempted = true
             PrivacyOverlayWindow.shared.isReadyForLockScreen = true
         }
     }
