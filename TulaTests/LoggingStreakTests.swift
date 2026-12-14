@@ -3,6 +3,7 @@ import Testing
 @testable import Tula
 
 @Suite("LoggingStreak")
+@MainActor
 struct LoggingStreakTests {
 
     private let calendar = TestCalendar.utc
