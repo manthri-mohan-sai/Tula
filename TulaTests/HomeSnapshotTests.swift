@@ -21,11 +21,15 @@ struct HomeSnapshotTests {
         )
     }
 
+    /// Uncategorised records are pending review since they were logged,
+    /// unless `reviewed` says the user already accepted them.
     private func record(_ amount: Double, daysAgo: Double, category: UUID?, merchant: String? = nil,
-                        isPrivate: Bool = false) -> ExpenseRecord {
-        ExpenseRecord(id: UUID(), amount: amount, date: today.addingTimeInterval(-daysAgo * 86_400 + 3_600),
-                      categoryID: category, accountID: nil, merchant: merchant,
-                      isPrivate: isPrivate, inVault: false)
+                        isPrivate: Bool = false, reviewed: Bool = false) -> ExpenseRecord {
+        let date = today.addingTimeInterval(-daysAgo * 86_400 + 3_600)
+        return ExpenseRecord(id: UUID(), amount: amount, date: date,
+                             categoryID: category, accountID: nil, merchant: merchant,
+                             isPrivate: isPrivate, inVault: false,
+                             reviewPendingSince: category == nil && !reviewed ? date : nil)
     }
 
     private func make(_ records: [ExpenseRecord]) -> HomeSnapshot {
@@ -66,6 +70,15 @@ struct HomeSnapshotTests {
         let snapshot = make([record(10, daysAgo: 1, category: nil), record(10, daysAgo: 2, category: nil, isPrivate: true),
                              record(10, daysAgo: 3, category: food)])
         #expect(snapshot.reviewCount == 1)
+    }
+
+    @Test("should drop accepted and week-old uncategorised expenses from review")
+    func reviewCountSkipsAcceptedAndExpired() {
+        let snapshot = make([record(10, daysAgo: 1, category: nil),
+                             record(10, daysAgo: 2, category: nil, reviewed: true),
+                             record(10, daysAgo: 8, category: nil)])
+        #expect(snapshot.reviewCount == 1)
+        #expect(snapshot.totalThisMonth == 30)
     }
 
     @Test("should rank merchants by how often they're used")

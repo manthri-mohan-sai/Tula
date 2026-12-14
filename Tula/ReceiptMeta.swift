@@ -724,6 +724,11 @@ enum ReceiptMeta {
         "youtube music": "Subscriptions",
         "apple music": "Subscriptions",
         "apple tv": "Subscriptions",
+        // Card alerts truncate Apple's billing name: "APPLESERVIC", "APPLE MEDIA SE".
+        "appleservic": "Subscriptions",
+        "apple servic": "Subscriptions",
+        "apple media": "Subscriptions",
+        "apple com bill": "Subscriptions",
         "icloud": "Subscriptions",
         "google one": "Subscriptions",
         "google drive": "Subscriptions",

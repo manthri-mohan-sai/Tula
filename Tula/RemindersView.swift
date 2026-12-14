@@ -4,6 +4,7 @@ import UserNotifications
 struct RemindersView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var context
 
     @AppStorage("reminderEnabled") private var reminderEnabled: Bool = false
     @AppStorage("reminderHour") private var reminderHour: Int = 21
@@ -14,6 +15,7 @@ struct RemindersView: View {
     @AppStorage("summaryMinute") private var summaryMinute: Int = 0
 
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
+    @AppStorage(ReviewNotifications.enabledKey) private var reviewPromptsEnabled: Bool = true
 
     @State private var authStatus: UNAuthorizationStatus = .notDetermined
     @State private var showingDeniedAlert = false
@@ -120,7 +122,7 @@ struct RemindersView: View {
                                 let comps = Calendar.current.dateComponents([.hour, .minute], from: newDate)
                                 summaryHour = comps.hour ?? 21
                                 summaryMinute = comps.minute ?? 0
-                                NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute)
+                                NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute, context: context)
                             }
                         ),
                         displayedComponents: .hourAndMinute
@@ -146,6 +148,15 @@ struct RemindersView: View {
                 Text("Budget Alerts")
             } footer: {
                 Text("Get notified when any budget reaches 75% or goes over.")
+            }
+
+            Section {
+                Toggle("Ask about new bank spends", isOn: $reviewPromptsEnabled)
+                    .disabled(permissionDenied)
+            } header: {
+                Text("Bank Alerts")
+            } footer: {
+                Text("When a bank alert is logged without a category, Tula asks what it was. Press and hold the notification to pick one; Tula remembers the payee next time.")
             }
         }
         .navigationTitle("Notifications")
@@ -241,7 +252,7 @@ struct RemindersView: View {
             let granted = await NotificationManager.requestAuthorization()
             await refreshAuthStatus()
             if granted {
-                NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute)
+                NotificationManager.scheduleDailySummary(at: summaryHour, minute: summaryMinute, context: context)
                 Haptics.success()
             } else {
                 summaryEnabled = false

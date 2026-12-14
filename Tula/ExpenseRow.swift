@@ -87,7 +87,7 @@ struct ExpenseRow: View {
     }
 
     private var needsReview: Bool {
-        expense.category == nil
+        expense.needsReview
     }
 
     /// Parsed items + total from the note string, when the note is in

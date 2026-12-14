@@ -43,6 +43,13 @@ extension BackupBundle {
             ![transfer.fromAccountID, transfer.toAccountID].compactMap { $0 }
                 .contains { scope.vaultAccountIDs.contains($0) }
         }
+        // A ledger with any money through the vault is left out whole: a
+        // partial history would show a wrong outstanding amount.
+        copy.debts = debts?.filter { debt in
+            !debt.entries.contains { entry in
+                entry.accountID.map(scope.vaultAccountIDs.contains) ?? false
+            }
+        }
         copy.budgets = budgets?.filter { budget in
             !(budget.isVault ?? false) && !(budget.categoryID.map { scope.privateCategoryIDs.contains($0) } ?? false)
         }

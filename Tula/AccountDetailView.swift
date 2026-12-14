@@ -16,6 +16,7 @@ struct AccountDetailView: View {
     @State private var editingExpense: Expense?
     @State private var editingTransfer: Transfer?
     @State private var deletingAdjustment: BalanceAdjustment?
+    @State private var openingLedger: Debt?
     @State private var showingUpdateBalance = false
     @State private var timelineScope: TimelineScope = .thisMonth
     @State private var timelineSort: TimelineSort = .dateNewest
@@ -72,6 +73,10 @@ struct AccountDetailView: View {
         for adjustment in account.adjustments {
             if let w = window, adjustment.date < w.start || adjustment.date >= w.end { continue }
             items.append(.adjustment(adjustment))
+        }
+        for entry in account.debtEntries where entry.debt != nil {
+            if let w = window, entry.date < w.start || entry.date >= w.end { continue }
+            items.append(.debt(entry))
         }
         // Apply search filter
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -197,6 +202,11 @@ struct AccountDetailView: View {
         }
         .sheet(item: $editingExpense) { expense in
             AddExpenseView(existingExpense: expense)
+        }
+        .sheet(item: $openingLedger) { debt in
+            NavigationStack {
+                PersonLedgerView(personKey: debt.personKey)
+            }
         }
         .sheet(item: $editingTransfer) { transfer in
             TransferFormView(existingTransfer: transfer)
@@ -447,6 +457,16 @@ struct AccountDetailView: View {
             }
             .buttonStyle(PlainRowButtonStyle())
 
+        case .debt(let entry):
+            Button {
+                Haptics.tap()
+                openingLedger = entry.debt
+            } label: {
+                DebtEntryRow(entry: entry, showsPerson: true)
+                    .padding(.horizontal, Spacing.md)
+            }
+            .buttonStyle(PlainRowButtonStyle())
+
         case .adjustment(let adjustment):
             Button {
                 Haptics.tap()
@@ -502,6 +522,7 @@ enum TimelineItem: Identifiable {
     case transferIn(Transfer)
     case transferOut(Transfer)
     case adjustment(BalanceAdjustment)
+    case debt(DebtEntry)
 
     var id: UUID {
         switch self {
@@ -509,6 +530,7 @@ enum TimelineItem: Identifiable {
         case .transferIn(let t): return t.id
         case .transferOut(let t): return t.id
         case .adjustment(let a): return a.id
+        case .debt(let d): return d.id
         }
     }
 
@@ -518,6 +540,7 @@ enum TimelineItem: Identifiable {
         case .transferIn(let t): return t.date
         case .transferOut(let t): return t.date
         case .adjustment(let a): return a.date
+        case .debt(let d): return d.date
         }
     }
 
@@ -527,6 +550,7 @@ enum TimelineItem: Identifiable {
         case .transferIn(let t): return t.amount
         case .transferOut(let t): return t.amount
         case .adjustment(let a): return abs(a.delta)
+        case .debt(let d): return d.amount
         }
     }
 
@@ -546,6 +570,10 @@ enum TimelineItem: Identifiable {
             return false
         case .adjustment(let a):
             if let n = a.note?.lowercased(), FuzzyMatcher.searchContains(n, query: q) { return true }
+            return false
+        case .debt(let d):
+            if let p = d.debt?.person.lowercased(), FuzzyMatcher.searchContains(p, query: q) { return true }
+            if let n = d.note?.lowercased(), FuzzyMatcher.searchContains(n, query: q) { return true }
             return false
         }
     }

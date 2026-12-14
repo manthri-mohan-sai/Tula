@@ -45,6 +45,10 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
     /// The expense's own private flag, so `isPrivate` can be recomputed
     /// when the rules change.
     var isFlagged: Bool = false
+    /// `createdAt` while uncategorised and not yet accepted from review,
+    /// else nil. The review window is applied when counting, against the
+    /// snapshot's clock, so an item ages out without being re-indexed.
+    var reviewPendingSince: Date? = nil
 
     /// Itemised in main screens? Mirrors `PrivacySession.isHiddenFromMainViews`.
     func isHidden(revealed: Bool) -> Bool {
@@ -53,7 +57,7 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
 
     init(id: UUID, amount: Double, date: Date, categoryID: UUID?, accountID: UUID?,
          merchant: String?, isPrivate: Bool, inVault: Bool, note: String? = nil,
-         isFlagged: Bool = false) {
+         isFlagged: Bool = false, reviewPendingSince: Date? = nil) {
         self.id = id
         self.amount = amount
         self.date = date
@@ -64,6 +68,7 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
         self.inVault = inVault
         self.note = note
         self.isFlagged = isFlagged
+        self.reviewPendingSince = reviewPendingSince
     }
 
     init(_ expense: Expense, scope: PrivacyScope) {
@@ -80,7 +85,9 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
                                        accountID: accountID, merchant: expense.merchant),
             inVault: expense.account?.isVault ?? false,
             note: expense.note,
-            isFlagged: expense.isPrivate
+            isFlagged: expense.isPrivate,
+            reviewPendingSince: categoryID == nil && expense.reviewedAt == nil
+                ? expense.createdAt : nil
         )
     }
 

@@ -154,6 +154,15 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         let info = response.notification.request.content.userInfo
         let categoryID = response.notification.request.content.categoryIdentifier
 
+        if ReviewNotifications.handles(categoryID: categoryID) {
+            await ReviewNotifications.handle(response)
+            return
+        }
+        if DebtNotifications.handles(categoryID: categoryID) {
+            await DebtNotifications.handle(response)
+            return
+        }
+
         // Lock Screen actions on the nightly log reminder. Handled before the
         // route check so the text field and "Nothing spent" work regardless of
         // which copy variant the reminder was scheduled with.
@@ -169,6 +178,14 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             default:
                 break   // a plain tap falls through to the route check below
             }
+        }
+
+        // Daily summary tapped — open that day's live summary in the app.
+        if info["route"] as? String == NotificationManager.daySummaryRoute,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            let day = (info["day"] as? String).flatMap { DayKey.date(from: $0) } ?? .now
+            await MainActor.run { DaySummaryRouter.open(day: day) }
+            return
         }
 
         // Gap-aware log reminder tapped — take the user straight to catch-up.
@@ -289,7 +306,7 @@ enum RecurringConfirmationHandler {
         let schema = Schema([
             Account.self, Category.self, Expense.self, Transfer.self,
             RecurringRule.self, MerchantRule.self, Budget.self,
-            BalanceAdjustment.self, LineItem.self,
+            BalanceAdjustment.self, LineItem.self, Debt.self, DebtEntry.self,
         ])
         if let storeURL = SharedStorage.sharedStoreURL {
             let config = ModelConfiguration("Tula", schema: schema, url: storeURL)

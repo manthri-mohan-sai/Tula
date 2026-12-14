@@ -42,6 +42,7 @@ struct CardsView: View {
     @State private var navigateAccount: Account?
     @State private var editingExpense: Expense?
     @State private var isAddingAccount: Bool = false
+    @State private var showingPeople = false
     @State private var showingTransfer: Bool = false
     /// Account currently being edited via the context menu's "Edit"
     /// action. Drives the edit sheet presentation.
@@ -276,6 +277,10 @@ struct CardsView: View {
                         .padding(.bottom, Spacing.xxl)
                         .frame(maxWidth: .infinity)
 
+                    PeopleSummaryRow { showingPeople = true }
+                        .adaptiveContentWidth()
+                        .padding(.bottom, Spacing.xl)
+
                     if let account = panelAccount {
                         activeCardSection(for: account)
                             .adaptiveContentWidth()
@@ -318,6 +323,17 @@ struct CardsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.tap()
+                    showingPeople = true
+                } label: {
+                    Image(systemName: "person.2")
+                        .font(.body.weight(.medium))
+                }
+                .tint(.primary)
+                .accessibilityLabel("Lend and borrow")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Haptics.tap()
                     showingTransfer = true
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
@@ -337,6 +353,9 @@ struct CardsView: View {
                 .tint(.primary)
                 .accessibilityLabel("Add account")
             }
+        }
+        .navigationDestination(isPresented: $showingPeople) {
+            PeopleView()
         }
         .navigationDestination(item: $navigateAccount) { account in
             AccountDetailView(account: account)

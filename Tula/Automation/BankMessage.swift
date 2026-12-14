@@ -51,6 +51,10 @@ struct BankTransaction: Equatable {
     /// always arrives within seconds of the transaction.
     var date: Date?
     var currencyCode: String?
+    /// Who sent the money, on credits that name them — "KAAVURI GOPI",
+    /// "gopi.k@okaxis" — normalised. Nil on debits. Used only to propose a
+    /// repayment against something the user lent; never logged.
+    var counterparty: String? = nil
 
     var confidence: Confidence {
         if direction == .unknown { return .low }

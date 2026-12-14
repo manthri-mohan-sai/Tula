@@ -107,6 +107,8 @@ struct HomeView: View {
     /// previous per-card dialogs.
     @State private var pendingSkip: SkipTarget?
     @State private var navPath = NavigationPath()
+    @State private var showingLendPaywall = false
+    @State private var daySummary: DaySummaryTarget?
     @State private var toastMessage: String?
     @State private var toastToken: UUID = UUID()
     @State private var toastUndoAction: (() -> Void)?
@@ -711,6 +713,25 @@ struct HomeView: View {
                 NotificationCenter.default.publisher(for: .tulaExpenseSaved)
             ) { _ in
                 showToast("Expense saved")
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(for: .tulaOpenReview)
+            ) { _ in
+                navPath.append(HomeDestination.reviewQueue)
+            }
+            .paywallSheet(isPresented: $showingLendPaywall, highlight: .plus)
+            .onReceive(
+                NotificationCenter.default.publisher(for: .tulaOpenDaySummary)
+            ) { _ in
+                if let day = DaySummaryRouter.consume() { daySummary = DaySummaryTarget(day: day) }
+            }
+            // A cold launch from the notification delivers the tap before
+            // this view subscribes; the router holds it until now.
+            .task {
+                if let day = DaySummaryRouter.consume() { daySummary = DaySummaryTarget(day: day) }
+            }
+            .sheet(item: $daySummary) { target in
+                DaySummaryView(day: target.day)
             }
             .onReceive(
                 NotificationCenter.default.publisher(for: .tulaOpenCatchUp)
@@ -1431,6 +1452,21 @@ struct HomeView: View {
                 showToast(
                     String(inflecting: "^[\(expenses.count) expense](inflect: true) saved")
                 )
+            },
+            onSaveDebt: { phrase, account, rawInput in
+                do {
+                    let message = try DebtLedger.record(phrase, account: account,
+                                                        rawInput: rawInput, in: context)
+                    if let account { lastUsedAccountID = account.id.uuidString }
+                    Haptics.success()
+                    triggerSavePulse()
+                    showToast(message)
+                } catch DebtLedger.LedgerError.requiresPlus {
+                    showingLendPaywall = true
+                } catch {
+                    Haptics.error()
+                    showToast(error.localizedDescription)
+                }
             },
             isSmartParsing: smartParseInFlight > 0,
             onMicTap: { showingVoiceOverlay = true }
@@ -3653,6 +3689,9 @@ private struct QuickLogBar: View {
     /// Save callback for typed input — receives the fully-built expenses
     /// produced by the shared `ExpenseInterpreter` (same pipeline as voice).
     let onSaveDrafts: ([Expense]) -> Void
+    /// Save callback for a lend/borrow sentence ("lent 2000 to Ravi"). Never
+    /// an expense: lending moves money but isn't spending.
+    let onSaveDebt: (DebtPhrase, Account?, String) -> Void
     /// True when Apple Foundation Models is currently enriching a
     /// recent submission. Drives the radiant amber glow around the
     /// input capsule so the user sees that on-device AI is engaged.
@@ -3675,6 +3714,7 @@ private struct QuickLogBar: View {
     /// NLTagger NER + regex, so recomputing it per character (and per view
     /// render) made typing lag. Debouncing keeps the field buttery.
     @State private var parsedDrafts: [ExpenseDraft] = []
+    @State private var parsedDebt: DebtPhrase?
     @State private var parseTask: Task<Void, Never>?
 
     /// The cached drafts with inline chip overrides applied (cheap).
@@ -3694,11 +3734,18 @@ private struct QuickLogBar: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             parsedDrafts = []
+            parsedDebt = nil
             return
         }
         parseTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
+            if let debt = DebtPhraseParser.parse(text) {
+                parsedDebt = debt
+                parsedDrafts = []
+                return
+            }
+            parsedDebt = nil
             parsedDrafts = ExpenseInterpreter(
                 accounts: accounts,
                 categories: categories,
@@ -3709,7 +3756,7 @@ private struct QuickLogBar: View {
     }
 
     private var validDrafts: [ExpenseDraft] { drafts.filter { $0.isValid } }
-    private var canSubmit: Bool { !validDrafts.isEmpty }
+    private var canSubmit: Bool { parsedDebt != nil || !validDrafts.isEmpty }
     private var showPreview: Bool { !validDrafts.isEmpty }
 
     /// Single-expense preview (nil for multi-expense — those show a summary row).
@@ -3725,12 +3772,16 @@ private struct QuickLogBar: View {
     var body: some View {
         VStack(spacing: Spacing.sm) {
             inputCapsule
-            if showPreview {
+            if let debt = parsedDebt {
+                debtPreviewCard(debt)
+                    .transition(.scale(scale: 0.95).combined(with: .opacity))
+            } else if showPreview {
                 previewCard
                     .transition(.scale(scale: 0.95).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : AppAnimation.bouncy, value: showPreview)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : AppAnimation.bouncy,
+                   value: showPreview || parsedDebt != nil)
         // Re-parse only after typing pauses — keeps the field responsive.
         .onChange(of: input) { _, newValue in
             scheduleParse(for: newValue)
@@ -4126,6 +4177,11 @@ private struct QuickLogBar: View {
         // Parse the current text synchronously — the live preview is debounced,
         // so a fast Return/tap could arrive before it refreshed.
         parseTask?.cancel()
+        if let debt = DebtPhraseParser.parse(input) {
+            onSaveDebt(debt, debtAccount(for: debt), input)
+            clearInput()
+            return
+        }
         var ds = ExpenseInterpreter(
             accounts: accounts,
             categories: categories,
@@ -4163,8 +4219,47 @@ private struct QuickLogBar: View {
         input = ""
         focused = false
         parsedDrafts = []
+        parsedDebt = nil
         categoryOverride = nil
         accountOverride = nil
+    }
+
+    // MARK: - Lend & borrow
+
+    /// The pill choice wins; then an account named in the sentence ("via
+    /// HDFC"); then the usual default.
+    private func debtAccount(for debt: DebtPhrase) -> Account? {
+        if let accountOverride { return accountOverride }
+        if let hint = debt.accountHint,
+           let named = AccountMatcher.match(accounts: accounts, last4: nil, hint: hint).account {
+            return named
+        }
+        return defaultAccount
+    }
+
+    private func debtPreviewCard(_ debt: DebtPhrase) -> some View {
+        HStack(alignment: .center, spacing: Spacing.md) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Currency.format(debt.amount, code: currencyCode))
+                    .font(.title3.weight(.heavy))
+                    .monospacedDigit()
+                Text(debt.kind == .principal && !DebtLedger.canAddPrincipal
+                     ? "\(debt.summary) · part of Plus"
+                     : "\(debt.summary) · not spending")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                accountPill(debtAccount(for: debt))
+                    .padding(.top, Spacing.xs)
+            }
+            Spacer(minLength: 0)
+            saveButton
+        }
+        .padding(Spacing.md)
+        .background(
+            RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous)
+                .fill(Color.tulaCardSurface)
+        )
     }
 }
 

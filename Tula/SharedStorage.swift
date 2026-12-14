@@ -93,7 +93,10 @@ enum SharedStorage {
             RecurringRule.self,
             MerchantRule.self,
             Budget.self,
-            LineItem.self
+            LineItem.self,
+            BalanceAdjustment.self,
+            Debt.self,
+            DebtEntry.self
         ])
         let configuration = ModelConfiguration(
             schema: schema,

@@ -160,30 +160,54 @@ enum NotificationManager {
 
     // MARK: - Daily Summary
 
+    /// Route marker on daily summaries: a tap opens the in-app day summary.
+    static let daySummaryRoute = "daySummary"
+    /// `{prefix}{yyyy-MM-dd}`, one request per night (see `logReminderQueueDepth`).
+    private static let summaryPrefix = "tula.daily.summary."
+
+    /// Queues the next week of nightly summaries.
+    ///
+    /// A notification's text is fixed when it is scheduled, and the old single
+    /// repeating request kept whatever numbers it was last given — so on any
+    /// night the app wasn't opened, it showed an earlier day's spending. Now
+    /// only tonight carries figures (refreshed on every save); later nights
+    /// say only that the summary is ready. Every tap opens the live summary
+    /// for its own day, so what the user reads is never stale.
     static func scheduleDailySummary(at hour: Int, minute: Int, context: ModelContext? = nil) {
-        cancelDailySummary()
+        let center = UNUserNotificationCenter.current()
+        // Retire the pre-queue single repeating request.
+        center.removePendingNotificationRequests(withIdentifiers: [summaryID])
 
-        let content = UNMutableNotificationContent()
-        content.sound = .default
+        let calendar = Calendar.current
+        let now = Date.now
+        let today = calendar.startOfDay(for: now)
 
-        if let context {
-            let (title, body) = dailySummaryContent(using: context)
-            content.title = title
-            content.body = body
-            NotificationPrivacy.apply(to: content, kind: .summary,
-                                      containsPrivate: todayHasPrivate(using: context))
-        } else {
-            content.title = "Your daily spending summary"
-            content.body = "Tap to see how your day went."
+        for offset in 0..<logReminderQueueDepth {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
+                  let fireDate = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
+                  fireDate > now
+            else { continue }
+            let dayKey = DayKey.string(from: day, calendar: calendar)
+
+            let content = UNMutableNotificationContent()
+            content.sound = .default
+            content.userInfo = ["route": daySummaryRoute, "day": dayKey]
+            if offset == 0, let context {
+                let (title, body) = dailySummaryContent(using: context)
+                content.title = title
+                content.body = body
+                NotificationPrivacy.apply(to: content, kind: .summary,
+                                          containsPrivate: todayHasPrivate(using: context))
+            } else {
+                content.title = "Your day in Tula"
+                content.body = "Tap to see today's summary."
+            }
+
+            let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            center.add(UNNotificationRequest(identifier: summaryPrefix + dayKey,
+                                             content: content, trigger: trigger)) { _ in }
         }
-
-        var dateComponents = DateComponents()
-        dateComponents.hour = hour
-        dateComponents.minute = minute
-
-        let trigger = UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: true)
-        let request = UNNotificationRequest(identifier: summaryID, content: content, trigger: trigger)
-        UNUserNotificationCenter.current().add(request) { _ in }
     }
 
     // MARK: - Legacy compat
@@ -415,8 +439,14 @@ enum NotificationManager {
     }
 
     static func cancelDailySummary() {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let queued = (0...logReminderQueueDepth).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: today)
+                .map { summaryPrefix + DayKey.string(from: $0, calendar: calendar) }
+        }
         UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: [summaryID])
+            .removePendingNotificationRequests(withIdentifiers: [summaryID] + queued)
     }
 
     static func cancel() { cancelDailyReminder(); cancelDailySummary(); cancelMonthlySummary() }
@@ -705,7 +735,11 @@ enum NotificationManager {
         )
 
         UNUserNotificationCenter.current()
-            .setNotificationCategories([confirmCategory, billCategory, logCategory])
+            .setNotificationCategories(
+                Set([confirmCategory, billCategory, logCategory]
+                    + ReviewNotifications.notificationCategories()
+                    + DebtNotifications.notificationCategories())
+            )
     }
 
     /// Schedules a single confirmation notification for the given rule at

@@ -66,6 +66,9 @@ enum TransactionLogger {
         case logged(amount: Double, merchant: String?, currency: String, needsReview: Bool)
         case skippedCredit(amount: Double, currency: String)
         case skippedDuplicate(reference: String?)
+        /// A credit that looks like someone paying back a loan. Not recorded
+        /// until the user confirms the notification.
+        case pendingRepayment(amount: Double, person: String, currency: String)
         case unparsed
         case noAccounts
 
@@ -75,6 +78,7 @@ enum TransactionLogger {
             case .logged(_, _, _, let needsReview): return needsReview ? "logged_review" : "logged"
             case .skippedCredit: return "skipped_credit"
             case .skippedDuplicate: return "skipped_duplicate"
+            case .pendingRepayment: return "pending_repayment"
             case .unparsed: return "unparsed"
             case .noAccounts: return "no_accounts"
             }
@@ -91,6 +95,8 @@ enum TransactionLogger {
                 return "Ignored a credit of \(Currency.format(amount, code: code))."
             case .skippedDuplicate:
                 return "Already logged — skipped duplicate."
+            case .pendingRepayment(let amount, let person, let code):
+                return "\(Currency.format(amount, code: code)) from \(person) — confirm the repayment in Tula's notification."
             case .unparsed:
                 return "Couldn't find a transaction in that message."
             case .noAccounts:
@@ -127,6 +133,10 @@ enum TransactionLogger {
         // credit into a five-figure expense, and a missed spend is far
         // cheaper to fix than a fabricated one.
         guard transaction.isLoggableExpense else {
+            if transaction.direction == .credit,
+               let outcome = proposeRepayment(for: transaction, message: message, now: now) {
+                return outcome
+            }
             return .skippedCredit(
                 amount: transaction.amount,
                 currency: transaction.currencyCode ?? primaryCurrency
@@ -185,12 +195,68 @@ enum TransactionLogger {
             options: ExpenseWriter.Options(postSavedNotification: false)
         )
 
+        // Ask now, while the user still remembers what it was. A payment to
+        // someone with an open ledger asks about that instead.
+        if category == nil {
+            if let link = debtLink(forPayee: transaction.merchant, in: context) {
+                DebtNotifications.proposeDebitLink(expense: expense, debt: link.debt, kind: link.kind)
+            } else {
+                ReviewNotifications.prompt(for: expense, categories: categories)
+            }
+        }
+
         return .logged(
             amount: transaction.amount,
             merchant: transaction.merchant,
             currency: transaction.currencyCode ?? account.currencyCode,
             needsReview: needsReview
         )
+    }
+
+    // MARK: Lend & borrow
+
+    /// A credit from someone who owes the user money becomes a proposal,
+    /// never an entry: alert names are matched fuzzily, so the user confirms.
+    private static func proposeRepayment(for transaction: BankTransaction,
+                                         message: String, now: Date) -> Outcome? {
+        guard let payer = transaction.counterparty,
+              let context = try? sharedAutomationContext(),
+              let debt = DebtLedger.bestOpenMatch(for: payer, direction: .lent, in: context)
+        else { return nil }
+
+        if let reference = transaction.reference,
+           DebtLedger.hasEntry(withReference: reference, in: context) {
+            return .skippedDuplicate(reference: reference)
+        }
+
+        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
+        let account = AccountMatcher.match(
+            accounts: accounts, last4: transaction.accountLast4, hint: message
+        ).account
+        DebtNotifications.proposeRepayment(
+            on: debt, amount: transaction.amount, date: transaction.date ?? now,
+            accountID: account?.id, payer: payer, message: message
+        )
+        return .pendingRepayment(
+            amount: transaction.amount,
+            person: debt.person,
+            currency: transaction.currencyCode ?? account?.currencyCode ?? primaryCurrency
+        )
+    }
+
+    /// An open ledger the payee of a debit matches: one the user owes
+    /// (likely a repayment), else one they've lent on (likely lending more).
+    private static func debtLink(forPayee payee: String?,
+                                 in context: ModelContext) -> (debt: Debt, kind: DebtEntryKind)? {
+        guard let payee else { return nil }
+        if let owed = DebtLedger.bestOpenMatch(for: payee, direction: .borrowed, in: context) {
+            return (owed, .repayment)
+        }
+        if DebtLedger.canAddPrincipal,
+           let lent = DebtLedger.bestOpenMatch(for: payee, direction: .lent, in: context) {
+            return (lent, .principal)
+        }
+        return nil
     }
 
     // MARK: Duplicates
@@ -304,11 +370,31 @@ enum TransactionLogger {
             if let hit = rules.first(where: { lowered.contains($0.pattern) })?.category {
                 return hit
             }
+            if let hit = knownBrandCategory(merchant: lowered, in: active) {
+                return hit
+            }
             if let inferred = CategoryClassifier.classify(merchant, into: active) {
                 return inferred
             }
         }
         return CategoryClassifier.classify(message, into: active)
+    }
+
+    /// The shipped brand table (`ReceiptMeta.knownMerchantCategories`),
+    /// matched on whole words only. Bank merchant fields are short and
+    /// truncated, so a loose substring test would let "mar" or "pay" hit
+    /// brands it has nothing to do with.
+    private static func knownBrandCategory(merchant lowered: String,
+                                           in active: [Category]) -> Category? {
+        let words = String(lowered.map { $0.isLetter || $0.isNumber ? $0 : " " })
+        let padded = " " + words + " "
+        guard let name = ReceiptMeta.knownMerchantCategories
+            .filter({ $0.key.count >= 4 && padded.contains(" \($0.key) ") })
+            .max(by: { $0.key.count < $1.key.count })?
+            .value.lowercased()
+        else { return nil }
+        return active.first { $0.name.lowercased() == name }
+            ?? active.first { $0.name.lowercased().contains(name) }
     }
 
     // MARK: Helpers

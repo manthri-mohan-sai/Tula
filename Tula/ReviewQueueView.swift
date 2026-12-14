@@ -1,122 +1,417 @@
 import SwiftUI
 import SwiftData
 
-/// Triage screen for expenses that came in without a category — typically
-/// from Quick Log voice when the parser couldn't infer one. Shows each
-/// review-needed expense as a card with inline category chips for one-tap
-/// categorization. Optionally creates a MerchantRule so the same merchant
-/// auto-categorizes next time.
+/// Triage for expenses that arrived without a category — mostly bank
+/// alerts whose payee is a UPI QR code nobody can read.
+///
+/// The queue is optional by design: uncategorised spends already count in
+/// totals, "Accept" (or a week of silence, see `ExpenseReviewPolicy`)
+/// clears them without a category, and the queue can never pile up.
+/// Rows are grouped so one decision covers many: repeat payees (a learned
+/// rule then handles future payments), people, and small payments.
 struct ReviewQueueView: View {
     @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
 
     @Query(
-        filter: #Predicate<Expense> { $0.category == nil },
+        filter: #Predicate<Expense> { $0.category == nil && $0.reviewedAt == nil },
         sort: \Expense.date, order: .reverse
     )
     private var queriedPending: [Expense]
 
-    /// Private and vault items aren't reviewed here while hidden.
-    private var pending: [Expense] { PrivacySession.shared.visible(queriedPending) }
+    /// Hidden private/vault items and week-old ones are left out.
+    private var pending: [Expense] {
+        PrivacySession.shared.visible(queriedPending).filter { $0.needsReview }
+    }
 
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
-    private var allCategories: [Category] { PrivacySession.shared.visibleCategories(queriedCategories) }
-    @Query private var allMerchantRules: [MerchantRule]
-
-    /// State for the "create rule?" confirmation dialog after assignment.
-    @State private var ruleSuggestion: RuleSuggestion?
-
-    /// Tracks which expense is currently showing the full picker sheet.
-    @State private var pickingFor: Expense?
-
-    /// Categories to show as inline chips (above the "More" overflow).
-    /// Picks the 4 most-used active categories so the common cases are
-    /// one tap away.
-    private var topCategories: [Category] {
-        let active = allCategories.filter { !$0.isArchived }
-        return Array(
-            active
-                .sorted { $0.expenses.count > $1.expenses.count }
-                .prefix(4)
-        )
+    private var categories: [Category] {
+        PrivacySession.shared.visibleCategories(queriedCategories).filter { !$0.isArchived }
     }
+
+    @State private var picking: ReviewTarget?
+    @State private var confirmingAcceptAll = false
+    @State private var expanded: Set<String> = []
+    @State private var toast: ReviewToast?
+    @State private var showingPaywall = false
+
+    /// "Small" in the user's primary currency. Only a grouping aid.
+    private static let smallLimit: Double = 100
+    private static let smallSectionKey = "section.small"
 
     // MARK: - Body
 
     var body: some View {
+        let items = pending
         Group {
-            if pending.isEmpty {
+            if items.isEmpty {
                 allCaughtUp
             } else {
-                list
+                list(ReviewSections(items, smallLimit: Self.smallLimit), quick: quickCategories)
             }
         }
         .background(Color.tulaBackground)
         .navigationTitle("Review")
-        .tulaNavigationSubtitle(subtitleText)
+        .tulaNavigationSubtitle(subtitle(count: items.count))
         .navigationBarTitleDisplayMode(.large)
-        .sheet(item: $pickingFor) { expense in
-            CategoryPickerSheet(
-                categories: allCategories.filter { !$0.isArchived },
-                onPick: { cat in
-                    pickingFor = nil
-                    apply(category: cat, to: expense)
+        .toolbar {
+            if !items.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Accept all") { confirmingAcceptAll = true }
                 }
-            )
+            }
+        }
+        .confirmationDialog(
+            "Accept \(items.count) uncategorised \(items.count == 1 ? "expense" : "expenses")?",
+            isPresented: $confirmingAcceptAll,
+            titleVisibility: .visible
+        ) {
+            Button("Accept all") { accept(items) }
+        } message: {
+            Text("They stay in your totals, and you can still categorise them from All Expenses.")
+        }
+        .sheet(item: $picking) { target in
+            CategoryPickerSheet(categories: categories) { category in
+                picking = nil
+                assign(category, to: target.expenses, payee: target.payee)
+            }
+        }
+        .overlay(alignment: .bottom) { toastView }
+        .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: toast?.id)
+        .task(id: toast?.id) {
+            guard toast != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { toast = nil }
         }
     }
 
-    private var subtitleText: String {
-        guard !pending.isEmpty else { return "All caught up" }
-        return pending.count == 1
-            ? "1 expense to review"
-            : "\(pending.count) expenses to review"
+    private func subtitle(count: Int) -> String {
+        switch count {
+        case 0: return "All caught up"
+        case 1: return "1 expense to review"
+        default: return "\(count) expenses to review"
+        }
+    }
+
+    /// Most-used categories, offered straight from each row's menu.
+    private var quickCategories: [Category] {
+        Array(categories.sorted { $0.expenses.count > $1.expenses.count }.prefix(6))
     }
 
     // MARK: - List
 
-    private var list: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                ForEach(pending) { expense in
-                    ReviewCard(
-                        expense: expense,
-                        suggestions: topCategories,
-                        currencyCode: currencyCode,
-                        onPick: { cat in apply(category: cat, to: expense) },
-                        onMore: { pickingFor = expense }
-                    )
-                    .transition(.asymmetric(
-                        insertion: .opacity,
-                        removal: .move(edge: .leading).combined(with: .opacity)
-                    ))
+    private func list(_ sections: ReviewSections, quick: [Category]) -> some View {
+        List {
+            Section {
+                Text("These already count in your totals. Swipe right to accept one as it is; anything left here is accepted automatically after 7 days.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
+
+            if !sections.repeats.isEmpty {
+                Section {
+                    ForEach(sections.repeats) { group in
+                        groupRows(group, quick: quick)
+                    }
+                } header: {
+                    Text("Repeat payees")
+                } footer: {
+                    Text("A category picked here also covers this payee's future payments.")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
+
+            if !sections.people.isEmpty {
+                Section {
+                    ForEach(sections.people) { group in
+                        groupRows(group, quick: quick)
+                    }
+                } header: {
+                    Text("People")
+                } footer: {
+                    Text("Lent it, or paid back what you borrowed? Pick that from the tag menu and it moves to Lend & Borrow, out of your spending.")
+                }
+            }
+
+            if !sections.small.isEmpty {
+                Section {
+                    smallRows(sections.small, quick: quick)
+                } header: {
+                    Text("Under \(Currency.format(Self.smallLimit, code: currencyCode))")
+                }
+            }
+
+            if !sections.other.isEmpty {
+                Section {
+                    ForEach(sections.other) { expense in
+                        itemRow(expense, quick: quick)
+                    }
+                } header: {
+                    Text(sections.isOnlyOther ? "To review" : "Everything else")
+                }
+            }
         }
-        .confirmationDialog(
-            ruleSuggestion?.title ?? "",
-            isPresented: Binding(
-                get: { ruleSuggestion != nil },
-                set: { if !$0 { ruleSuggestion = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let s = ruleSuggestion {
-                Button("Yes, always") {
-                    createMerchantRule(merchant: s.merchant, category: s.category)
-                    ruleSuggestion = nil
-                }
-                Button("Just this one", role: .cancel) {
-                    ruleSuggestion = nil
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .animation(.default, value: pending.map(\.id))
+    }
+
+    // MARK: - Rows
+
+    @ViewBuilder
+    private func groupRows(_ group: ReviewGroup, quick: [Category]) -> some View {
+        if group.expenses.count == 1, let only = group.expenses.first {
+            itemRow(only, quick: quick)
+        } else {
+            let isOpen = expanded.contains(group.id)
+            row(
+                title: group.payee.title,
+                subtitle: groupSubtitle(group),
+                amount: group.total,
+                icon: group.payee.kind.systemImage,
+                expenses: group.expenses,
+                payee: group.payee,
+                quick: quick,
+                expansion: isOpen
+            ) {
+                toggle(group.id)
+            }
+            if isOpen {
+                ForEach(group.expenses) { expense in
+                    childRow(expense, payee: group.payee, quick: quick)
                 }
             }
-        } message: {
-            if let s = ruleSuggestion {
-                Text("Should future \(s.merchant) expenses always be \(s.category.name)?")
+        }
+    }
+
+    private func itemRow(_ expense: Expense, quick: [Category]) -> some View {
+        let payee = ReviewCounterparty(merchant: expense.merchant)
+        var parts: [String] = []
+        if let detail = payee?.detail { parts.append(detail) }
+        if let account = expense.account { parts.append(account.name) }
+        parts.append(relativeDate(expense.date))
+        return row(
+            title: payee?.title ?? "Untagged spend",
+            subtitle: parts.joined(separator: " · "),
+            amount: expense.amount,
+            icon: payee?.kind.systemImage ?? "questionmark",
+            expenses: [expense],
+            payee: payee,
+            quick: quick
+        ) {
+            picking = ReviewTarget(expenses: [expense], payee: payee)
+        }
+    }
+
+    /// One payment inside an expanded group: the payee is already in the
+    /// group row, so this row leads with when.
+    private func childRow(_ expense: Expense, payee: ReviewCounterparty?,
+                          quick: [Category]) -> some View {
+        row(
+            title: expense.date.formatted(.dateTime.day().month(.abbreviated).hour().minute()),
+            subtitle: expense.account?.name ?? "",
+            amount: expense.amount,
+            icon: "circle.fill",
+            expenses: [expense],
+            payee: payee,
+            quick: quick,
+            indent: true
+        ) {
+            picking = ReviewTarget(expenses: [expense], payee: payee)
+        }
+    }
+
+    /// The row every section uses. Tap does `onTap`; the tag menu picks a
+    /// category for all of `expenses`; swipe right accepts, left removes.
+    private func row(title: String, subtitle: String, amount: Double, icon: String,
+                     expenses: [Expense], payee: ReviewCounterparty?, quick: [Category],
+                     indent: Bool = false, expansion: Bool? = nil,
+                     onTap: @escaping () -> Void) -> some View {
+        let iconFont: Font = indent ? .system(size: 6) : .subheadline.weight(.semibold)
+        let titleFont: Font = indent ? .subheadline : .body.weight(.medium)
+        let amountFont: Font = indent ? .subheadline : .body.weight(.semibold)
+        let iconBackground = Color.secondary.opacity(indent ? 0 : 0.12)
+        return HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(iconFont)
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .background(iconBackground, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(titleFont)
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Text(Currency.format(amount, code: currencyCode))
+                .font(amountFont)
+                .monospacedDigit()
+            if let expansion {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(expansion ? 90 : 0))
+            }
+            categoryMenu(for: expenses, payee: payee, quick: quick)
+        }
+        .padding(.leading, indent ? 20 : 0)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                accept(expenses)
+            } label: {
+                Label("Accept", systemImage: "checkmark")
+            }
+            .tint(.green)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                discard(expenses)
+            } label: {
+                Label("Not spending", systemImage: "trash")
+            }
+        }
+    }
+
+    private func categoryMenu(for expenses: [Expense], payee: ReviewCounterparty?,
+                              quick: [Category]) -> some View {
+        Menu {
+            if let payee, payee.kind == .person {
+                Button {
+                    if DebtLedger.canAddPrincipal {
+                        moveToLedger(expenses, person: payee.title, direction: .lent, kind: .principal)
+                    } else {
+                        showingPaywall = true
+                    }
+                } label: {
+                    Label(DebtLedger.canAddPrincipal ? "Lent to \(payee.title)" : "Lent to \(payee.title) · Plus",
+                          systemImage: DebtLedger.canAddPrincipal ? "arrow.up.right" : "lock.fill")
+                }
+                if let owed = DebtLedger.bestOpenMatch(for: payee.title, direction: .borrowed, in: context) {
+                    Button {
+                        moveToLedger(expenses, person: owed.person, direction: .borrowed, kind: .repayment)
+                    } label: {
+                        Label("Paid back \(owed.person)", systemImage: "arrow.uturn.left")
+                    }
+                }
+                Divider()
+            }
+            ForEach(quick) { category in
+                Button {
+                    assign(category, to: expenses, payee: payee)
+                } label: {
+                    Label(category.name, systemImage: category.iconKey)
+                }
+            }
+            Divider()
+            Button {
+                picking = ReviewTarget(expenses: expenses, payee: payee)
+            } label: {
+                Label("All categories…", systemImage: "square.grid.2x2")
+            }
+        } label: {
+            Image(systemName: "tag.circle.fill")
+                .font(.title2)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.accentColor)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Choose category")
+    }
+
+    /// Collapsed by default: a count, one bulk category, one bulk accept.
+    @ViewBuilder
+    private func smallRows(_ items: [Expense], quick: [Category]) -> some View {
+        let isOpen = expanded.contains(Self.smallSectionKey)
+        let total = items.reduce(0) { $0 + $1.amount }
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(items.count) small payments")
+                    .font(.body.weight(.medium))
+                Text(isOpen ? "Tap to hide" : "Tap to see them")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Text(Currency.format(total, code: currencyCode))
+                .font(.body.weight(.semibold))
+                .monospacedDigit()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { toggle(Self.smallSectionKey) }
+
+        // Explicit button styles keep each control's tap its own; plain
+        // buttons in one List row all fire together.
+        HStack(spacing: 10) {
+            Menu {
+                ForEach(quick) { category in
+                    Button {
+                        assign(category, to: items, payee: nil)
+                    } label: {
+                        Label(category.name, systemImage: category.iconKey)
+                    }
+                }
+                Divider()
+                Button {
+                    picking = ReviewTarget(expenses: items, payee: nil)
+                } label: {
+                    Label("All categories…", systemImage: "square.grid.2x2")
+                }
+            } label: {
+                Label("Set category", systemImage: "tag")
+                    .frame(maxWidth: .infinity)
+            }
+            .menuOrder(.fixed)
+            .buttonStyle(.bordered)
+
+            Button {
+                accept(items)
+            } label: {
+                Label("Accept all", systemImage: "checkmark")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(.green)
+        }
+        .font(.subheadline.weight(.medium))
+
+        if isOpen {
+            ForEach(items) { expense in
+                itemRow(expense, quick: quick)
+            }
+        }
+    }
+
+    private func groupSubtitle(_ group: ReviewGroup) -> String {
+        var parts: [String] = []
+        if let detail = group.payee.detail { parts.append(detail) }
+        parts.append("\(group.expenses.count) payments")
+        if let latest = group.expenses.map(\.date).max() {
+            parts.append(relativeDate(latest))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func toggle(_ key: String) {
+        Haptics.tap()
+        withAnimation(.snappy) {
+            if expanded.contains(key) {
+                expanded.remove(key)
+            } else {
+                expanded.insert(key)
             }
         }
     }
@@ -130,7 +425,7 @@ struct ReviewQueueView: View {
                 .foregroundStyle(.green.opacity(0.85))
             Text("All caught up")
                 .font(.title3.weight(.semibold))
-            Text("Every expense is categorized.")
+            Text("Nothing is waiting for a category.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -138,194 +433,97 @@ struct ReviewQueueView: View {
         .padding(.horizontal, 32)
     }
 
-    // MARK: - Assignment
+    // MARK: - Writes
 
-    private func apply(category: Category, to expense: Expense) {
+    private func assign(_ category: Category, to expenses: [Expense],
+                        payee: ReviewCounterparty?) {
+        let touched = expenses.filter { $0.category == nil }.count
+        let undo = ReviewActions.assign(category, to: expenses, payee: payee, in: context)
+        guard !undo.isEmpty else { return }
         Haptics.success()
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-            expense.category = category
-        }
-        context.safeSave()
+        didWrite(undo.categorised.map(\.id))
 
-        // Only prompt to create a rule if there's a clean merchant string
-        // and no existing rule covers it. Avoids dialog fatigue on common
-        // cases (no merchant = nothing to remember).
-        if let merchant = expense.merchant?.trimmingCharacters(in: .whitespaces),
-           !merchant.isEmpty,
-           !hasMerchantRule(for: merchant) {
-            ruleSuggestion = RuleSuggestion(
-                merchant: merchant,
-                category: category,
-                title: "Apply to future \(merchant) expenses?"
-            )
+        let message: String
+        if undo.learnedRule != nil, let payee {
+            let extra = undo.categorised.count - touched
+            let name = payee.detail ?? payee.title
+            message = "\(name) is \(category.name) from now on"
+                + (extra > 0 ? " · \(extra) more updated" : "")
+        } else if touched == 1 {
+            message = "Marked \(category.name)"
+        } else {
+            message = "\(touched) marked \(category.name)"
         }
+        toast = ReviewToast(message: message, undo: undo)
     }
 
-    private func hasMerchantRule(for merchant: String) -> Bool {
-        let lower = merchant.lowercased()
-        return allMerchantRules.contains { lower.contains($0.pattern) }
-    }
-
-    private func createMerchantRule(merchant: String, category: Category) {
-        let rule = MerchantRule(
-            pattern: merchant,
-            category: category,
-            isUserDefined: true
-        )
-        context.insert(rule)
-        context.safeSave()
+    private func accept(_ expenses: [Expense]) {
+        let undo = ReviewActions.accept(expenses, in: context)
+        guard !undo.isEmpty else { return }
         Haptics.success()
+        didWrite(undo.accepted.map(\.id))
+        let count = undo.accepted.count
+        toast = ReviewToast(message: count == 1 ? "Accepted as uncategorised" : "\(count) accepted as uncategorised",
+                            undo: undo)
     }
-}
 
-// MARK: - Rule Suggestion
+    private func discard(_ expenses: [Expense]) {
+        let ids = expenses.map(\.id)
+        let undo = ReviewActions.discard(expenses, in: context)
+        guard !undo.isEmpty else { return }
+        Haptics.warning()
+        didWrite(ids)
+        NotificationManager.refreshDailyReminder(using: context)
+        toast = ReviewToast(message: ids.count == 1 ? "Removed" : "\(ids.count) removed", undo: undo)
+    }
 
-private struct RuleSuggestion {
-    let merchant: String
-    let category: Category
-    let title: String
-}
-
-// MARK: - Review Card
-
-/// Single pending-review expense rendered as a tall card with merchant,
-/// amount, account, and inline category-suggestion chips.
-private struct ReviewCard: View {
-    let expense: Expense
-    let suggestions: [Category]
-    let currencyCode: String
-    let onPick: (Category) -> Void
-    let onMore: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// Card's inner padding. The chip row ignores it horizontally so chips
-    /// can scroll all the way to the card edge; `contentMargins` puts the
-    /// same inset back on the content so the first chip lines up with the
-    /// title at rest.
-    private let cardPadding: CGFloat = 16
-
-    private var primaryLabel: String {
-        if let merchant = expense.merchant?.trimmingCharacters(in: .whitespaces),
-           !merchant.isEmpty {
-            return merchant
+    private func moveToLedger(_ expenses: [Expense], person: String,
+                              direction: DebtDirection, kind: DebtEntryKind) {
+        let ids = expenses.map(\.id)
+        do {
+            let undo = try ReviewActions.moveToLedger(expenses, person: person, direction: direction,
+                                                      kind: kind, in: context)
+            Haptics.success()
+            didWrite(ids)
+            let verb = kind == .repayment ? "Paid back" : "Lent to"
+            toast = ReviewToast(message: "\(verb) \(person) · not counted as spending", undo: undo)
+        } catch {
+            Haptics.error()
         }
-        return "Untagged spend"
     }
 
-    private var secondaryLabel: String {
-        var parts: [String] = []
-        if let acct = expense.account { parts.append(acct.name) }
-        parts.append(relativeDate(expense.date))
-        return parts.joined(separator: " · ")
+    private func didWrite(_ expenseIDs: [UUID]) {
+        ReviewNotifications.clearDelivered(for: expenseIDs)
+        WidgetRefresh.refresh(using: context)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Header — merchant + amount
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(primaryLabel)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(secondaryLabel)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(Currency.format(expense.amount, code: currencyCode))
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .monospacedDigit()
+    private func undo(_ toast: ReviewToast) {
+        toast.undo.revert(in: context)
+        WidgetRefresh.refresh(using: context)
+        NotificationManager.refreshDailyReminder(using: context)
+        Haptics.success()
+        self.toast = nil
+    }
+
+    // MARK: - Toast
+
+    @ViewBuilder
+    private var toastView: some View {
+        if let toast {
+            HStack(spacing: 12) {
+                Text(toast.message)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button("Undo") { undo(toast) }
+                    .font(.subheadline.weight(.semibold))
             }
-            .padding(.horizontal, cardPadding)
-
-            // Chips
-            chipRow
-        }
-        .padding(.vertical, cardPadding)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.tulaCardSurface)
-        )
-        // Chips slide under the card's rounded edge instead of being cut
-        // off at the inner padding.
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    /// Suggested category chips + a "More" overflow in a horizontal scroller
-    /// that spans the full card width (the App Store shelf pattern):
-    /// - `contentMargins` aligns the first chip with the title at rest.
-    /// - An interactive `scrollTransition` eases chips in as they cross the
-    ///   card edge, tracking the finger in real time.
-    /// - View-aligned snapping settles the row on a chip boundary after a
-    ///   flick, with the system's own deceleration and bounce.
-    /// - A soft fade in the margin blends chips into the card surface.
-    private var chipRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(suggestions) { cat in
-                    Button {
-                        onPick(cat)
-                    } label: {
-                        chipLabel(name: cat.name,
-                                  icon: cat.iconKey,
-                                  color: Color(hex: cat.colorHex))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button(action: onMore) {
-                    chipLabel(name: "More", icon: "ellipsis", color: .secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .scrollTargetLayout()
-        }
-        .contentMargins(.horizontal, cardPadding, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
-        .mask {
-            // Fade only inside the margin, so a chip at rest is fully opaque
-            // and one sliding past the edge dissolves into the surface.
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.045),
-                    .init(color: .black, location: 0.955),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-        }
-    }
-
-    private func chipLabel(name: String, icon: String, color: Color) -> some View {
-        // Captured for the Sendable scroll-transition closure.
-        let reduceMotion = self.reduceMotion
-        return HStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(.caption.weight(.semibold))
-            Text(name)
-                .font(.subheadline.weight(.medium))
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(color.opacity(0.18), in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(color.opacity(0.22), lineWidth: 0.5)
-        )
-        // Interactive: driven by scroll offset frame-by-frame, so chips
-        // shrink and fade continuously as they leave and spring back as
-        // they enter. Off with Reduce Motion.
-        .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-            content
-                .scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.92)
-                .opacity(phase.isIdentity ? 1 : 0.55)
-                .blur(radius: reduceMotion || phase.isIdentity ? 0 : 1.5)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -333,9 +531,95 @@ private struct ReviewCard: View {
         let cal = Calendar.current
         if cal.isDateInToday(date) { return "Today" }
         if cal.isDateInYesterday(date) { return "Yesterday" }
-        let f = DateFormatter()
-        f.dateFormat = "d MMM"
-        return f.string(from: date)
+        return date.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
+// MARK: - Grouping
+
+private struct ReviewTarget: Identifiable {
+    let id = UUID()
+    let expenses: [Expense]
+    let payee: ReviewCounterparty?
+}
+
+private struct ReviewToast: Identifiable {
+    let id = UUID()
+    let message: String
+    let undo: ReviewUndo
+}
+
+private struct ReviewGroup: Identifiable {
+    let payee: ReviewCounterparty
+    var expenses: [Expense]
+    var id: String { payee.key }
+    var total: Double { expenses.reduce(0) { $0 + $1.amount } }
+}
+
+/// Pending expenses split into the sections the queue shows.
+///
+/// People get their own section whatever the count. Any other payee seen
+/// more than once is a repeat. What's left splits by amount — but a
+/// "small" section of one or two rows saves nothing, so those stay put.
+private struct ReviewSections {
+    var repeats: [ReviewGroup] = []
+    var people: [ReviewGroup] = []
+    var small: [Expense] = []
+    var other: [Expense] = []
+
+    var isOnlyOther: Bool { repeats.isEmpty && people.isEmpty && small.isEmpty }
+
+    private static let minimumSmallSection = 3
+
+    init(_ pending: [Expense], smallLimit: Double) {
+        var groups: [String: ReviewGroup] = [:]
+        var order: [String] = []
+        var loose: [Expense] = []
+        for expense in pending {
+            guard let payee = ReviewCounterparty(merchant: expense.merchant) else {
+                loose.append(expense)
+                continue
+            }
+            if groups[payee.key] == nil {
+                order.append(payee.key)
+                groups[payee.key] = ReviewGroup(payee: payee, expenses: [])
+            }
+            groups[payee.key]?.expenses.append(expense)
+        }
+        for key in order {
+            guard let group = groups[key] else { continue }
+            if group.payee.kind == .person {
+                people.append(group)
+            } else if group.expenses.count > 1 {
+                repeats.append(group)
+            } else {
+                loose.append(contentsOf: group.expenses)
+            }
+        }
+        repeats.sort {
+            $0.expenses.count != $1.expenses.count
+                ? $0.expenses.count > $1.expenses.count
+                : $0.total > $1.total
+        }
+        loose.sort { $0.date > $1.date }
+
+        let smallOnes = loose.filter { $0.amount <= smallLimit }
+        if smallOnes.count >= Self.minimumSmallSection {
+            small = smallOnes
+            other = loose.filter { $0.amount > smallLimit }
+        } else {
+            other = loose
+        }
+    }
+}
+
+private extension ReviewCounterparty.Kind {
+    var systemImage: String {
+        switch self {
+        case .merchant: return "storefront"
+        case .code: return "qrcode"
+        case .person: return "person.fill"
+        }
     }
 }
 

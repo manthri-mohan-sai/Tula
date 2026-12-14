@@ -68,6 +68,7 @@ struct PlanComparisonView: View {
                 Row(title: "Recurring rules", free: .value("\(free.recurring)"), plus: .unlimited, pro: .unlimited),
                 Row(title: "Stats history", free: .value("\(free.statsMonths) mo"), plus: .value("All"), pro: .value("All")),
                 Row(title: "PDF reports", free: .no, plus: .yes, pro: .yes),
+                Row(title: "Lend & borrow", free: .no, plus: .yes, pro: .yes),
             ]),
             RowGroup(title: "Tula AI, each month", rows: [
                 Row(title: "Receipt scans", free: .no,

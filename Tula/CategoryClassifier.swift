@@ -56,7 +56,7 @@ enum CategoryClassifier {
                 "cereal", "cornflake", "peanut", "almond", "cashew", "raisin",
                 "nut", "coconut", "tamarind", "jaggery", "gud", "besan", "poha",
                 "soap", "shampoo", "toothpaste", "detergent", "tissue", "grocery",
-                "kirana", "provision", "supermarket"
+                "kirana", "provision", "supermarket", "supermart", "mart"
             ]
         ),
         Lexicon(
@@ -168,7 +168,9 @@ enum CategoryClassifier {
                 "medicine", "tablet", "capsule", "syrup", "doctor", "hospital",
                 "clinic", "pharmacy", "chemist", "dawai", "crocin", "dolo",
                 "paracetamol", "bandage", "ointment", "prescription", "checkup",
-                "vaccine", "injection", "apollo", "pharmeasy"
+                "vaccine", "injection", "apollo", "pharmeasy",
+                // Shop names on UPI alerts: "N R MEDICALS", "SRI SAI MEDICAL HALL"
+                "medical", "druggist"
             ]
         ),
         Lexicon(

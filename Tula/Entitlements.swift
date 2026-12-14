@@ -53,11 +53,15 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     /// items" options for export and the monthly report.
     case privateExpenses
     case privateVault
+    /// Lend & borrow ledgers: recording new money lent or borrowed. Existing
+    /// ledgers stay readable and repayable on every plan.
+    case lendBorrow
 
     /// Cheapest plan that unlocks the feature — drives upsell copy.
     var minimumPlan: PlanTier {
         switch self {
-        case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud, .receiptItems, .tulaAi:
+        case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud, .receiptItems, .tulaAi,
+             .lendBorrow:
             return .plus
         case .aiReview, .privateExpenses, .privateVault:
             return .pro
@@ -68,7 +72,7 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     /// list predates them (nothing server-side depends on them).
     var isImpliedByPlan: Bool {
         switch self {
-        case .privateExpenses, .privateVault: return true
+        case .privateExpenses, .privateVault, .lendBorrow: return true
         default: return false
         }
     }

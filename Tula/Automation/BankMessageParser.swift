@@ -38,7 +38,10 @@ enum BankMessageParser {
             merchant: rawMerchant.map(normalizeMerchant),
             reference: reference,
             date: extractDate(from: text),
-            currencyCode: extractCurrency(from: lower)
+            currencyCode: extractCurrency(from: lower),
+            counterparty: direction == .credit
+                ? extractCreditCounterparty(from: text).map(normalizeMerchant)
+                : nil
         )
     }
 
@@ -333,6 +336,49 @@ enum BankMessageParser {
         return nil
     }
 
+    // MARK: - Credit counterparty
+
+    /// Where a sender's name stops on a credit alert.
+    private static let creditTerminator =
+        #"(?=\s+(?:on|ref|upi|via|in|to|at|avl|not|info|for)\b|\s*[.;,(/]|\s+-|\s+\d|$)"#
+
+    /// Ordered most exact first. Names are letters, spaces and dots only, so
+    /// "from A/c XX1234" and "by Rs500" can never read as a person.
+    private static let creditCounterpartyPatterns = [
+        #"(?:\bvpa\b|\bfrom\b|\bby\b)\s*[:\-]?\s*([a-zA-Z0-9._-]+@[a-zA-Z]+)"#,
+        #"\bupi/(?:[a-z0-9]{2,4}/)?\d{9,14}/([A-Za-z][A-Za-z .]{1,40}?)(?=\s*/|\s*[;,]|\s+(?:not|ref|upi)\b|$)"#,
+        #"\bfrom\s+([A-Za-z][A-Za-z .]{2,40}?)"# + creditTerminator,
+        #"\bby\s+([A-Za-z][A-Za-z .]{2,40}?)"# + creditTerminator,
+    ]
+
+    /// First words that are banking vocabulary, not a sender.
+    private static let creditStopWords: Set<String> = [
+        "your", "the", "a", "an", "account", "acct", "ac", "bank", "card", "upi",
+        "neft", "imps", "rtgs", "mobile", "net", "netbanking", "branch", "atm",
+        "cash", "rs", "inr", "us", "self", "linked", "sbi", "hdfc", "icici", "axis",
+        "kotak", "yes", "idfc", "indusind", "pnb", "canara", "bob", "union",
+        "federal", "rbl", "paytm", "phonepe", "gpay", "google", "transfer",
+    ]
+
+    /// The sender named on a credit alert, as written.
+    static func extractCreditCounterparty(from text: String) -> String? {
+        for pattern in creditCounterpartyPatterns {
+            let found = matches(of: pattern, in: text, options: [.caseInsensitive])
+            for match in found where match.numberOfRanges > 1 {
+                guard let range = Range(match.range(at: 1), in: text) else { continue }
+                let candidate = String(text[range])
+                    .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+                let firstWord = candidate.lowercased()
+                    .split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
+                guard candidate.filter(\.isLetter).count >= 3,
+                      !creditStopWords.contains(firstWord)
+                else { continue }
+                return candidate
+            }
+        }
+        return nil
+    }
+
     /// Rejects fragments that are grammar rather than a payee — "your account",
     /// "the transaction" — and anything that is only digits or a date.
     private static let merchantStopWords: Set<String> = [
@@ -400,6 +446,17 @@ enum BankMessageParser {
             .components(separatedBy: .whitespaces)
             .filter { !$0.isEmpty }
 
+        // IndusInd and others write "at UPI <payee>": the rail, not the payee.
+        while words.count > 1, words[0].lowercased() == "upi" {
+            words.removeFirst()
+        }
+
+        // A QR merchant code carries no name to tidy. Upper case keeps it
+        // reading as a code, and keeps it stable as a merchant-rule pattern.
+        if words.count == 1, isOpaqueMerchantCode(words[0]) {
+            return words[0].uppercased()
+        }
+
         // Trailing noise only — a leading token is usually the brand itself.
         while let last = words.last, noise.contains(last.lowercased()), words.count > 1 {
             words.removeLast()
@@ -414,6 +471,32 @@ enum BankMessageParser {
             .joined(separator: " ")
 
         return cleaned.isEmpty ? raw : cleaned
+    }
+
+    /// Whether `value` is a payment-app merchant code rather than a name:
+    /// `MLDVOGGQA`, `MLCH5O22Q`, `M22hpljckvuy0`.
+    ///
+    /// UPI QR payments to small shops reach the bank as the PSP's merchant
+    /// id. No parser or model can turn that into a shop name, so callers
+    /// treat it as an identifier — stable per shop, meaningless to read.
+    /// A single token of 6+ letters and digits counts when it mixes in a
+    /// digit or has a run of four consonants, which real brand names
+    /// ("Starbucks", "Instamart", "Myntra") don't.
+    static func isOpaqueMerchantCode(_ value: String) -> Bool {
+        let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (6...32).contains(token.count),
+              token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+        else { return false }
+        guard token.filter(\.isLetter).count >= 3 else { return false }
+        if token.contains(where: \.isNumber) { return true }
+
+        let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
+        var run = 0
+        for char in token.lowercased() {
+            run = vowels.contains(char) ? 0 : run + 1
+            if run >= 4 { return true }
+        }
+        return false
     }
 
     // MARK: - Reference

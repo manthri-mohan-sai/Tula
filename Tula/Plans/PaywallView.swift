@@ -160,7 +160,7 @@ struct PlansPaywallView: View {
                 Benefit(icon: "lock.fill", title: "Private vault",
                         detail: "Its own accounts and budgets, opened only after unlock"),
                 Benefit(icon: "checkmark.seal.fill", title: "Everything in Plus",
-                        detail: "Unlimited budgets, full history, PDF reports, your own AI key"),
+                        detail: "Unlimited budgets, full history, PDF reports, lend & borrow, your own AI key"),
             ]
         default:
             let plus = PlanLimits.plus
@@ -169,6 +169,8 @@ struct PlansPaywallView: View {
                         detail: "And unlimited recurring rules and bills"),
                 Benefit(icon: "clock.arrow.circlepath", title: "Full history & PDF reports",
                         detail: "Every month, not just the last three"),
+                Benefit(icon: "person.2.fill", title: "Lend & borrow",
+                        detail: "Who owes what, kept out of your spending"),
                 Benefit(icon: "doc.text.viewfinder", title: "Up to \(plus.scanPerMonth) receipt scans a month",
                         detail: "With line items, \(plus.scanPerDay) a day"),
                 Benefit(icon: "sparkles", title: "Up to \(plus.aiCreditsPerMonth) AI entries a month",

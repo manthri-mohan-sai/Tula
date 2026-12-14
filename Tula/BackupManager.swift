@@ -26,6 +26,8 @@ struct BackupBundle: Codable {
     var merchantRules: [MerchantRuleDTO]
     /// Added in schema v2. Optional so v1 backups still decode.
     var budgets: [BudgetDTO]?
+    /// Lend & borrow ledgers. Optional so older backups still decode.
+    var debts: [DebtDTO]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -70,6 +72,8 @@ struct ExpenseDTO: Codable {
     /// Receipt image JPEG data. Optional so v1 backups (without images) decode.
     let receiptImageData: Data?
     var isPrivate: Bool? = nil
+    /// Optional so older backups decode; nil there means "not accepted".
+    var reviewedAt: Date? = nil
 }
 
 struct TransferDTO: Codable {
@@ -125,6 +129,29 @@ struct MerchantRuleDTO: Codable {
     let categoryID: UUID?
     let accountID: UUID?
     var isPrivate: Bool? = nil
+}
+
+struct DebtDTO: Codable {
+    let id: UUID
+    let person: String
+    let direction: String
+    let note: String?
+    let createdAt: Date
+    let settledAt: Date?
+    let remindAt: Date?
+    let matchKeys: [String]
+    let entries: [DebtEntryDTO]
+}
+
+struct DebtEntryDTO: Codable {
+    let id: UUID
+    let amount: Double
+    let date: Date
+    let kind: String
+    let note: String?
+    let createdAt: Date
+    let rawInput: String?
+    let accountID: UUID?
 }
 
 struct BudgetDTO: Codable {
@@ -287,8 +314,9 @@ enum BackupManager {
         let recurringRules = (try? context.fetch(FetchDescriptor<RecurringRule>())) ?? []
         let merchantRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
         let budgets = (try? context.fetch(FetchDescriptor<Budget>())) ?? []
+        let debts = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
 
-        guard !accounts.isEmpty || !expenses.isEmpty else {
+        guard !accounts.isEmpty || !expenses.isEmpty || !debts.isEmpty else {
             throw BackupError.noData
         }
 
@@ -299,7 +327,8 @@ enum BackupManager {
             transfers: transfers.map(TransferDTO.from),
             recurringRules: recurringRules.map(RecurringRuleDTO.from),
             merchantRules: merchantRules.map(MerchantRuleDTO.from),
-            budgets: budgets.map(BudgetDTO.from)
+            budgets: budgets.map(BudgetDTO.from),
+            debts: debts.map(DebtDTO.from)
         )
     }
 
@@ -466,6 +495,7 @@ enum BackupManager {
             expense.recurringRule = dto.recurringRuleID.flatMap { ruleByID[$0] }
             expense.receiptImageData = dto.receiptImageData
             expense.isPrivate = dto.isPrivate ?? false
+            expense.reviewedAt = dto.reviewedAt
             context.insert(expense)
         }
 
@@ -501,6 +531,32 @@ enum BackupManager {
             context.insert(budget)
         }
 
+        for dto in bundle.debts ?? [] {
+            let debt = Debt(person: dto.person,
+                            direction: DebtDirection(rawValue: dto.direction) ?? .lent)
+            debt.id = dto.id
+            debt.note = dto.note
+            debt.createdAt = dto.createdAt
+            debt.settledAt = dto.settledAt
+            debt.remindAt = dto.remindAt
+            debt.matchKeys = dto.matchKeys
+            context.insert(debt)
+            for entryDTO in dto.entries {
+                let entry = DebtEntry(
+                    amount: entryDTO.amount,
+                    kind: DebtEntryKind(rawValue: entryDTO.kind) ?? .principal,
+                    date: entryDTO.date,
+                    account: entryDTO.accountID.flatMap { accountByID[$0] },
+                    note: entryDTO.note
+                )
+                entry.id = entryDTO.id
+                entry.createdAt = entryDTO.createdAt
+                entry.rawInput = entryDTO.rawInput
+                entry.debt = debt
+                context.insert(entry)
+            }
+        }
+
         try context.save()
     }
 
@@ -508,6 +564,10 @@ enum BackupManager {
 
     @MainActor
     private static func wipeAll(in context: ModelContext) throws {
+        // Entries cascade with their ledger.
+        for debt in (try? context.fetch(FetchDescriptor<Debt>())) ?? [] {
+            context.delete(debt)
+        }
         for expense in (try? context.fetch(FetchDescriptor<Expense>())) ?? [] {
             context.delete(expense)
         }
@@ -657,7 +717,8 @@ extension ExpenseDTO {
             categoryID: e.category?.id, accountID: e.account?.id,
             recurringRuleID: e.recurringRule?.id,
             receiptImageData: includeAttachment ? e.receiptImageData : nil,
-            isPrivate: e.isPrivate
+            isPrivate: e.isPrivate,
+            reviewedAt: e.reviewedAt
         )
     }
 }
@@ -706,6 +767,24 @@ extension MerchantRuleDTO {
         )
     }
 }
+extension DebtDTO {
+    @MainActor
+    static func from(_ d: Debt) -> DebtDTO {
+        DebtDTO(
+            id: d.id, person: d.person, direction: d.direction.rawValue,
+            note: d.note, createdAt: d.createdAt, settledAt: d.settledAt,
+            remindAt: d.remindAt, matchKeys: d.matchKeys,
+            entries: d.entries.map { e in
+                DebtEntryDTO(
+                    id: e.id, amount: e.amount, date: e.date, kind: e.kind.rawValue,
+                    note: e.note, createdAt: e.createdAt, rawInput: e.rawInput,
+                    accountID: e.account?.id
+                )
+            }
+        )
+    }
+}
+
 extension BudgetDTO {
     @MainActor
     static func from(_ b: Budget) -> BudgetDTO {

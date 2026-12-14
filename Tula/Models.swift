@@ -50,6 +50,11 @@ final class Account {
     @Relationship(deleteRule: .cascade, inverse: \BalanceAdjustment.account)
     var adjustments: [BalanceAdjustment] = []
 
+    /// Money lent, borrowed or repaid through this account. Nullify, not
+    /// cascade: deleting an account must not change what a person owes.
+    @Relationship(deleteRule: .nullify, inverse: \DebtEntry.account)
+    var debtEntries: [DebtEntry] = []
+
     init(name: String, kind: AccountKind, currencyCode: String = "INR",
          iconKey: String = "building.columns", colorHex: String = "#4A90E2",
          openingBalance: Double = 0, creditLimit: Double? = nil, sortOrder: Int = 0) {
@@ -65,9 +70,11 @@ final class Account {
 
     /// Derived balance — different semantics by account kind:
     /// - **Credit card**: outstanding amount (what you owe). Positive = owed.
-    ///                    Sum of expenses on this card minus payments received.
+    ///                    Sum of expenses on this card minus payments received,
+    ///                    plus money lent from it, minus money received into it.
     /// - **Bank/Cash/Wallet**: opening balance + incoming transfers
-    ///                          - outgoing transfers - expenses paid from here.
+    ///                          - outgoing transfers - expenses paid from here
+    ///                          ± money lent, borrowed and repaid through it.
     ///                          A spending-flow view, not a true bank balance
     ///                          (since we don't track income in v1).
     var derivedBalance: Double {
@@ -80,12 +87,13 @@ final class Account {
         let outgoing = outgoingTransfers.reduce(0) { $0 + $1.amount }
         let incoming = incomingTransfers.reduce(0) { $0 + $1.amount }
         let adjustmentTotal = adjustments.reduce(0) { $0 + $1.delta }
+        let debtFlow = debtEntries.reduce(0) { $0 + $1.accountFlow }
 
         switch kind {
         case .creditCard:
-            return expenseTotal - incoming + adjustmentTotal
+            return expenseTotal - incoming + adjustmentTotal - debtFlow
         case .bank, .cash, .wallet:
-            return openingBalance + incoming - outgoing - expenseTotal + adjustmentTotal
+            return openingBalance + incoming - outgoing - expenseTotal + adjustmentTotal + debtFlow
         }
     }
 
@@ -194,6 +202,12 @@ final class Expense {
     /// privacy also apply; `PrivacyScope.isPrivate(_:)` is the decision.
     var isPrivate: Bool = false
 
+    /// When the user accepted this from the review queue without picking a
+    /// category. Nil means nobody has looked at it yet. Kept separate from
+    /// `category` so "left uncategorised on purpose" and "never reviewed"
+    /// stay distinguishable — rules learned later can still backfill both.
+    var reviewedAt: Date? = nil
+
     /// Optional receipt photo attached to this expense. JPEG-compressed
     /// to ~200KB before storage (1600px max dimension, quality 0.7) —
     /// see `ReceiptStorage.compress(_:)`. Nil for the majority of
@@ -238,6 +252,30 @@ final class Expense {
         self.source = source
         self.category = category
         self.account = account
+    }
+}
+
+// MARK: - Review
+
+/// When an uncategorised expense still asks for attention.
+///
+/// The queue is a convenience, not a gate: every expense already counts in
+/// totals. Anything nobody touches within `window` is treated as accepted,
+/// so the queue can never grow into a backlog.
+nonisolated enum ExpenseReviewPolicy {
+    static let window: TimeInterval = 7 * 24 * 60 * 60
+
+    static func needsReview(hasCategory: Bool, reviewedAt: Date?, createdAt: Date,
+                            now: Date = .now) -> Bool {
+        guard !hasCategory, reviewedAt == nil else { return false }
+        return now.timeIntervalSince(createdAt) < window
+    }
+}
+
+extension Expense {
+    var needsReview: Bool {
+        ExpenseReviewPolicy.needsReview(hasCategory: category != nil,
+                                        reviewedAt: reviewedAt, createdAt: createdAt)
     }
 }
 
@@ -314,6 +352,177 @@ enum TransferKind: String, Codable {
     case withdrawal        // Bank → Cash (ATM, etc.)
     case deposit           // Cash → Bank
     case topUp             // External → Wallet/Cash (cashback, rewards, refund)
+}
+
+// MARK: - Lend & Borrow
+
+/// Which way a ledger runs, from the user's side.
+enum DebtDirection: String, Codable, CaseIterable {
+    /// The user gave money; the person owes the user.
+    case lent
+    /// The user received money; the user owes the person.
+    case borrowed
+}
+
+enum DebtEntryKind: String, Codable {
+    /// Money changing hands that creates or grows the debt.
+    case principal
+    /// Money coming back against it.
+    case repayment
+    /// The rest is forgiven (lent) or waived (borrowed). No money moves.
+    case writeOff
+}
+
+/// Everything the user and one person owe each other in one direction: a
+/// running ledger, not one loan. People think "Gopi owes me ₹2,500 in all",
+/// so lending again adds to the same ledger, and a repayment simply reduces
+/// it — no picking which loan it pays off.
+///
+/// Lending is not spending. Entries move money in and out of accounts
+/// (`DebtEntry.accountFlow`) but never touch spend totals or budgets.
+@Model
+final class Debt {
+    var id: UUID = UUID()
+    /// As the user wrote it — "Kaavuri Gopi".
+    var person: String = ""
+    /// `DebtMath.personKey(person)`: one ledger per person and direction.
+    var personKey: String = ""
+    var direction: DebtDirection = DebtDirection.lent
+    var note: String? = nil
+    var createdAt: Date = Date()
+    /// When the outstanding amount last reached zero; nil while open.
+    var settledAt: Date? = nil
+    /// Optional nudge to follow up. Approximate by design — see `DebtReminders`.
+    var remindAt: Date? = nil
+    /// Payee strings from bank alerts known to be this person ("MADHUPADA
+    /// SATYANARAYANA", "satyanarayana m"). Repayment alerts are matched against
+    /// these as well as `person`.
+    var matchKeys: [String] = []
+
+    @Relationship(deleteRule: .cascade, inverse: \DebtEntry.debt)
+    var entries: [DebtEntry] = []
+
+    init(person: String, direction: DebtDirection) {
+        self.person = person
+        self.personKey = DebtMath.personKey(person)
+        self.direction = direction
+    }
+
+    var outstanding: Double {
+        DebtMath.outstanding(entries.map { ($0.kind, $0.amount) })
+    }
+
+    var isSettled: Bool { outstanding < DebtMath.epsilon }
+
+    var lastActivity: Date {
+        entries.map(\.date).max() ?? createdAt
+    }
+
+    /// Whether any money moved through a vault account. Such ledgers stay
+    /// out of the main People screen, like vault spending stays out of lists.
+    var touchesVault: Bool {
+        entries.contains { $0.account?.isVault == true }
+    }
+}
+
+/// One movement on a ledger.
+@Model
+final class DebtEntry {
+    var id: UUID = UUID()
+    var amount: Double = 0
+    var date: Date = Date()
+    var kind: DebtEntryKind = DebtEntryKind.principal
+    var note: String? = nil
+    var createdAt: Date = Date()
+    /// The bank alert this came from, when it did. Audit trail, and carries
+    /// the reference that stops the same alert being recorded twice.
+    var rawInput: String? = nil
+
+    var debt: Debt?
+    /// Where the money went from or came into. Nil for write-offs, and for
+    /// entries whose account was deleted.
+    var account: Account?
+
+    init(amount: Double, kind: DebtEntryKind, date: Date = .now,
+         account: Account? = nil, note: String? = nil) {
+        self.amount = amount
+        self.kind = kind
+        self.date = date
+        self.account = account
+        self.note = note
+    }
+
+    /// Signed money into `account`: positive in, negative out, zero for
+    /// write-offs or entries without an account.
+    var accountFlow: Double {
+        guard account != nil, let direction = debt?.direction else { return 0 }
+        return DebtMath.accountFlow(direction: direction, kind: kind, amount: amount)
+    }
+}
+
+/// The ledger arithmetic, on plain values so it is testable without a store.
+nonisolated enum DebtMath {
+    /// Below this, an amount is zero. Keeps ₹0.004 of float residue from
+    /// leaving a ledger open forever.
+    static let epsilon = 0.005
+
+    static func outstanding(_ entries: [(kind: DebtEntryKind, amount: Double)]) -> Double {
+        let total = entries.reduce(0.0) { sum, entry in
+            switch entry.kind {
+            case .principal: return sum + entry.amount
+            case .repayment, .writeOff: return sum - entry.amount
+            }
+        }
+        return max(0, total)
+    }
+
+    /// Lent principal and repaying what you borrowed take money out; the
+    /// other two bring it in. Write-offs move nothing.
+    static func accountFlow(direction: DebtDirection, kind: DebtEntryKind, amount: Double) -> Double {
+        switch (direction, kind) {
+        case (_, .writeOff): return 0
+        case (.lent, .principal), (.borrowed, .repayment): return -amount
+        case (.lent, .repayment), (.borrowed, .principal): return amount
+        }
+    }
+
+    private static let honorifics: Set<String> = [
+        "mr", "mrs", "ms", "miss", "dr", "sri", "shri", "smt", "kum", "master",
+    ]
+
+    /// Lowercased name with punctuation, honorifics and extra spaces removed:
+    /// "Mr. Kaavuri  Gopi" → "kaavuri gopi".
+    static func personKey(_ name: String) -> String {
+        tokens(name).joined(separator: " ")
+    }
+
+    static func tokens(_ name: String) -> [String] {
+        name.lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+            .filter { !honorifics.contains($0) }
+    }
+
+    /// How well a payee name from a bank alert matches a known person, 0…1.
+    ///
+    /// Alerts spell the same person differently — "MADHUPADA SATYANARAYANA" on
+    /// a debit, "satyanarayana.m@ybl" on a credit — so exact matching misses
+    /// most real repayments. Shared name parts of four or more letters count;
+    /// short parts ("M", "Sri") are too common to mean anything. The result
+    /// only ever proposes a match: the user confirms every one.
+    static func matchScore(_ payee: String, _ known: String) -> Double {
+        let a = tokens(payee), b = tokens(known)
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        if a == b { return 1 }
+        let strongA = Set(a.filter { $0.count >= 4 })
+        let strongB = Set(b.filter { $0.count >= 4 })
+        let shared = strongA.intersection(strongB)
+        guard !shared.isEmpty else { return 0 }
+        return Double(shared.count) / Double(max(strongA.count, strongB.count)) * 0.9
+    }
+
+    /// Minimum `matchScore` worth asking the user about.
+    static let matchThreshold = 0.4
 }
 
 // MARK: - Balance Adjustment

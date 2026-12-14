@@ -66,6 +66,20 @@ struct LogExpenseIntent: AppIntent {
 
         let defaultAccount = resolveDefaultAccount(from: accounts)
 
+        // "Lent 2000 to Ravi" is lending, not a ₹2,000 expense.
+        if let phrase = DebtPhraseParser.parse(expenseDescription) {
+            let named = phrase.accountHint.flatMap {
+                AccountMatcher.match(accounts: accounts, last4: nil, hint: $0).account
+            }
+            do {
+                let message = try DebtLedger.record(phrase, account: named ?? defaultAccount,
+                                                    rawInput: expenseDescription, in: context)
+                return .result(dialog: IntentDialog(stringLiteral: message))
+            } catch {
+                return .result(dialog: IntentDialog(stringLiteral: error.localizedDescription))
+            }
+        }
+
         // Same pipeline as voice and quick-log: the deterministic, user-data-
         // driven interpreter. Handles multi-expense, marker-precedence account
         // matching, number compounds, and line items — no bespoke Siri parser.
@@ -231,6 +245,8 @@ private func sharedModelContext() throws -> ModelContext {
         Budget.self,
         BalanceAdjustment.self,
         LineItem.self,
+        Debt.self,
+        DebtEntry.self,
     ])
     if let storeURL = SharedStorage.sharedStoreURL {
         let config = ModelConfiguration("Tula", schema: schema, url: storeURL)

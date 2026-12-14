@@ -40,7 +40,7 @@ nonisolated struct HomeSnapshot: Sendable, Equatable {
     var lastMonthByCategory: [UUID: Double] = [:]
     /// Seven trailing days ending today, oldest first.
     var last7Days: [Day] = []
-    /// Visible expenses without a category, all time.
+    /// Visible expenses still in the review queue (see `ExpenseReviewPolicy`).
     var reviewCount = 0
     var firstVisibleDate: Date?
     /// Newest visible expenses, for the Recent list.
@@ -107,7 +107,11 @@ nonisolated struct HomeSnapshot: Sendable, Equatable {
 
             guard visible else { continue }
             if date >= today && date < tomorrow { snapshot.todayVisibleCount += 1 }
-            if record.categoryID == nil { snapshot.reviewCount += 1 }
+            if let since = record.reviewPendingSince,
+               ExpenseReviewPolicy.needsReview(hasCategory: false, reviewedAt: nil,
+                                               createdAt: since, now: today) {
+                snapshot.reviewCount += 1
+            }
             if snapshot.recentIDs.count < recentLimit { snapshot.recentIDs.append(record.id) }
             if snapshot.firstVisibleDate.map({ date < $0 }) ?? true {
                 snapshot.firstVisibleDate = date
