@@ -173,7 +173,7 @@ struct TulaAITransportTests {
         var reports = 0
     }
 
-    @Test("parse goes through the installed transport with a schema")
+    @Test("parse goes through the installed transport with v2 inputs only")
     func parseUsesTransport() async {
         let recorder = Recorder()
         TulaAIBridge.transport = TulaAITransport { request in
@@ -189,7 +189,11 @@ struct TulaAITransportTests {
         #expect(result?.amount == 40)
         #expect(result?.category == "Food")
         #expect(recorder.requests.first?.task == .parseText)
-        #expect(recorder.requests.first?.schemaJSON != nil)
+        // Contract v2: the server owns prompt and schema; the app sends inputs.
+        #expect(recorder.requests.first?.v2?.task == "parseText")
+        #expect(recorder.requests.first?.v2?.text?.isEmpty == false)
+        #expect(recorder.requests.first?.schemaJSON == nil)
+        #expect(recorder.requests.first?.system.isEmpty == true)
     }
 
     @Test("quota exhaustion falls back (nil) and reports once")
