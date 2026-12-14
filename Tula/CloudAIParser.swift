@@ -1010,6 +1010,10 @@ enum CloudAIParser {
             }
         }
 
+        // A total outside the accepted range is a misread (a GSTIN, a phone
+        // number); treat it as not found so the user enters it.
+        if !AmountLimits.isAcceptable(amount) { amount = 0 }
+
         var merchant = result.merchant?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if let m = merchant, m.isEmpty || m.lowercased() == "null" || m.lowercased() == "n/a" {

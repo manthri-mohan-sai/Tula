@@ -274,6 +274,7 @@ struct CategoryFormView: View {
             Form {
                 Section("Name") {
                     TextField("e.g. Subscriptions", text: $name)
+                        .limitText($name, to: TextLimits.name)
                         .textInputAutocapitalization(.words)
                 }
 

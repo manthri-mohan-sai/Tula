@@ -898,7 +898,10 @@ struct AddExpenseView: View {
                 // 64pt the number commands the screen the way Apple Cash
                 // does ("$0" on Cash is ~80pt). `.rounded` keeps the
                 // numeric feel friendly rather than typographically heavy.
-                font: .system(size: 64, weight: .semibold, design: .rounded),
+                font: .system(
+                    size: AmountHeroSize.fontSize(for: amount, currencyCode: currencyCode, base: 64),
+                    weight: .semibold, design: .rounded
+                ),
                 alignment: .center
             )
             .focused($amountFocused)
@@ -1391,6 +1394,7 @@ struct AddExpenseView: View {
             VStack(spacing: 0) {
                 detailRow(label: "Merchant", icon: "storefront.fill") {
                     TextField("Store, app or person", text: $merchant)
+                        .limitText($merchant, to: TextLimits.merchant)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .multilineTextAlignment(.trailing)
@@ -1399,6 +1403,7 @@ struct AddExpenseView: View {
                 Divider().padding(.leading, 48)
                 detailRow(label: "Item", icon: "text.alignleft") {
                     TextField("What did you spend on?", text: $note)
+                        .limitText($note, to: TextLimits.note)
                         .textInputAutocapitalization(.words)
                         .multilineTextAlignment(.trailing)
                         .focused($noteFocused)

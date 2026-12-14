@@ -411,6 +411,7 @@ struct CatchUpSheet: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             HStack(spacing: Spacing.sm) {
                 TextField("What did you spend?", text: $input)
+                    .limitText($input, to: TextLimits.entry)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($inputFocused)

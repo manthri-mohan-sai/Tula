@@ -446,7 +446,8 @@ final class ShareSession: ObservableObject {
 
         await MainActor.run { [weak self] in
             guard let self else { return }
-            self.amount = mergedAmount
+            // Out-of-range readings (a phone or account number) show as "not read".
+            self.amount = AmountLimits.isAcceptable(mergedAmount) ? mergedAmount : 0
             self.merchant = mergedMerchant
             self.date = resolvedDate
             self.note = noteText
@@ -578,7 +579,7 @@ final class ShareSession: ObservableObject {
             outcome.aiCategory = aiParse.category
             // The rules' amount stands: AI never overrides a figure read
             // from the bank's own text.
-            if rule == nil {
+            if rule == nil, AmountLimits.isAcceptable(aiParse.amount) {
                 outcome.amount = aiParse.amount
             }
             if outcome.merchant.isEmpty {

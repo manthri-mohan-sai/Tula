@@ -241,7 +241,13 @@ struct ShareRootView: View {
                     TextField("0", text: $amountText)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.center)
-                        .font(.system(size: heroSize, weight: .bold, design: .rounded))
+                        .font(.system(size: fittedHeroSize, weight: .bold, design: .rounded))
+                        // Whole digits, a separator and two decimals; the
+                        // value itself is checked again on commit.
+                        .onChange(of: amountText) { _, newValue in
+                            let limit = AmountLimits.maxWholeDigits + 3
+                            if newValue.count > limit { amountText = String(newValue.prefix(limit)) }
+                        }
                         .foregroundStyle(.primary)
                         .focused($amountFocused)
                         // A TextField is horizontally greedy; while hidden it
@@ -264,7 +270,7 @@ struct ShareRootView: View {
 
                     if !editingAmount {
                         Text(amountString)
-                            .font(.system(size: heroSize, weight: .bold, design: .rounded))
+                            .font(.system(size: fittedHeroSize, weight: .bold, design: .rounded))
                             .foregroundStyle(session.amount > 0 ? .primary : .secondary)
                             .monospacedDigit()
                             .contentTransition(.numericText(value: session.amount))
@@ -823,13 +829,17 @@ struct ShareRootView: View {
 
     // MARK: - Amount editing
 
+    private var fittedHeroSize: CGFloat {
+        AmountHeroSize.fontSize(for: session.amount, currencyCode: currencyCode, base: heroSize, width: 300)
+    }
+
     private func commitAmount() {
         let cleaned = amountText
             .replacingOccurrences(of: Currency.locale(for: currencyCode).groupingSeparator ?? ",", with: "")
             .replacingOccurrences(of: Locale.current.decimalSeparator ?? ".", with: ".")
             .trimmingCharacters(in: .whitespaces)
-        if let value = Double(cleaned), value > 0 {
-            session.amount = value
+        if let value = Double(cleaned), AmountLimits.isAcceptable(value) {
+            session.amount = (value * 100).rounded() / 100
         }
         editingAmount = false
     }

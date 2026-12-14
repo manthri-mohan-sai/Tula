@@ -40,7 +40,7 @@ struct ParsedExpense: Identifiable {
         return parts.joined(separator: " · ")
     }
 
-    var isValid: Bool { amount > 0 && account != nil }
+    var isValid: Bool { AmountLimits.isAcceptable(amount) && account != nil }
 }
 
 /// Parses freeform text into one or more structured expenses.

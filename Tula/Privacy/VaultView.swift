@@ -268,6 +268,7 @@ private struct VaultAccountForm: View {
         NavigationStack {
             Form {
                 TextField("Name", text: $name)
+                    .limitText($name, to: TextLimits.name)
                 Picker("Type", selection: $kind) {
                     ForEach(AccountKind.allCases, id: \.self) { kind in
                         Text(kind.displayName).tag(kind)

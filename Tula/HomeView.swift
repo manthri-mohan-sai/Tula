@@ -3396,7 +3396,10 @@ private struct LogAmountSheetView: View {
                 value: $amountValue,
                 currencyCode: currencyCode,
                 placeholder: Currency.format(0, code: currencyCode),
-                font: .system(size: heroFontSize, weight: .bold, design: .rounded),
+                font: .system(
+                    size: AmountHeroSize.fontSize(for: amountValue, currencyCode: currencyCode, base: heroFontSize),
+                    weight: .bold, design: .rounded
+                ),
                 alignment: .center
             )
             .frame(maxWidth: .infinity)
@@ -3854,6 +3857,7 @@ private struct QuickLogBar: View {
     private var idleMode: some View {
         HStack(spacing: Spacing.md) {
             TextField("What did you spend?", text: $input)
+                .limitText($input, to: TextLimits.entry)
                 .focused($focused)
                 .submitLabel(.send)
                 .autocorrectionDisabled()

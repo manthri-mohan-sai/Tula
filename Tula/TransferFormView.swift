@@ -183,7 +183,10 @@ struct TransferFormView: View {
                 value: $amount,
                 currencyCode: currencyCode,
                 placeholder: "0",
-                font: .system(size: amountFontSize, weight: .bold, design: .rounded),
+                font: .system(
+                    size: AmountHeroSize.fontSize(for: amount, currencyCode: currencyCode, base: amountFontSize),
+                    weight: .bold, design: .rounded
+                ),
                 alignment: .center
             )
             .focused($amountFocused)
@@ -396,6 +399,7 @@ struct TransferFormView: View {
                 }
                 LabeledContent {
                     TextField("Optional", text: $note)
+                        .limitText($note, to: TextLimits.note)
                         .multilineTextAlignment(.trailing)
                         .frame(minHeight: 44)
                         .accessibilityLabel("Note")

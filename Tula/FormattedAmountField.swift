@@ -4,6 +4,11 @@ import SwiftUI
 /// grouping separators live as the user types, and respects the active
 /// currency's locale (Indian grouping for INR, Western for USD/EUR/etc.).
 ///
+/// Only well-formed amounts get through: digits and one decimal separator,
+/// the currency's fraction digits, and at most `AmountLimits`. A keystroke
+/// or paste that breaks a rule is undone, so the field never shows text
+/// that disagrees with `value`.
+///
 /// Ported from Loan Tracker's pattern, generalized to read the currency code
 /// rather than hardcoding INR.
 struct FormattedAmountField: View {
@@ -37,7 +42,7 @@ struct FormattedAmountField: View {
             .accessibilityLabel(accessibilityLabel)
             .accessibilityValue(value > 0 ? formatted(value) : "empty")
             .onAppear { text = formatted(value) }
-            .onChange(of: text) { _, newValue in handleTextChange(newValue) }
+            .onChange(of: text) { oldValue, newValue in handleTextChange(newValue, previous: oldValue) }
             .onChange(of: value) { _, newValue in
                 let external = formatted(newValue)
                 if external != text { text = external }
@@ -74,7 +79,10 @@ struct FormattedAmountField: View {
         v == 0 ? "" : (formatter().string(from: NSNumber(value: v)) ?? "")
     }
 
-    private func handleTextChange(_ rawInput: String) {
+    private func handleTextChange(_ rawInput: String, previous: String) {
+        // Text written from `value` (on appear or an outside change) is already
+        // consistent; validating it could wipe an amount saved before the limits.
+        if rawInput == formatted(value) { return }
         let f = formatter()
         // Separators come from the *currency* locale (what we display),
         // but the decimal pad shows the *device* locale's decimal key. On a
@@ -110,7 +118,10 @@ struct FormattedAmountField: View {
         }
         // Double(_:) only understands "." — normalise the locale decimal.
         let parsable = decimal == "." ? cleaned : cleaned.replacingOccurrences(of: decimal, with: ".")
-        guard let parsed = Double(parsable) else { return }
+        guard isWellFormed(parsable), let parsed = Double(parsable), parsed <= AmountLimits.maximum else {
+            text = previous
+            return
+        }
         value = parsed
 
         if cleaned.contains(decimal) {
@@ -126,5 +137,17 @@ struct FormattedAmountField: View {
             let display = f.string(from: NSNumber(value: parsed)) ?? cleaned
             if display != rawInput { text = display }
         }
+    }
+
+    /// Digits with at most one ".", within the whole-digit and fraction limits.
+    /// Rejects pasted letters, signs, a second separator and a third decimal.
+    private func isWellFormed(_ plain: String) -> Bool {
+        let parts = plain.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2, parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return false }
+        let wholeDigits = parts[0].drop(while: { $0 == "0" }).count
+        let fraction = parts.count == 2 ? parts[1].count : 0
+        let allowedFraction = Currency.fractionDigits(for: currencyCode)
+        if parts.count == 2 && allowedFraction == 0 { return false }
+        return wholeDigits <= AmountLimits.maxWholeDigits && fraction <= allowedFraction
     }
 }

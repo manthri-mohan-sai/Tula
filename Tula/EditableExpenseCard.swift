@@ -32,7 +32,7 @@ struct ExpenseDraft: Equatable {
         lhs.confidence == rhs.confidence
     }
 
-    var isValid: Bool { amount > 0 && account != nil }
+    var isValid: Bool { AmountLimits.isAcceptable(amount) && account != nil }
 }
 
 // MARK: - Editable Expense Card
@@ -297,6 +297,7 @@ struct EditableExpenseCard: View {
             Spacer()
             if editingMerchant {
                 TextField("Merchant", text: $merchantText)
+                    .limitText($merchantText, to: TextLimits.merchant)
                     .multilineTextAlignment(.trailing)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)

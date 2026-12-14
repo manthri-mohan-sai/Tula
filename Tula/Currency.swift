@@ -1,6 +1,44 @@
 import Foundation
 import SwiftUI
 
+// MARK: - Amount limits
+
+/// The range of amounts Tula accepts anywhere: typed, parsed from text or a
+/// bank alert, read by AI, or imported. One place, so the amount field, the
+/// parsers and the save checks never disagree.
+///
+/// The cap (just under 1,000 crore / 10 billion) is far above any personal
+/// expense or balance, keeps every value exact to the paisa in a `Double`,
+/// and stops a stray account number or a held-down key becoming "spend".
+enum AmountLimits {
+    /// Digits allowed before the decimal separator.
+    nonisolated static let maxWholeDigits = 10
+    nonisolated static let maximum: Double = 9_999_999_999.99
+
+    /// A positive, finite amount within the cap.
+    nonisolated static func isAcceptable(_ amount: Double) -> Bool {
+        amount.isFinite && amount > 0 && amount <= maximum
+    }
+}
+
+// MARK: - Hero sizing
+
+/// Font size for a big centred amount so the whole number always fits on one
+/// line: the design size for everyday amounts, shrinking as digits are added.
+/// A `TextField` can't shrink its own text to fit, so hosts size the font.
+enum AmountHeroSize {
+    /// - Parameters:
+    ///   - base: the design size for short amounts.
+    ///   - width: room for the number (the screen minus the sheet's margins).
+    nonisolated static func fontSize(for amount: Double, currencyCode: String, base: CGFloat, width: CGFloat = 330) -> CGFloat {
+        let shown = Currency.plainFormat(amount, code: currencyCode, showDecimals: amount.rounded() != amount)
+        // Rounded-design digits are about 0.6 em wide; separators are narrower,
+        // so this slightly overestimates and leaves a margin.
+        let fitting = width / (CGFloat(max(shown.count, 1)) * 0.6)
+        return max(min(base, fitting), base * 0.45)
+    }
+}
+
 // MARK: - Currency
 
 /// Lightweight currency descriptor. v1 of Tula is single-currency (the user
@@ -55,6 +93,11 @@ enum Currency {
     /// - Others → en_US (Western grouping: 125,000)
     /// Using English variants keeps the rest of the UI in English while only
     /// the number grouping/symbol adapts.
+    /// Digits after the decimal separator the currency uses (yen has none).
+    nonisolated static func fractionDigits(for code: String) -> Int {
+        code == "JPY" ? 0 : 2
+    }
+
     nonisolated static func locale(for code: String) -> Locale {
         switch code {
         case "INR": return Locale(identifier: "en_IN")

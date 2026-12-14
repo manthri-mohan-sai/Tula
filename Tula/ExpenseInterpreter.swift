@@ -209,9 +209,11 @@ struct ExpenseInterpreter {
 
     /// First numeric token in a segment as its amount.
     private static func firstAmount(in segment: String) -> Double? {
-        guard let range = segment.range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression)
+        guard let range = segment.range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression),
+              let amount = Double(segment[range]),
+              AmountLimits.isAcceptable(amount)
         else { return nil }
-        return Double(segment[range])
+        return amount
     }
 
     /// Index just past the last payment marker, or nil if none.

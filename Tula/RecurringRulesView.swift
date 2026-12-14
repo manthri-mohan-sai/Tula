@@ -827,6 +827,7 @@ struct RecurringRuleFormView: View {
     private var detailsSection: some View {
         Section {
             TextField("Name (e.g. Rent, Netflix)", text: $name)
+                .limitText($name, to: TextLimits.name)
                 .textInputAutocapitalization(.words)
             if !isVariable {
                 HStack {
@@ -849,8 +850,10 @@ struct RecurringRuleFormView: View {
                 }
             }
             TextField("Merchant (optional)", text: $merchant)
+                .limitText($merchant, to: TextLimits.merchant)
                 .textInputAutocapitalization(.words)
             TextField("Note (optional)", text: $note, axis: .vertical)
+                .limitText($note, to: TextLimits.note)
                 .lineLimit(2...4)
         } header: {
             Text("Details")
