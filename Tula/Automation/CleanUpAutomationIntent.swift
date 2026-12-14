@@ -18,8 +18,8 @@ struct CleanUpAutomationEntriesIntent: AppIntent {
 
     static var description = IntentDescription(
         """
-        Deletes expenses created by Siri or by bank-alert automation within \
-        the last N hours. Runs as a preview first, reporting what would be \
+        Deletes expenses logged by voice or Shortcuts, or by bank-alert automation, \
+        within the last N hours. Runs as a preview first, reporting what would be \
         removed. Never touches manually entered expenses.
         """,
         categoryName: "Automation"
