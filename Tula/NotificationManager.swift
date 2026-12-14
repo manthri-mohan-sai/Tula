@@ -508,6 +508,15 @@ enum NotificationManager {
 
     // MARK: - Budget Threshold Alerts
 
+    /// Only the expenses any of `budgets` can count: from the earliest
+    /// current-period start on. Keeps budget work proportional to a period
+    /// (a month, at most a year) instead of the whole history.
+    static func expensesInBudgetWindows(_ budgets: [Budget], context: ModelContext) -> [Expense] {
+        guard let start = budgets.map({ $0.currentPeriodWindow().start }).min() else { return [] }
+        let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= start })
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
     /// Fires *immediate* alerts for any budget that has just crossed a
     /// 75% or 100% threshold. Crossing state is tracked per-budget via
     /// UserDefaults flags so we don't double-fire on every refresh.

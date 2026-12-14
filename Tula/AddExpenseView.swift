@@ -106,6 +106,7 @@ struct AddExpenseView: View {
     /// and across all merchants — suggestions for the Item field.
     @State private var notesByMerchant: [String: [String]] = [:]
     @State private var recentNotes: [String] = []
+    @State private var categoryUseCounts: [UUID: Int] = AddExpenseView.recentCategoryUse()
     private static let notesPerMerchant = 6
 
     /// Most recent expenses snapshotted for suggestions and the
@@ -2465,11 +2466,23 @@ struct AddExpenseView: View {
     /// 1. **"Other" always last** — fallback bucket, shouldn't displace real categories.
     /// 2. **Usage frequency (last 30 days), descending** — most-picked rises.
     /// 3. **Alphabetical** for ties.
-    private var prioritizedCategories: [Category] {
+    /// Uses per category over the last 30 days, counted once per
+    /// presentation from the spending index (newest first, so the walk
+    /// stops at the cutoff) instead of walking each category's expenses on
+    /// every redraw.
+    private static func recentCategoryUse() -> [UUID: Int] {
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now) ?? .now
-        let useCounts: [UUID: Int] = activeCategories.reduce(into: [:]) { dict, cat in
-            dict[cat.id] = cat.expenses.filter { $0.date >= cutoff }.count
+        var counts: [UUID: Int] = [:]
+        for record in SpendingIndex.shared.records {
+            if record.date > .now { continue }
+            guard record.date >= cutoff else { break }
+            if let id = record.categoryID { counts[id, default: 0] += 1 }
         }
+        return counts
+    }
+
+    private var prioritizedCategories: [Category] {
+        let useCounts = categoryUseCounts
         return activeCategories.sorted { lhs, rhs in
             let lIsOther = lhs.name.localizedCaseInsensitiveCompare("Other") == .orderedSame
             let rIsOther = rhs.name.localizedCaseInsensitiveCompare("Other") == .orderedSame
@@ -2746,9 +2759,8 @@ struct AddExpenseView: View {
         let budgetFetch = FetchDescriptor<Budget>(
             predicate: #Predicate<Budget> { $0.isActive == true }
         )
-        let expenseFetch = FetchDescriptor<Expense>()
         let budgets = (try? context.fetch(budgetFetch)) ?? []
-        let expenses = (try? context.fetch(expenseFetch)) ?? []
+        let expenses = NotificationManager.expensesInBudgetWindows(budgets, context: context)
         NotificationManager.evaluateBudgetThresholds(
             budgets: budgets,
             expenses: expenses

@@ -181,6 +181,8 @@ struct TulaApp: App {
                                 // it, and refresh the widget snapshot
                                 // since totals may have changed.
                                 shareExtensionDidSaveTick &+= 1
+                                // Another process wrote the store.
+                                SpendingIndex.shared.reloadAll()
                                 let ctx = ModelContext(sharedContainer)
                                 WidgetRefresh.refresh(
                                     using: ctx,

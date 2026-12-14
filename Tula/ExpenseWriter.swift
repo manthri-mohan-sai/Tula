@@ -134,8 +134,8 @@ enum ExpenseWriter {
             NotificationManager.refreshDailyReminder(using: context)
         }
         if options.evaluateBudgets, !budgets.isEmpty, budgetAlertsEnabled {
-            let all = (try? context.fetch(FetchDescriptor<Expense>())) ?? []
-            NotificationManager.evaluateBudgetThresholds(budgets: budgets, expenses: all)
+            let inWindows = NotificationManager.expensesInBudgetWindows(budgets, context: context)
+            NotificationManager.evaluateBudgetThresholds(budgets: budgets, expenses: inWindows)
         }
         if options.postSavedNotification {
             NotificationCenter.default.post(name: .tulaExpenseSaved, object: nil)

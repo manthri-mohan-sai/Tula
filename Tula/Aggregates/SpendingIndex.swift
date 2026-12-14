@@ -4,21 +4,24 @@
 //
 //  Value copy of every expense for aggregation off the main thread.
 //
-//  Why: Stats, Budgets and Home used to recompute totals inside `body`,
-//  re-filtering every expense several times per render (the chart alone
-//  scanned the period once per day). Tab switches re-render, so every
-//  switch stuttered. Now SwiftData is read once per change, on the main
-//  actor (models are main-actor bound), into Sendable records; screens
-//  derive their numbers from those records in background tasks.
+//  Why: screens used to recompute totals inside `body`, re-filtering every
+//  expense several times per render. Now screens derive their numbers from
+//  these Sendable records in background tasks (see `SnapshotRunner`).
+//
+//  Keeping the copy current without walking the table on the main thread:
+//  - Full loads (launch, saves from other contexts or the share extension,
+//    large batches) run on a background ModelContext. They read saved data,
+//    which at those moments is all the data there is.
+//  - Saves from the main context update only the expenses the save lists
+//    (`ModelContext.didSave`), on the main actor: microseconds, not a scan.
+//  - Private/vault rule changes recompute the privacy flags from the
+//    records themselves, without touching the store.
 //
 //  Correctness ("never show wrong numbers"): `version` moves the moment a
-//  change is seen, before the rebuild finishes. Screens key their snapshot
-//  on `version` and treat a snapshot built for an older version as absent
-//  (placeholders, not old totals). Changes are seen through:
-//  - inserts and deletes: the feeder view's @Query result changes;
-//  - edits to any field a total depends on: Observation tracking on those
-//    model properties;
-//  - private/vault rules: Observation on PrivacySession.scope.
+//  change is seen; `builtVersion` catches up when `records` reflect it.
+//  Screens treat a snapshot built for an older version as absent
+//  (placeholders, not old totals). Every screen that edits expenses saves
+//  explicitly, so the index never waits on autosave.
 //
 
 import Foundation
@@ -35,19 +38,64 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
     let accountID: UUID?
     let merchant: String?
     /// Private by any rule: the expense, its category, its merchant.
-    let isPrivate: Bool
+    var isPrivate: Bool
     /// In a vault account: never itemised in main screens.
-    let inVault: Bool
+    var inVault: Bool
     var note: String? = nil
+    /// The expense's own private flag, so `isPrivate` can be recomputed
+    /// when the rules change.
+    var isFlagged: Bool = false
 
     /// Itemised in main screens? Mirrors `PrivacySession.isHiddenFromMainViews`.
     func isHidden(revealed: Bool) -> Bool {
         inVault || (!revealed && isPrivate)
     }
+
+    init(id: UUID, amount: Double, date: Date, categoryID: UUID?, accountID: UUID?,
+         merchant: String?, isPrivate: Bool, inVault: Bool, note: String? = nil,
+         isFlagged: Bool = false) {
+        self.id = id
+        self.amount = amount
+        self.date = date
+        self.categoryID = categoryID
+        self.accountID = accountID
+        self.merchant = merchant
+        self.isPrivate = isPrivate
+        self.inVault = inVault
+        self.note = note
+        self.isFlagged = isFlagged
+    }
+
+    init(_ expense: Expense, scope: PrivacyScope) {
+        let categoryID = expense.category?.id
+        let accountID = expense.account?.id
+        self.init(
+            id: expense.id,
+            amount: expense.amount,
+            date: expense.date,
+            categoryID: categoryID,
+            accountID: accountID,
+            merchant: expense.merchant,
+            isPrivate: scope.isPrivate(flagged: expense.isPrivate, categoryID: categoryID,
+                                       accountID: accountID, merchant: expense.merchant),
+            inVault: expense.account?.isVault ?? false,
+            note: expense.note,
+            isFlagged: expense.isPrivate
+        )
+    }
+
+    /// Same record under new private/vault rules.
+    func applying(_ scope: PrivacyScope) -> ExpenseRecord {
+        var copy = self
+        copy.isPrivate = scope.isPrivate(flagged: isFlagged, categoryID: categoryID,
+                                         accountID: accountID, merchant: merchant)
+        copy.inVault = accountID.map(scope.vaultAccountIDs.contains) ?? false
+        return copy
+    }
 }
 
-/// Instruments › Points of Interest shows each rebuild and snapshot as an
-/// interval, so their cost can be read at any data size.
+/// Instruments › Points of Interest shows each load, update and snapshot as
+/// an interval, so their cost can be read at any data size.
 nonisolated let aggregatesSignposter = OSSignposter(subsystem: "com.app.Tula", category: .pointsOfInterest)
 
 @MainActor
@@ -64,69 +112,184 @@ final class SpendingIndex {
 
     var isCurrent: Bool { builtVersion == version }
 
-    @ObservationIgnored private var pendingRebuild: Task<Void, Never>?
-    @ObservationIgnored private var source: [Expense] = []
+    /// A save touching more expenses than this reloads in the background
+    /// instead of updating one by one on the main actor.
+    private static let incrementalLimit = 200
+
+    @ObservationIgnored private var container: ModelContainer?
+    @ObservationIgnored private var modelIDs: [PersistentIdentifier: UUID] = [:]
+    @ObservationIgnored private var fullLoad: Task<Void, Never>?
+    @ObservationIgnored private var saveObserver: NSObjectProtocol?
 
     private init() {}
 
-    /// Called by `SpendingIndexFeeder` whenever the set of expenses changes.
-    func expensesChanged(_ expenses: [Expense]) {
-        source = expenses
-        invalidate()
-    }
-
-    private func invalidate() {
-        version += 1
-        // Coalesce bursts (a multi-expense save, an import) into one rebuild
-        // on the next main-actor turn.
-        pendingRebuild?.cancel()
-        pendingRebuild = Task { @MainActor [weak self] in
-            await Task.yield()
-            guard let self, !Task.isCancelled else { return }
-            self.rebuild()
-        }
-    }
-
-    private func rebuild() {
-        let signpost = aggregatesSignposter.beginInterval("Index rebuild", id: aggregatesSignposter.makeSignpostID(), "\(self.source.count) expenses")
-        defer { aggregatesSignposter.endInterval("Index rebuild", signpost) }
-        let target = version
-        let built = withObservationTracking {
-            let scope = PrivacySession.shared.scope
-            return source.map { expense in
-                ExpenseRecord(
-                    id: expense.id,
-                    amount: expense.amount,
-                    date: expense.date,
-                    categoryID: expense.category?.id,
-                    accountID: expense.account?.id,
-                    merchant: expense.merchant,
-                    isPrivate: scope.isPrivate(expense),
-                    inVault: expense.account?.isVault ?? false,
-                    note: expense.note
-                )
+    /// Starts the index for the app's container. Idempotent.
+    func attach(_ container: ModelContainer) {
+        guard self.container == nil else { return }
+        self.container = container
+        saveObserver = NotificationCenter.default.addObserver(
+            forName: ModelContext.didSave, object: nil, queue: .main
+        ) { [weak self] note in
+            // Delivered on the main queue.
+            MainActor.assumeIsolated {
+                self?.saved(SaveChanges(note),
+                            fromMainContext: (note.object as? ModelContext) === container.mainContext)
             }
-        } onChange: { [weak self] in
-            // Fires once, off any thread, when a tracked property changes.
-            Task { @MainActor in self?.invalidate() }
         }
-        guard target == version else { return } // a newer change is pending
-        records = built
-        builtVersion = target
+        trackScope()
+        reloadAll()
+    }
+
+    /// Rebuilds from the store on a background context. For launch, saves
+    /// made elsewhere (other contexts, the share extension) and big batches.
+    func reloadAll() {
+        guard let container else { return }
+        version += 1
+        let target = version
+        let scope = PrivacySession.shared.scope
+        fullLoad?.cancel()
+        fullLoad = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Self.load(container, scope: scope)
+            }.value
+            guard let self, !Task.isCancelled, target == self.version else { return }
+            self.records = loaded.records
+            self.modelIDs = loaded.modelIDs
+            self.builtVersion = target
+            self.fullLoad = nil
+        }
+    }
+
+    nonisolated private static func load(
+        _ container: ModelContainer, scope: PrivacyScope
+    ) -> (records: [ExpenseRecord], modelIDs: [PersistentIdentifier: UUID]) {
+        let signpost = aggregatesSignposter.beginInterval("Index load", id: aggregatesSignposter.makeSignpostID())
+        defer { aggregatesSignposter.endInterval("Index load", signpost) }
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<Expense>(sortBy: [SortDescriptor(\.date, order: .reverse)])
+        let expenses = (try? context.fetch(descriptor)) ?? []
+        var modelIDs: [PersistentIdentifier: UUID] = [:]
+        modelIDs.reserveCapacity(expenses.count)
+        let records = expenses.map { expense in
+            modelIDs[expense.persistentModelID] = expense.id
+            return ExpenseRecord(expense, scope: scope)
+        }
+        return (records, modelIDs)
+    }
+
+    // MARK: Saves
+
+    /// Expense identifiers a save inserted, updated or deleted. Nil lists
+    /// mean the notification didn't say, which forces a full reload.
+    private struct SaveChanges {
+        var changed: [PersistentIdentifier]?
+        var deleted: [PersistentIdentifier]?
+
+        init(_ note: Notification) {
+            let info = note.userInfo ?? [:]
+            func ids(_ key: ModelContext.NotificationKey) -> [PersistentIdentifier]? {
+                (info[key.rawValue] as? [PersistentIdentifier])?.filter { $0.entityName == Self.entity }
+            }
+            let inserted = ids(.insertedIdentifiers)
+            let updated = ids(.updatedIdentifiers)
+            let deleted = ids(.deletedIdentifiers)
+            if inserted == nil && updated == nil && deleted == nil {
+                changed = nil
+                self.deleted = nil
+            } else {
+                changed = (inserted ?? []) + (updated ?? [])
+                self.deleted = deleted ?? []
+            }
+        }
+
+        static let entity = String(describing: Expense.self)
+    }
+
+    private func saved(_ changes: SaveChanges, fromMainContext: Bool) {
+        guard let container else { return }
+        guard let changed = changes.changed, let deleted = changes.deleted else {
+            reloadAll()
+            return
+        }
+        guard !changed.isEmpty || !deleted.isEmpty else { return }
+        // Other contexts' objects may be stale in the main context; a load
+        // in flight would be overwritten. Both reload from the store.
+        guard fromMainContext, fullLoad == nil,
+              changed.count + deleted.count <= Self.incrementalLimit else {
+            reloadAll()
+            return
+        }
+
+        let signpost = aggregatesSignposter.beginInterval("Index update", id: aggregatesSignposter.makeSignpostID(), "\(changed.count + deleted.count) changes")
+        defer { aggregatesSignposter.endInterval("Index update", signpost) }
+
+        version += 1
+        let scope = PrivacySession.shared.scope
+        var removedIDs = Set(deleted.compactMap { modelIDs.removeValue(forKey: $0) })
+        var updated: [ExpenseRecord] = []
+        for modelID in changed {
+            guard let expense = container.mainContext.model(for: modelID) as? Expense,
+                  !expense.isDeleted else { continue }
+            if let previous = modelIDs[modelID] { removedIDs.insert(previous) }
+            modelIDs[modelID] = expense.id
+            removedIDs.insert(expense.id)
+            updated.append(ExpenseRecord(expense, scope: scope))
+        }
+        var next = removedIDs.isEmpty ? records : records.filter { !removedIDs.contains($0.id) }
+        for record in updated {
+            next.insert(record, at: Self.insertionIndex(for: record.date, in: next))
+        }
+        records = next
+        builtVersion = version
+    }
+
+    /// First position whose date is older than `date` (records are newest
+    /// first).
+    private static func insertionIndex(for date: Date, in records: [ExpenseRecord]) -> Int {
+        var low = 0
+        var high = records.count
+        while low < high {
+            let mid = (low + high) / 2
+            if records[mid].date > date { low = mid + 1 } else { high = mid }
+        }
+        return low
+    }
+
+    // MARK: Privacy rules
+
+    private func trackScope() {
+        withObservationTracking {
+            _ = PrivacySession.shared.scope
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.scopeChanged()
+                self?.trackScope()
+            }
+        }
+    }
+
+    private func scopeChanged() {
+        version += 1
+        // A load in flight read the old rules; restart it.
+        if fullLoad != nil {
+            reloadAll()
+            return
+        }
+        let scope = PrivacySession.shared.scope
+        records = records.map { $0.applying(scope) }
+        builtVersion = version
     }
 }
 
-/// Feeds the index from one app-wide @Query. Placed once in the root view.
+/// Starts the index with the app's container. Placed once in the root view.
 struct SpendingIndexFeeder: View {
-    @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
+    @Environment(\.modelContext) private var context
 
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
-            .onChange(of: expenses.map(\.persistentModelID), initial: true) { _, _ in
-                SpendingIndex.shared.expensesChanged(expenses)
-            }
+            .onAppear { SpendingIndex.shared.attach(context.container) }
     }
 }
 

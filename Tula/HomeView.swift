@@ -539,10 +539,19 @@ struct HomeView: View {
         return insightCache.insights
     }
 
+    /// Tips read the last six months: enough for every pattern they look
+    /// for (month-over-month, recurring detection) while staying the same
+    /// cost after years of history.
+    private static let insightHistoryDays = 183
+
     private func computeInsights() -> [Insight] {
-        let expenses = fetchAllExpenses()
+        let since = Calendar.current.date(byAdding: .day, value: -Self.insightHistoryDays, to: .now) ?? .distantPast
+        let recent = (try? context.fetch(FetchDescriptor<Expense>(
+            predicate: #Predicate { $0.date >= since },
+            sortBy: [SortDescriptor(\.date, order: .reverse)]
+        ))) ?? []
         var all = InsightEngine.generate(
-            expenses: privacy.visible(expenses),
+            expenses: privacy.visible(recent),
             accounts: allAccounts,
             currencyCode: currencyCode,
             recurringRules: allRecurringRules,
@@ -553,7 +562,7 @@ struct HomeView: View {
         // Merge budget pacing insights. Private spend counts in budgets.
         let budgetInsights = InsightEngine.budgetPacingInsights(
             budgets: activeBudgets,
-            expenses: expenses,
+            expenses: NotificationManager.expensesInBudgetWindows(activeBudgets, context: context),
             currencyCode: currencyCode
         )
         all.append(contentsOf: budgetInsights)
@@ -907,6 +916,12 @@ struct HomeView: View {
             // Restarts on every tab appearance; only recompute on change.
             let key = insightsKey
             guard insightCache?.key != key else { return }
+            // Let a save's animation finish first; a newer change cancels
+            // this task and starts again.
+            if insightCache != nil {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard !Task.isCancelled else { return }
+            }
             insightCache = (key, computeInsights())
         }
         .toolbar { homeToolbarContent }
@@ -1622,7 +1637,7 @@ struct HomeView: View {
         let budgets = (try? context.fetch(budgetFetch)) ?? []
         NotificationManager.evaluateBudgetThresholds(
             budgets: budgets,
-            expenses: fetchAllExpenses()
+            expenses: NotificationManager.expensesInBudgetWindows(budgets, context: context)
         )
     }
 
