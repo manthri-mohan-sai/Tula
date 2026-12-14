@@ -81,17 +81,41 @@ final class PrivacySession {
                 isCovered = needsAppSwitcherCover
             }
         case .active:
-            isCovered = false
-            if isLocked, lockMode.isOn, let backgroundedAt, hasUnlockedThisProcess,
-               Date.now.timeIntervalSince(backgroundedAt) < Double(PrivacySettings.autoLockSeconds),
-               PrivacySettings.autoLockSeconds > 0 {
-                isLocked = false
-            } else if isLocked {
-                endSession()
-            }
-            backgroundedAt = nil
+            resumeFromBackground()
+            return
         }
         PrivacyOverlayWindow.shared.sync()
+    }
+
+    /// Back in the foreground: lifts the lock when Tula left the screen
+    /// unlocked within the auto-lock delay, otherwise the lock stays and the
+    /// session ends. Runs before any unlock prompt (the lock screen calls it
+    /// first on activation) and again from the scene phase; only the first
+    /// call after a background acts, so the order iOS reports them in
+    /// doesn't matter.
+    func resumeFromBackground(now: Date = .now) {
+        isCovered = false
+        if Self.resumesUnlocked(isLocked: isLocked, lockOn: lockMode.isOn, backgroundedAt: backgroundedAt,
+                                unlockedThisProcess: hasUnlockedThisProcess,
+                                autoLockSeconds: PrivacySettings.autoLockSeconds, now: now) {
+            isLocked = false
+        } else if isLocked {
+            endSession()
+        }
+        backgroundedAt = nil
+        PrivacyOverlayWindow.shared.sync()
+    }
+
+    /// The auto-lock rule: unlock again without asking only when Tula was
+    /// unlocked in this process, a delay is set, and less than that delay
+    /// has passed since it left the screen.
+    nonisolated static func resumesUnlocked(
+        isLocked: Bool, lockOn: Bool, backgroundedAt: Date?, unlockedThisProcess: Bool,
+        autoLockSeconds: Int, now: Date
+    ) -> Bool {
+        guard isLocked, lockOn, unlockedThisProcess, autoLockSeconds > 0, let backgroundedAt else { return false }
+        let away = now.timeIntervalSince(backgroundedAt)
+        return away >= 0 && away < Double(autoLockSeconds)
     }
 
     enum ScenePhaseKind { case active, inactive, background }

@@ -146,6 +146,11 @@ struct PrivacyLockScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             guard awaitingActivation else { return }
             awaitingActivation = false
+            // iOS can report activation here before the scene phase reaches
+            // the session: apply the auto-lock delay first, and prompt only
+            // if Tula is still locked after it.
+            session.resumeFromBackground()
+            guard session.isLocked else { return }
             autoPrompt()
         }
         .sheet(isPresented: $showingForgotPIN) {
