@@ -323,16 +323,13 @@ nonisolated func buildUpcomingRecurrings(in context: ModelContext) -> [WidgetSna
 // MARK: - Root Tabs
 
 enum TulaTab: Hashable {
-    case home, stats, budgets, accounts, add
+    case home, stats, budgets, accounts
 }
 
-/// Four navigation tabs (Home, Stats, Budgets, Accounts) plus a separate
-/// Add accessory rendered via the `.search` role — iOS 26 shows it as a
-/// distinct pill/button in the tab bar, visually separated from the
-/// navigation tabs. The role is for placement only; an explicit
-/// accessibility label/hint keeps VoiceOver from calling it "search".
-/// Selecting it never switches tabs: `tabBinding` intercepts the selection
-/// and presents the Add Expense sheet. Settings lives in Home's toolbar.
+/// Four navigation tabs (Home, Stats, Budgets, Accounts) plus a floating
+/// Add button above the tab bar's trailing edge. Add is a real button, not
+/// a tab: a tab (even one intercepted in the selection binding) makes iOS
+/// start switching to it, which flashed an empty screen before the sheet.
 struct RootTabView: View {
     let appDelegate: TulaAppDelegate
     @Binding var launchAnimationDone: Bool
@@ -381,34 +378,34 @@ struct RootTabView: View {
         }
     }
 
-    /// Intercepts selection of the `.add` tab to present the sheet
-    /// instead of switching tabs. All other tabs behave normally.
-    private var tabBinding: Binding<TulaTab> {
-        Binding(
-            get: { selectedTab },
-            set: { newValue in
-                if newValue == .add {
-                    Haptics.impact()
-                    addExpenseMode = .normal
-                } else {
-                    selectedTab = newValue
-                }
-            }
-        )
-    }
+    /// Height the Add button sits above the bottom safe area: clears the
+    /// floating tab bar (about 62pt) with a little air.
+    private static let addButtonLift: CGFloat = 70
 
-    /// `.prominent` (iOS 27+) renders Add as its own pill, filled with the
-    /// app tint (brand colour), detached from the navigation tab group.
-    /// On iOS 26 `.search` is the closest equivalent: a separate pill.
-    private var addTabRole: TabRole {
-        if #available(iOS 27.0, *) {
-            return .prominent
+    private var addButton: some View {
+        Button {
+            Haptics.impact()
+            addExpenseMode = .normal
+        } label: {
+            Image(systemName: "plus")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 56, height: 56)
+                .background(Color.tulaBrandFallback, in: Circle())
+                .shadow(color: Color.tulaBrandFallback.opacity(0.35), radius: 12, y: 6)
+                .contentShape(Circle())
         }
-        return .search
+        .buttonStyle(PressableScaleStyle(scale: 0.92))
+        .padding(.trailing, 20)
+        .padding(.bottom, Self.addButtonLift)
+        // Stays put under the keyboard instead of riding up with it.
+        .ignoresSafeArea(.keyboard)
+        .accessibilityLabel("Add expense")
+        .accessibilityHint("Opens the new expense form")
     }
 
     var body: some View {
-        TabView(selection: tabBinding) {
+        TabView(selection: $selectedTab) {
             Tab("Home", systemImage: "house.fill", value: TulaTab.home) {
                 HomeView()
             }
@@ -428,18 +425,8 @@ struct RootTabView: View {
                     CardsView()
                 }
             }
-
-            Tab("Add", systemImage: "plus", value: TulaTab.add, role: addTabRole) {
-                // Never shown: `tabBinding` presents the Add sheet instead
-                // of selecting this tab. Kept non-empty so the tab is valid.
-                Color.tulaBackground.ignoresSafeArea()
-            }
-            // The role is used purely for the separated, brand-tinted
-            // placement; the explicit label/hint stop VoiceOver describing
-            // it as search on the fallback path.
-            .accessibilityLabel("Add expense")
-            .accessibilityHint("Opens the new expense form")
         }
+        .overlay(alignment: .bottomTrailing) { addButton }
         // Keeps the off-main-thread spending index in step with the store.
         .background { SpendingIndexFeeder() }
         .sheet(item: $addExpenseMode) { mode in
