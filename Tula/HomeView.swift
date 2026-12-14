@@ -543,15 +543,18 @@ struct HomeView: View {
         )
     }
 
+    /// The cached tips, kept on screen while a newer set computes so a save
+    /// doesn't make the tip vanish and pop back. Tips from an earlier day
+    /// are dropped: "today" wording would be wrong.
     private var insights: [Insight] {
-        guard let insightCache, insightCache.key == insightsKey else { return [] }
+        guard let insightCache, insightCache.key.day == insightsKey.day else { return [] }
         return insightCache.insights
     }
 
-    /// Tips read the last six months: enough for every pattern they look
-    /// for (month-over-month, recurring detection) while staying the same
-    /// cost after years of history.
-    private static let insightHistoryDays = 183
+    /// Tips read about three months: enough for every pattern they look for
+    /// (the 90-day average, month-over-month, three monthly repeats for a
+    /// recurring suggestion) while costing the same after years of history.
+    private static let insightHistoryDays = 100
 
     private func computeInsights() -> [Insight] {
         let since = Calendar.current.date(byAdding: .day, value: -Self.insightHistoryDays, to: .now) ?? .distantPast
@@ -928,7 +931,7 @@ struct HomeView: View {
             // Let a save's animation finish first; a newer change cancels
             // this task and starts again.
             if insightCache != nil {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled else { return }
             }
             insightCache = (key, computeInsights())
