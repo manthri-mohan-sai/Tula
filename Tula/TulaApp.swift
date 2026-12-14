@@ -445,6 +445,9 @@ struct RootTabView: View {
         .sheet(item: $addExpenseMode) { mode in
             AddEntrySheet(openCameraOnAppear: mode == .scan)
                 .presentationSizing(.page)
+                // The sheet's own colour from its first frame: no white
+                // flash while the form lays out.
+                .presentationBackground(Color.tulaBackground)
         }
         .sheet(item: $planSheet, onDismiss: { planSheetTick += 1 }) { sheet in
             planSheetContent(sheet)

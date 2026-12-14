@@ -230,7 +230,16 @@ struct HomeView: View {
         return homeCache.snapshot
     }
 
-    private var shownHome: HomeSnapshot { home ?? HomeSnapshot() }
+    /// The last snapshot for these same inputs: after a save it's one
+    /// change behind for the few milliseconds until the new one lands, and
+    /// keeping it on screen lets the numbers animate instead of the whole
+    /// hero dropping to placeholders and redrawing.
+    private var previousHome: HomeSnapshot? {
+        guard let homeCache, homeCache.inputs == homeInputs else { return nil }
+        return homeCache.snapshot
+    }
+
+    private var shownHome: HomeSnapshot { home ?? previousHome ?? HomeSnapshot() }
 
     private func refreshHome() async {
         // `.task(id:)` restarts on every tab appearance; skip when current.
@@ -919,7 +928,7 @@ struct HomeView: View {
             // Let a save's animation finish first; a newer change cancels
             // this task and starts again.
             if insightCache != nil {
-                try? await Task.sleep(for: .milliseconds(800))
+                try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
             }
             insightCache = (key, computeInsights())
@@ -954,7 +963,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: Spacing.xxl) {
             heroSection
                 // Until this data's snapshot lands: no stale or zero totals.
-                .redacted(reason: home == nil ? .placeholder : [])
+                .redacted(reason: home == nil && previousHome == nil ? .placeholder : [])
                 // Neutral drop shadow only — the category-colored glow was
                 // mixing with the top background gradient.
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 6)

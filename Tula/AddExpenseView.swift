@@ -539,7 +539,7 @@ struct AddExpenseView: View {
         guard !suggestionHistoryLoaded else { return }
         suggestionHistoryLoaded = true
 
-        let recent = SpendingIndex.shared.records.prefix(Self.suggestionHistoryLimit)
+        let recent = SpendingIndex.shared.untrackedRecords.prefix(Self.suggestionHistoryLimit)
         let editingID = existingExpense?.id
         let revealed = privacy.privateRevealed
         // Suggestions never surface private merchants outside a private form.
@@ -2473,7 +2473,7 @@ struct AddExpenseView: View {
     private static func recentCategoryUse() -> [UUID: Int] {
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: .now) ?? .now
         var counts: [UUID: Int] = [:]
-        for record in SpendingIndex.shared.records {
+        for record in SpendingIndex.shared.untrackedRecords {
             if record.date > .now { continue }
             guard record.date >= cutoff else { break }
             if let id = record.categoryID { counts[id, default: 0] += 1 }
@@ -2590,14 +2590,12 @@ struct AddExpenseView: View {
             }
 
             context.safeSave()
-            WidgetRefresh.refresh(using: context)
-            NotificationManager.refreshDailyReminder(using: context)
             if let first = splitRows.first?.account {
                 lastUsedAccountID = first.id.uuidString
             }
             Haptics.success()
-            evaluateBudgetAlerts()
             dismiss()
+            runAfterSaveWork()
             return
         }
 
@@ -2664,16 +2662,35 @@ struct AddExpenseView: View {
         // doesn't see anything happen, but the app gets smarter with use.
         learnMerchantCategory()
         learnMerchantCorrection()
-        context.safeSave(); WidgetRefresh.refresh(using: context)
-        NotificationManager.refreshDailyReminder(using: context)
+        context.safeSave()
         lastUsedAccountID = account.id.uuidString
         Haptics.success()
-        // Evaluate budget thresholds after persisting — fires a
-        // notification if this expense pushed any active budget
-        // past 75% or 100%. No-op when budget alerts are disabled.
-        evaluateBudgetAlerts()
         NotificationCenter.default.post(name: .tulaExpenseSaved, object: nil)
         dismiss()
+        runAfterSaveWork()
+    }
+
+    /// Housekeeping a save triggers — widget, daily reminder, budget
+    /// threshold alerts — none of which the user is waiting to see. Runs
+    /// once the sheet has closed, so saving feels instant.
+    private func runAfterSaveWork() {
+        let context = context
+        let alertsEnabled = budgetAlertsEnabled
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            WidgetRefresh.refresh(using: context)
+            NotificationManager.refreshDailyReminder(using: context)
+            // Fires a notification if this save pushed an active budget past
+            // 75% or 100%. No-op when budget alerts are off.
+            guard alertsEnabled else { return }
+            let budgets = (try? context.fetch(FetchDescriptor<Budget>(
+                predicate: #Predicate<Budget> { $0.isActive == true }
+            ))) ?? []
+            NotificationManager.evaluateBudgetThresholds(
+                budgets: budgets,
+                expenses: NotificationManager.expensesInBudgetWindows(budgets, context: context)
+            )
+        }
     }
 
     /// User-learning hook: upserts a user-defined MerchantRule when the
@@ -2748,22 +2765,6 @@ struct AddExpenseView: View {
 
         UserLearningEngine.learnMerchantCorrection(
             raw: originalMerchant, corrected: newMerchant
-        )
-    }
-
-    /// Walks active budgets and posts threshold notifications for any
-    /// that just crossed 75% or 100%. Gated by the user's opt-in
-    /// AppStorage flag — won't fire when budget alerts are off.
-    private func evaluateBudgetAlerts() {
-        guard budgetAlertsEnabled else { return }
-        let budgetFetch = FetchDescriptor<Budget>(
-            predicate: #Predicate<Budget> { $0.isActive == true }
-        )
-        let budgets = (try? context.fetch(budgetFetch)) ?? []
-        let expenses = NotificationManager.expensesInBudgetWindows(budgets, context: context)
-        NotificationManager.evaluateBudgetThresholds(
-            budgets: budgets,
-            expenses: expenses
         )
     }
 

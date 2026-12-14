@@ -33,12 +33,13 @@ struct AIRoutingTests {
         }
     }
 
-    @Test("Plus: receipts via Tula AI, text via own key, Apple model last")
+    @Test("Plus: Tula AI first for receipts and entries, then own key, Apple model last")
     func plusRouting() {
         let ctx = context(plan: .plus, byok: .gemini, onDevice: true)
         #expect(AIRouter.routes(for: .receipt, context: ctx) == [.tulaAI, .byok(.gemini), .onDeviceModel])
-        #expect(AIRouter.routes(for: .parseText, context: ctx) == [.byok(.gemini), .onDeviceModel])
-        #expect(AIRouter.routes(for: .parseText, context: context(plan: .plus)).isEmpty)
+        #expect(AIRouter.routes(for: .parseText, context: ctx) == [.tulaAI, .byok(.gemini), .onDeviceModel])
+        // Plans v2.2: Plus includes AI entries, so Tula AI works with no key.
+        #expect(AIRouter.routes(for: .parseText, context: context(plan: .plus)) == [.tulaAI])
     }
 
     @Test("Pro: Tula AI first unless the user prefers their own key")

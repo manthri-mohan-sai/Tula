@@ -64,7 +64,14 @@ struct BudgetsView: View {
         return spendCache.snapshot
     }
 
-    private var shownSpend: BudgetSpendSnapshot { spend ?? BudgetSpendSnapshot() }
+    /// Same inputs, one save behind: kept on screen until the new numbers
+    /// land, so a save animates the figures instead of flashing placeholders.
+    private var previousSpend: BudgetSpendSnapshot? {
+        guard let spendCache, spendCache.inputs == spendInputs else { return nil }
+        return spendCache.snapshot
+    }
+
+    private var shownSpend: BudgetSpendSnapshot { spend ?? previousSpend ?? BudgetSpendSnapshot() }
 
     private func refreshSpend() async {
         // `.task(id:)` restarts on every tab appearance; skip when current.
@@ -286,7 +293,7 @@ struct BudgetsView: View {
             }
             .ignoresSafeArea()
         }
-        .redacted(reason: spend == nil ? .placeholder : [])
+        .redacted(reason: spend == nil && previousSpend == nil ? .placeholder : [])
         .task(id: spendKey) { await refreshSpend() }
         .navigationTitle("Budgets")
         .navigationBarTitleDisplayMode(.large)

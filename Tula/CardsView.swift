@@ -157,7 +157,14 @@ struct CardsView: View {
         return accountsCache.snapshot
     }
 
-    private var shownAccounts: AccountsSnapshot { accountsSnapshot ?? AccountsSnapshot() }
+    /// Same inputs, one save behind: kept on screen until the new figures
+    /// land, so a save animates balances instead of flashing placeholders.
+    private var previousAccounts: AccountsSnapshot? {
+        guard let accountsCache, accountsCache.inputs == accountsInputs else { return nil }
+        return accountsCache.snapshot
+    }
+
+    private var shownAccounts: AccountsSnapshot { accountsSnapshot ?? previousAccounts ?? AccountsSnapshot() }
 
     private func refreshAccounts() async {
         // `.task(id:)` restarts on every tab appearance; skip when current.
@@ -277,7 +284,7 @@ struct CardsView: View {
             }
             .padding(.bottom, Spacing.xxxl)
             // Until this data's snapshot lands: no stale or zero balances.
-            .redacted(reason: accountsSnapshot == nil ? .placeholder : [])
+            .redacted(reason: accountsSnapshot == nil && previousAccounts == nil ? .placeholder : [])
         }
         .task(id: accountsKey) { await refreshAccounts() }
         .task(id: panelKey) {

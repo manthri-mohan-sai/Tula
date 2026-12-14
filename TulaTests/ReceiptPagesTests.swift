@@ -20,7 +20,7 @@ struct ReceiptPagesTests {
         let pages = [image(.white), image(.gray, size: CGSize(width: 600, height: 600))]
         let stitched = try #require(ReceiptPages.stitch(pages))
         #expect(stitched.size.width == 600)
-        #expect(stitched.size.height == 1200 + 600)
+        #expect(stitched.size.height == CGFloat(1200 + 600))
         #expect(ReceiptPages.stitch([]) == nil)
     }
 

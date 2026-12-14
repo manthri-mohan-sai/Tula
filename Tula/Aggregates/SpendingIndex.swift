@@ -112,6 +112,11 @@ final class SpendingIndex {
 
     var isCurrent: Bool { builtVersion == version }
 
+    /// The records without registering an observation: for one-off reads
+    /// (setting up a form) that must not make the caller's view redraw on
+    /// every later change to the index.
+    var untrackedRecords: [ExpenseRecord] { _records }
+
     /// A save touching more expenses than this reloads in the background
     /// instead of updating one by one on the main actor.
     private static let incrementalLimit = 200

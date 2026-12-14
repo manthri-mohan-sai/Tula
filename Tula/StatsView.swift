@@ -165,7 +165,15 @@ struct StatsView: View {
         return computed.snapshot
     }
 
-    private var current: StatsSnapshot { stats ?? StatsSnapshot() }
+    /// Same period, one save behind: kept on screen until the new numbers
+    /// land. A different period has no previous snapshot and shows the
+    /// placeholder instead.
+    private var previousStats: StatsSnapshot? {
+        guard let computed, computed.inputs == statsInputs else { return nil }
+        return computed.snapshot
+    }
+
+    private var current: StatsSnapshot { stats ?? previousStats ?? StatsSnapshot() }
 
     private func refreshStats() async {
         // `.task(id:)` restarts on every tab appearance; recomputing an
@@ -324,11 +332,11 @@ struct StatsView: View {
                 VStack(spacing: Spacing.lg) {
                     periodPicker
                     heroCard
-                        .redacted(reason: stats == nil ? .placeholder : [])
+                        .redacted(reason: stats == nil && previousStats == nil ? .placeholder : [])
                     // Free keeps the current + previous 2 months; older
                     // periods are a blurred preview with an upgrade card.
                     VStack(spacing: Spacing.lg) {
-                        if stats == nil {
+                        if stats == nil && previousStats == nil {
                             statsLoadingPlaceholder
                         } else if hasAnySpend {
                             insightGrid

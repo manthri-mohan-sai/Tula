@@ -189,13 +189,15 @@ struct EntitlementsTests {
         #expect(Entitlements.local(plan: .plus, source: .store).insightCardLimit == nil)
     }
 
-    @Test("only the default theme is free")
+    @Test("only the default theme, on every plan")
     func themes() {
-        let free = Entitlements.free
-        #expect(free.themeAccess(presetID: "saffron", defaultPresetID: "saffron") == .granted)
-        #expect(free.themeAccess(presetID: "ocean", defaultPresetID: "saffron") == .locked(requires: .plus))
-        let plus = Entitlements.local(plan: .plus, source: .store)
-        #expect(plus.themeAccess(presetID: "ocean", defaultPresetID: "saffron") == .granted)
+        // Themes are off for everyone for now (plans v2.2).
+        for entitlements in [Entitlements.free,
+                             Entitlements.local(plan: .plus, source: .store),
+                             Entitlements.local(plan: .pro, source: .store)] {
+            #expect(entitlements.themeAccess(presetID: "saffron", defaultPresetID: "saffron") == .granted)
+            #expect(entitlements.themeAccess(presetID: "ocean", defaultPresetID: "saffron") != .granted)
+        }
     }
 
     // MARK: - Offline rules

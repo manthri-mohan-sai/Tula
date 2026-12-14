@@ -512,9 +512,14 @@ nonisolated enum TulaAIQuota {
         case .fairUseReached: buckets = [.scans, .credits]; period = monthKey(for: now)
         default: return false
         }
+        // A bucket closed for the day still takes a month-long close: the
+        // longer period must win, or fair use would reopen tomorrow.
+        let defaults = UserDefaults(suiteName: AIAppGroup.id)
         var marked = false
-        for bucket in buckets where !isExhausted(bucket, now: now) {
-            UserDefaults(suiteName: AIAppGroup.id)?.set(period, forKey: key(bucket))
+        for bucket in buckets {
+            let stored = defaults?.string(forKey: key(bucket))
+            guard stored != period, stored != monthKey(for: now) else { continue }
+            defaults?.set(period, forKey: key(bucket))
             marked = true
         }
         return marked
