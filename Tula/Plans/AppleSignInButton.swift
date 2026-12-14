@@ -21,7 +21,7 @@ struct AppleSignInButton: View {
         SignInWithAppleButton(label, onRequest: onRequest, onCompletion: onCompletion)
             .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
             .frame(height: 50)
-            .clipShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous))
             // The system button keeps the style it was created with; a new
             // identity per colour scheme makes it follow a theme change.
             .id(colorScheme)

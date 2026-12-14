@@ -105,6 +105,7 @@
 		4737942A307D0043002030D7 /* TulaWatchComplicationExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TulaWatchComplicationExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4737943D307D0071002030D7 /* TulaWatchComplicationExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TulaWatchComplicationExtension.entitlements; sourceTree = "<group>"; };
 		47BC843A2FCAAF79000FB10E /* TulaShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TulaShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		47D005A830CFF85800A053C6 /* Tula.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = Tula.storekit; sourceTree = "<group>"; };
 		47D8435630CF76BF00856A71 /* TulaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TulaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		47FE5AB82FC5D3B200E58C93 /* Tula.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tula.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		47FE5BAA2FC7308C00E58C93 /* Tula WidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Tula WidgetExtension.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -326,6 +327,7 @@
 		47FE5AAF2FC5D3B200E58C93 = {
 			isa = PBXGroup;
 			children = (
+				47D005A830CFF85800A053C6 /* Tula.storekit */,
 				4737943D307D0071002030D7 /* TulaWatchComplicationExtension.entitlements */,
 				47FE5BC92FC731E100E58C93 /* Tula WidgetExtension.entitlements */,
 				47FE5ABA2FC5D3B200E58C93 /* Tula */,
@@ -1067,11 +1069,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Tula/Tula.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = 9Y2LHDTP5V;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tula/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Tula: Expense Tracker";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of your receipt to attach it to an expense and auto-fill the amount and merchant.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tula uses Face ID to protect your expense data when App Lock is enabled.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "We use the microphone to capture voice input for quick expense logging.";
@@ -1080,8 +1085,8 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1109,11 +1114,14 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Tula/Tula.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = 9Y2LHDTP5V;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tula/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Tula: Expense Tracker";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of your receipt to attach it to an expense and auto-fill the amount and merchant.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tula uses Face ID to protect your expense data when App Lock is enabled.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "We use the microphone to capture voice input for quick expense logging.";
@@ -1122,8 +1130,8 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

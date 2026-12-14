@@ -48,6 +48,16 @@ enum AILimitCopy {
         return "\(e.usage.fairUsePct)% of this month's AI allowance used · resets on the 1st"
     }
 
+    /// Plans screen, in full: the counts are ceilings, and the allowance
+    /// behind them can end the month's AI first.
+    static let fairUseNote = "Scan and entry counts are monthly maximums. A fair-use allowance sits behind them, so an unusually heavy month can pause Tula AI early, until the 1st. Settings › AI shows what's left, and your own AI key is never limited."
+
+    /// Decided but not shipped; one line instead of rows of "Soon".
+    static let comingSoon = "Coming soon: extra scan packs, a monthly AI review on Pro, and encrypted cloud backup."
+
+    /// Plans screen, next to the headline numbers.
+    static let fairUseShort = "Monthly maximums · fair use applies"
+
     private static func dailyPart(used: Int, cap: Int) -> String? {
         cap > 0 ? "\(min(used, cap)) of \(cap) today" : nil
     }

@@ -22,6 +22,7 @@ struct PlansPaywallView: View {
     @State private var errorMessage: String?
     @State private var infoMessage: String?
     @State private var showingRedeem = false
+    @State private var showingComparison = false
 
     private var purchases: PurchasesService { PurchasesService.shared }
     private var store: EntitlementsStore { EntitlementsStore.shared }
@@ -48,10 +49,11 @@ struct PlansPaywallView: View {
                 VStack(alignment: .leading, spacing: Spacing.xl) {
                     header
                     planPicker
+                    planTagline
                     benefitsCard
                     termCards
                     ctaSection
-                    PlanComparisonCard(highlight: plan, current: store.current.plan)
+                    compareLink
                     footer
                 }
                 .padding(.bottom, Spacing.xxxl)
@@ -98,6 +100,9 @@ struct PlansPaywallView: View {
             .sheet(isPresented: $showingRedeem) {
                 RedeemCodeSheet()
             }
+            .sheet(isPresented: $showingComparison) {
+                PlanComparisonView(selection: $plan, current: store.current.plan)
+            }
         }
     }
 
@@ -125,6 +130,15 @@ struct PlansPaywallView: View {
         .onChange(of: plan) { _, _ in Haptics.selection() }
     }
 
+    /// Who the selected plan is for, in one line.
+    private var planTagline: some View {
+        Text(plan == .pro
+             ? "For people who scan most bills and keep some spending private."
+             : "The full picture, with Tula AI for the odd receipt.")
+            .font(.subheadline.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     private struct Benefit: Identifiable {
         let icon: String
         let title: String
@@ -137,14 +151,16 @@ struct PlansPaywallView: View {
         case .pro:
             let pro = PlanLimits.pro
             return [
-                Benefit(icon: "doc.text.viewfinder", title: "\(pro.scanPerMonth) receipt scans a month",
-                        detail: "Up to \(pro.scanPerDay) a day, with line items and multi-page bills"),
-                Benefit(icon: "sparkles", title: "\(pro.aiCreditsPerMonth) AI entries a month",
-                        detail: "\"chai 40, auto 120 yesterday\" just works, typed or spoken"),
-                Benefit(icon: "lock.fill", title: "Private expenses and vault",
+                Benefit(icon: "doc.text.viewfinder", title: "Up to \(pro.scanPerMonth) receipt scans a month",
+                        detail: "\(pro.scanPerDay) a day, with line items and multi-page bills"),
+                Benefit(icon: "sparkles", title: "Up to \(pro.aiCreditsPerMonth) AI entries a month",
+                        detail: "\"chai 40, auto 120 yesterday\" typed or spoken, \(pro.aiPerDay) a day"),
+                Benefit(icon: "eye.slash.fill", title: "Private expenses and merchants",
                         detail: "Hidden from lists, widgets, reports and AI"),
+                Benefit(icon: "lock.fill", title: "Private vault",
+                        detail: "Its own accounts and budgets, opened only after unlock"),
                 Benefit(icon: "checkmark.seal.fill", title: "Everything in Plus",
-                        detail: "Unlimited budgets, full history, PDF reports"),
+                        detail: "Unlimited budgets, full history, PDF reports, your own AI key"),
             ]
         default:
             let plus = PlanLimits.plus
@@ -153,12 +169,12 @@ struct PlansPaywallView: View {
                         detail: "And unlimited recurring rules and bills"),
                 Benefit(icon: "clock.arrow.circlepath", title: "Full history & PDF reports",
                         detail: "Every month, not just the last three"),
-                Benefit(icon: "doc.text.viewfinder", title: "\(plus.scanPerMonth) receipt scans a month",
-                        detail: "With line items, up to \(plus.scanPerDay) a day"),
-                Benefit(icon: "sparkles", title: "\(plus.aiCreditsPerMonth) AI entries a month",
-                        detail: "Typed or spoken in plain words, up to \(plus.aiPerDay) a day"),
+                Benefit(icon: "doc.text.viewfinder", title: "Up to \(plus.scanPerMonth) receipt scans a month",
+                        detail: "With line items, \(plus.scanPerDay) a day"),
+                Benefit(icon: "sparkles", title: "Up to \(plus.aiCreditsPerMonth) AI entries a month",
+                        detail: "Typed or spoken in plain words, \(plus.aiPerDay) a day"),
                 Benefit(icon: "key.fill", title: "Use your own AI key",
-                        detail: "Unlimited with your Gemini or OpenAI key"),
+                        detail: "Never limited with your Gemini or OpenAI key"),
             ]
         }
     }
@@ -188,6 +204,9 @@ struct PlansPaywallView: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+                Text(AILimitCopy.fairUseShort)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -228,6 +247,11 @@ struct PlansPaywallView: View {
                 Spacer(minLength: Spacing.sm)
                 if let package {
                     priceStack(package)
+                } else {
+                    // Only the store's own price may be shown; never a guess.
+                    Text("Price unavailable")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(Spacing.lg)
@@ -348,6 +372,39 @@ struct PlansPaywallView: View {
             return "\(intro.localizedPrice) \(introSpan), then \(package.localizedPrice)/\(unit). \(renewal)"
         }
         return renewal
+    }
+
+    /// The full table lives in its own sheet; the plan picked there comes back here.
+    private var compareLink: some View {
+        VStack(spacing: Spacing.sm) {
+            Button {
+                Haptics.tap()
+                showingComparison = true
+            } label: {
+                HStack {
+                    Text("Compare all plans")
+                        .font(.body.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(Spacing.lg)
+                .background(
+                    RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                        .fill(Color.tulaCardSurface)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .foregroundStyle(.primary)
+
+            Text(AILimitCopy.comingSoon)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private var footer: some View {

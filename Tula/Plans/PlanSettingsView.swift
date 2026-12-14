@@ -148,7 +148,7 @@ struct PlanSettingsView: View {
                 title: "Tula Free",
                 subtitle: "Logging, bank alerts and Catch Up included",
                 progress: nil,
-                body: "Plus adds unlimited budgets, full history, PDF reports and Tula AI for receipts and entries. Pro adds 100 scans a month and private expenses.",
+                body: "Plus adds unlimited budgets, full history, PDF reports and Tula AI for receipts and entries. Pro adds up to \(PlanLimits.pro.scanPerMonth) scans a month and private expenses.",
                 cta: "Compare plans",
                 ctaIsPrimary: false,
                 ctaAction: .comparePlans
