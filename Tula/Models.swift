@@ -71,7 +71,12 @@ final class Account {
     ///                          A spending-flow view, not a true bank balance
     ///                          (since we don't track income in v1).
     var derivedBalance: Double {
-        let expenseTotal = expenses.reduce(0) { $0 + $1.amount }
+        derivedBalance(expenseTotal: expenses.reduce(0) { $0 + $1.amount })
+    }
+
+    /// The balance rule with the expense total supplied, so screens can
+    /// take it from the spending index instead of walking `expenses`.
+    func derivedBalance(expenseTotal: Double) -> Double {
         let outgoing = outgoingTransfers.reduce(0) { $0 + $1.amount }
         let incoming = incomingTransfers.reduce(0) { $0 + $1.amount }
         let adjustmentTotal = adjustments.reduce(0) { $0 + $1.delta }
@@ -94,15 +99,17 @@ final class Account {
     }
 
     /// Label that matches `displayAmount` semantics.
-    var displayLabel: String {
+    var displayLabel: String { displayLabel(forBalance: derivedBalance) }
+
+    func displayLabel(forBalance balance: Double) -> String {
         switch kind {
-        case .creditCard: return derivedBalance < 0 ? "Credit balance" : "Outstanding"
+        case .creditCard: return balance < 0 ? "Credit balance" : "Outstanding"
         case .bank:
-            return derivedBalance < 0 ? "Spent" : "Balance"
+            return balance < 0 ? "Spent" : "Balance"
         case .cash:
-            return derivedBalance < 0 ? "Spent" : "On hand"
+            return balance < 0 ? "Spent" : "On hand"
         case .wallet:
-            return derivedBalance < 0 ? "Spent" : "Balance"
+            return balance < 0 ? "Spent" : "Balance"
         }
     }
 }

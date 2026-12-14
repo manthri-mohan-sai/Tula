@@ -14,7 +14,7 @@ import Foundation
 /// on the next render. Filling a gap restores the streak as a direct
 /// consequence of correct derivation — there is deliberately no separate
 /// "repair" state to keep in sync.
-enum LoggingStreak {
+nonisolated enum LoggingStreak {
 
     /// Hard bound on the backwards walk. Also bounds the size of the
     /// day-key set built below.
@@ -24,8 +24,20 @@ enum LoggingStreak {
     ///   - expenses: any order; only `date` is read.
     ///   - noSpendDays: day keys the user explicitly closed as no-spend.
     /// - Returns: streak length in days, counting today.
+    @MainActor
     static func current(
         expenses: [Expense],
+        noSpendDays: Set<String>,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> Int {
+        current(dates: expenses.map(\.date), noSpendDays: noSpendDays, now: now, calendar: calendar)
+    }
+
+    /// Same rule over plain dates, so snapshots can compute it off the
+    /// main thread.
+    static func current(
+        dates: [Date],
         noSpendDays: Set<String>,
         now: Date = .now,
         calendar: Calendar = .current
@@ -40,8 +52,8 @@ enum LoggingStreak {
         // sorted today, but depending on that would make this silently
         // under-report if the @Query sort ever changed.
         var loggedDays: Set<String> = []
-        for expense in expenses where expense.date >= horizon {
-            loggedDays.insert(DayKey.string(from: expense.date, calendar: calendar))
+        for date in dates where date >= horizon {
+            loggedDays.insert(DayKey.string(from: date, calendar: calendar))
         }
 
         func isClosed(_ day: Date) -> Bool {

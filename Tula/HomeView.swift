@@ -62,9 +62,6 @@ struct LogConfirmationItem: Identifiable {
 struct HomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
-    /// Every expense, private ones included — totals and budgets use this.
-    @Query(sort: \Expense.date, order: .reverse) private var queriedExpenses:
-        [Expense]
     @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
     @Query private var allMerchantRules: [MerchantRule]
@@ -73,10 +70,17 @@ struct HomeView: View {
         var queriedBudgets: [Budget]
     private let privacy = PrivacySession.shared
 
+    // Home never holds the expense table: every number and list comes from
+    // `HomeSnapshot`, computed off the main thread from the spending index.
+    // Event-driven work (tips, catch-up, alerts) fetches when it runs.
+    private let index = SpendingIndex.shared
+    @State private var homeCache: (version: Int, inputs: HomeSnapshot.Inputs, snapshot: HomeSnapshot)?
+    /// The few expenses the Recent list shows, fetched by ID.
+    @State private var recentRows: [Expense] = []
+
     // Privacy-filtered views of the store: what may be itemised on Home.
     // Private expenses appear only as the "Private" line until revealed;
     // the vault never appears here.
-    private var allExpenses: [Expense] { privacy.visible(queriedExpenses) }
     private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
     private var allCategories: [Category] { privacy.visibleCategories(queriedCategories) }
     private var allRecurringRules: [RecurringRule] {
@@ -188,31 +192,78 @@ struct HomeView: View {
 
     // MARK: - Derived
 
-    private var thisMonthExpenses: [Expense] {
+    private var homeInputs: HomeSnapshot.Inputs {
         let cal = Calendar.current
-        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start
-        else { return [] }
-        return allExpenses.filter { $0.date >= monthStart }
+        let today = cal.startOfDay(for: .now)
+        let month = cal.dateInterval(of: .month, for: .now) ?? DateInterval(start: today, duration: 0)
+        var comparable: DateInterval?
+        // Last month up to the same day-of-month, so the comparison is
+        // like-for-like rather than a partial month vs a full one.
+        if let lastStart = cal.date(byAdding: .month, value: -1, to: month.start),
+           let point = cal.date(byAdding: .day, value: cal.component(.day, from: .now), to: lastStart) {
+            comparable = DateInterval(start: lastStart, end: max(lastStart, min(point, month.start)))
+        }
+        return HomeSnapshot.Inputs(
+            today: today,
+            month: month,
+            lastMonthComparable: comparable,
+            revealed: privacy.privateRevealed,
+            noSpendDays: noSpendDays
+        )
+    }
+
+    private struct HomeKey: Hashable {
+        var version: Int
+        var built: Int
+        var inputs: HomeSnapshot.Inputs
+    }
+
+    private var homeKey: HomeKey {
+        HomeKey(version: index.version, built: index.builtVersion, inputs: homeInputs)
+    }
+
+    /// Numbers for exactly this data, or nil while they're computed. Never
+    /// an older snapshot: old totals would be wrong totals.
+    private var home: HomeSnapshot? {
+        guard let homeCache, homeCache.version == index.version,
+              homeCache.inputs == homeInputs else { return nil }
+        return homeCache.snapshot
+    }
+
+    private var shownHome: HomeSnapshot { home ?? HomeSnapshot() }
+
+    private func refreshHome() async {
+        // `.task(id:)` restarts on every tab appearance; skip when current.
+        guard home == nil else { return }
+        let inputs = homeInputs
+        guard let result = await SnapshotRunner.compute({ HomeSnapshot.make(records: $0, inputs: inputs) })
+        else { return }
+        homeCache = (result.version, inputs, result.snapshot)
+    }
+
+    private func refreshRecentRows(_ ids: [UUID]) {
+        guard !ids.isEmpty else {
+            recentRows = []
+            return
+        }
+        let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { ids.contains($0.id) })
+        let fetched = (try? context.fetch(descriptor)) ?? []
+        let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        recentRows = fetched.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+    }
+
+    /// The whole table, for event-driven work only (tips, catch-up, budget
+    /// alerts). Never call from a view body.
+    private func fetchAllExpenses() -> [Expense] {
+        let descriptor = FetchDescriptor<Expense>(sortBy: [SortDescriptor(\.date, order: .reverse)])
+        return (try? context.fetch(descriptor)) ?? []
     }
 
     /// Includes private spend (spec: private counts in monthly totals), but
     /// Home never itemises it: no "Private" row, so nothing draws the eye.
-    private var totalThisMonth: Double {
-        let cal = Calendar.current
-        guard let monthStart = cal.dateInterval(of: .month, for: .now)?.start
-        else { return 0 }
-        return queriedExpenses.lazy.filter { $0.date >= monthStart }.reduce(0) { $0 + $1.amount }
-    }
+    private var totalThisMonth: Double { shownHome.totalThisMonth }
 
-    private var todaysExpenses: [Expense] {
-        let start = Calendar.current.startOfDay(for: .now)
-        return allExpenses.filter { $0.date >= start }
-    }
-
-    private var totalToday: Double {
-        let start = Calendar.current.startOfDay(for: .now)
-        return queriedExpenses.lazy.filter { $0.date >= start }.reduce(0) { $0 + $1.amount }
-    }
+    private var totalToday: Double { shownHome.totalToday }
 
     /// Drift speed multiplier — heavy spending days feel energetic (faster
     /// glow drift), quiet days feel calmer (slower drift).
@@ -240,22 +291,8 @@ struct HomeView: View {
     /// Filters out uncategorized expenses — they must not dominate the
     /// accent color, otherwise it always falls back to brand amber.
     private var topCategoryHex: String {
-        let withCategory = thisMonthExpenses.filter { $0.category != nil }
-        // Group by category ID, not colorHex — two categories can share
-        // the same color, inflating one group's total incorrectly.
-        let grouped = Dictionary(
-            grouping: withCategory,
-            by: { $0.category!.id }
-        )
-        guard
-            let top = grouped.max(by: {
-                $0.value.reduce(0) { $0 + $1.amount }
-                    < $1.value.reduce(0) { $0 + $1.amount }
-            })
-        else {
-            return ""
-        }
-        return top.value.first?.category?.colorHex ?? ""
+        guard let id = shownHome.topCategoryID else { return "" }
+        return queriedCategories.first { $0.id == id }?.colorHex ?? ""
     }
 
     /// Persisted set of insight IDs the user has dismissed. Stored as a
@@ -282,16 +319,14 @@ struct HomeView: View {
     /// Pattern tips wait for real history: the first expense at least
     /// `InsightPolicy.historyDays` ago.
     private var hasInsightHistory: Bool {
-        guard let first = allExpenses.lazy.map(\.date).min() else { return false }
+        guard let first = shownHome.firstVisibleDate else { return false }
         return InsightPolicy.hasHistory(firstExpense: first, now: .now)
     }
 
     /// Count of expenses missing a category — the Quick Log voice flow can
     /// land here when the parser can't infer the category. Surfaced as a
     /// banner above Recent so the user can triage in one tap.
-    private var reviewCount: Int {
-        allExpenses.lazy.filter { $0.category == nil }.count
-    }
+    private var reviewCount: Int { shownHome.reviewCount }
 
     /// Upcoming recurring rules due in the next 7 days. Each row pairs a
     /// Pairs each non-paused, non-yet-handled recurring rule with its next
@@ -392,15 +427,15 @@ struct HomeView: View {
         let ruleCategoryID = rule.category?.id
         let ruleAccountID = rule.account?.id
 
-        return queriedExpenses.contains { expense in
+        return shownHome.nearRecords.contains { expense in
             // Same day
             guard expense.date >= dayInterval.start,
                 expense.date < dayInterval.end
             else { return false }
             // Same category
-            guard expense.category?.id == ruleCategoryID else { return false }
+            guard expense.categoryID == ruleCategoryID else { return false }
             // Same account
-            guard expense.account?.id == ruleAccountID else { return false }
+            guard expense.accountID == ruleAccountID else { return false }
             // Rule name appears in merchant or note
             let merchantMatch = (expense.merchant ?? "")
                 .lowercased().contains(ruleName)
@@ -505,8 +540,9 @@ struct HomeView: View {
     }
 
     private func computeInsights() -> [Insight] {
+        let expenses = fetchAllExpenses()
         var all = InsightEngine.generate(
-            expenses: allExpenses,
+            expenses: privacy.visible(expenses),
             accounts: allAccounts,
             currencyCode: currencyCode,
             recurringRules: allRecurringRules,
@@ -517,7 +553,7 @@ struct HomeView: View {
         // Merge budget pacing insights. Private spend counts in budgets.
         let budgetInsights = InsightEngine.budgetPacingInsights(
             budgets: activeBudgets,
-            expenses: queriedExpenses,
+            expenses: expenses,
             currencyCode: currencyCode
         )
         all.append(contentsOf: budgetInsights)
@@ -526,34 +562,8 @@ struct HomeView: View {
         return all.sorted { $0.priority > $1.priority }
     }
 
-    /// Last month's expenses up to the same day-of-month as today, so the
-    /// comparison is like-for-like rather than a partial month vs a full one.
-    private var lastMonthSameWindow: (start: Date, expenses: [Expense])? {
-        let cal = Calendar.current
-        let dayOfMonth = cal.component(.day, from: .now)
-        guard let thisStart = cal.dateInterval(of: .month, for: .now)?.start,
-            let lastStart = cal.date(
-                byAdding: .month,
-                value: -1,
-                to: thisStart
-            ),
-            let comparablePoint = cal.date(
-                byAdding: .day,
-                value: dayOfMonth,
-                to: lastStart
-            )
-        else { return nil }
-        // Unfiltered so the comparison matches `totalThisMonth`; the
-        // category driver below filters private items out.
-        let expenses = queriedExpenses.filter {
-            $0.date >= lastStart && $0.date < min(comparablePoint, thisStart)
-        }
-        return (lastStart, expenses)
-    }
-
     private var monthOverMonthChange: Double? {
-        guard let last = lastMonthSameWindow else { return nil }
-        let lastTotal = last.expenses.reduce(0) { $0 + $1.amount }
+        let lastTotal = shownHome.lastMonthComparableTotal
         guard lastTotal > 0 else { return nil }
         return (totalThisMonth - lastTotal) / lastTotal
     }
@@ -562,19 +572,16 @@ struct HomeView: View {
     /// category that drove most of the change ("₹7K more than this time in
     /// September, mostly Food"). Nil without last-month history.
     private var heroInsight: HeroInsight? {
-        guard let last = lastMonthSameWindow else { return nil }
-        let lastTotal = last.expenses.reduce(0) { $0 + $1.amount }
-        guard lastTotal > 0 else { return nil }
+        let lastTotal = shownHome.lastMonthComparableTotal
+        guard lastTotal > 0, let window = homeCache?.inputs.lastMonthComparable else { return nil }
         return comparisonInsight(
             lastTotal: lastTotal,
-            lastExpenses: last.expenses,
-            monthName: last.start.formatted(.dateTime.month(.wide))
+            monthName: window.start.formatted(.dateTime.month(.wide))
         )
     }
 
     private func comparisonInsight(
         lastTotal: Double,
-        lastExpenses: [Expense],
         monthName: String
     ) -> HeroInsight {
         let diff = totalThisMonth - lastTotal
@@ -592,13 +599,8 @@ struct HomeView: View {
 
         // Category whose own change accounts for at least half of the total
         // change in the same direction — that's what "mostly" means.
-        func totalsByCategory(_ expenses: [Expense]) -> [UUID: Double] {
-            expenses.reduce(into: [:]) { acc, e in
-                if let id = e.category?.id { acc[id, default: 0] += e.amount }
-            }
-        }
-        let now = totalsByCategory(thisMonthExpenses)
-        let before = totalsByCategory(privacy.visible(lastExpenses))
+        let now = shownHome.monthByCategory
+        let before = shownHome.lastMonthByCategory
         let deltas = Set(now.keys).union(before.keys).map {
             ($0, (now[$0] ?? 0) - (before[$0] ?? 0))
         }
@@ -624,24 +626,17 @@ struct HomeView: View {
         )
     }
 
-    private var recentExpenses: [Expense] { Array(allExpenses.prefix(5)) }
+    /// Live rows for the snapshot's recent IDs. A row deleted a moment ago
+    /// drops out before the next snapshot lands, so it's never touched.
+    private var recentExpenses: [Expense] {
+        recentRows.filter { !$0.isDeleted && $0.modelContext != nil }
+    }
 
     /// Spend wave data: 7 trailing days ending today, oldest first. Today is
     /// always the last point — a quiet day shows as a bead on the baseline,
     /// so there is no gap to hide.
     private var last7DaysData: [(day: Date, total: Double)] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: .now)
-        return (0...6).reversed().compactMap { offset in
-            guard let day = cal.date(byAdding: .day, value: -offset, to: today)
-            else { return nil }
-            let next = cal.date(byAdding: .day, value: 1, to: day) ?? day
-            let total =
-                queriedExpenses
-                .filter { $0.date >= day && $0.date < next }
-                .reduce(0) { $0 + $1.amount }
-            return (day, total)
-        }
+        shownHome.last7Days.map { ($0.day, $0.total) }
     }
 
     private var defaultAccount: Account? {
@@ -660,20 +655,7 @@ struct HomeView: View {
     /// recognition vocabulary hints. Computing here avoids giving the bar
     /// a ModelContext dependency. Capped at 50 to leave room in the 100-
     /// phrase contextualStrings budget for accounts, categories, etc.
-    private var frequentMerchantNames: [String] {
-        var counts: [String: Int] = [:]
-        for expense in allExpenses {
-            guard
-                let merchant = expense.merchant?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                !merchant.isEmpty
-            else { continue }
-            counts[merchant, default: 0] += 1
-        }
-        return counts.sorted { $0.value > $1.value }
-            .prefix(50)
-            .map(\.key)
-    }
+    private var frequentMerchantNames: [String] { shownHome.frequentMerchants }
 
     // MARK: - Body
 
@@ -916,6 +898,11 @@ struct HomeView: View {
         }
         .navigationTitle("Tula")
         .navigationBarTitleDisplayMode(.large)
+        .task(id: homeKey) { await refreshHome() }
+        .task(id: home?.recentIDs) {
+            // Nil while a new snapshot computes: keep the rows on screen.
+            if let ids = home?.recentIDs { refreshRecentRows(ids) }
+        }
         .task(id: insightsKey) {
             // Restarts on every tab appearance; only recompute on change.
             let key = insightsKey
@@ -951,6 +938,8 @@ struct HomeView: View {
     private var scrollContent: some View {
         VStack(alignment: .leading, spacing: Spacing.xxl) {
             heroSection
+                // Until this data's snapshot lands: no stale or zero totals.
+                .redacted(reason: home == nil ? .placeholder : [])
                 // Neutral drop shadow only — the category-colored glow was
                 // mixing with the top background gradient.
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 6)
@@ -973,7 +962,7 @@ struct HomeView: View {
             }
             quickLogSection
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.05))
-            if queriedExpenses.isEmpty {
+            if index.isCurrent && index.records.isEmpty {
                 firstExpensePrompt
                     .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             }
@@ -1271,7 +1260,7 @@ struct HomeView: View {
         if totalToday > 0 {
             parts.append(
                 "today \(Currency.format(totalToday, code: currencyCode)) across "
-                    + String(inflecting: "^[\(todaysExpenses.count) transaction](inflect: true)")
+                    + String(inflecting: "^[\(shownHome.todayVisibleCount) transaction](inflect: true)")
             )
         }
         if loggingStreakDays >= 2 {
@@ -1381,13 +1370,13 @@ struct HomeView: View {
                 .contentTransition(.numericText(value: totalToday))
                 .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: totalToday)
 
-            Text("· ^[\(todaysExpenses.count) transaction](inflect: true)")
+            Text("· ^[\(shownHome.todayVisibleCount) transaction](inflect: true)")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .contentTransition(
-                    .numericText(value: Double(todaysExpenses.count))
+                    .numericText(value: Double(shownHome.todayVisibleCount))
                 )
-                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: todaysExpenses.count)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: shownHome.todayVisibleCount)
         }
     }
 
@@ -1633,7 +1622,7 @@ struct HomeView: View {
         let budgets = (try? context.fetch(budgetFetch)) ?? []
         NotificationManager.evaluateBudgetThresholds(
             budgets: budgets,
-            expenses: queriedExpenses
+            expenses: fetchAllExpenses()
         )
     }
 
@@ -2307,7 +2296,7 @@ struct HomeView: View {
     /// Consecutive days the user closed the books. Distinct from the
     /// under-budget insight, which measures spending level rather than habit.
     private var loggingStreakDays: Int {
-        LoggingStreak.current(expenses: queriedExpenses, noSpendDays: noSpendDays)
+        shownHome.loggingStreak
     }
 
     private var catchUpDismissed: Bool {
@@ -2328,7 +2317,7 @@ struct HomeView: View {
         let horizon = catchUpHorizon > 0
             ? Date(timeIntervalSince1970: catchUpHorizon) : nil
         catchUpState = CatchUpDetector.state(
-            expenses: extra.isEmpty ? queriedExpenses : queriedExpenses + extra,
+            expenses: fetchAllExpenses() + extra,
             noSpendDays: noSpendDays,
             recurringRules: allRecurringRules,
             overdueDates: overdueDates ?? cachedOverdueDates,
@@ -2389,7 +2378,7 @@ struct HomeView: View {
         evaluateBudgetAlerts()
 
         let streakAfter = LoggingStreak.current(
-            expenses: queriedExpenses + created,
+            expenses: fetchAllExpenses() + created,
             noSpendDays: noSpendDays
         )
         let undoTargets = created
@@ -2801,10 +2790,12 @@ struct HomeView: View {
                 }
             }
 
-            if recentExpenses.isEmpty {
-                emptyActivityState
-            } else {
+            if !recentExpenses.isEmpty {
                 recentList
+            } else if home?.recentIDs.isEmpty == true {
+                // Only once the snapshot says so: never "nothing yet" while
+                // the numbers are still loading.
+                emptyActivityState
             }
         }
     }

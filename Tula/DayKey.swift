@@ -7,7 +7,7 @@ import Foundation
 /// producing keys in the old zone after the user travels, which would make
 /// day-level state (no-spend markers, streaks) drift by a day. Component
 /// arithmetic re-reads the calendar every call and is allocation-free.
-enum DayKey {
+nonisolated enum DayKey {
 
     static func string(from date: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)

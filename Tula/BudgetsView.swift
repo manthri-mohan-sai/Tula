@@ -24,9 +24,8 @@ struct BudgetsView: View {
         return queriedBudgets.filter { !scope.isPrivate($0) }
     }
 
-    /// Only for the detail screen's transaction list; every total here
-    /// comes from `spend`, computed off the main thread.
-    @Query private var expenses: [Expense]
+    // Every total here comes from `spend`, computed off the main thread;
+    // the detail screen loads its own transactions.
     @Query private var planCountedBudgets: [Budget]
     @Query private var categories: [Category]
 
@@ -227,9 +226,8 @@ struct BudgetsView: View {
 
                             ForEach(section.budgets) { budget in
                                 NavigationLink {
-                                    BudgetTransactionsView(
+                                    BudgetTransactionsScreen(
                                         budget: budget,
-                                        expenses: expenses,
                                         currencyCode: currencyCode
                                     )
                                 } label: {
@@ -650,6 +648,20 @@ struct OverallBudgetCard: View {
             // repeating the split as text just added clutter. The colored bar
             // keeps the at-a-glance visual; the cards carry the detail.
         }
+    }
+}
+
+// MARK: - Budget detail loader
+
+/// Holds the expense query only while the detail screen is on the stack,
+/// so the Budgets list itself never observes the whole table.
+private struct BudgetTransactionsScreen: View {
+    let budget: Budget
+    let currencyCode: String
+    @Query private var expenses: [Expense]
+
+    var body: some View {
+        BudgetTransactionsView(budget: budget, expenses: expenses, currencyCode: currencyCode)
     }
 }
 

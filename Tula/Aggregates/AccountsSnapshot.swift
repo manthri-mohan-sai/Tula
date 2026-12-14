@@ -1,0 +1,47 @@
+//
+//  AccountsSnapshot.swift
+//  Tula
+//
+//  Expense-side figures for the Accounts screen, from the spending index
+//  off the main thread. Totals count every expense on the account (private
+//  and vault included, as `Account.derivedBalance` does); the recent rows
+//  are visible expenses only. Transfers and adjustments are few and stay on
+//  the models.
+//
+
+import Foundation
+
+nonisolated struct AccountsSnapshot: Sendable, Equatable {
+    struct Inputs: Hashable, Sendable {
+        var month: DateInterval
+        var revealed: Bool
+    }
+
+    var expenseTotal: [UUID: Double] = [:]
+    var monthSpent: [UUID: Double] = [:]
+    var lastExpenseDate: [UUID: Date] = [:]
+    /// Newest visible expenses per account.
+    var recentIDs: [UUID: [UUID]] = [:]
+
+    static let recentLimit = 4
+
+    /// `records` newest first, as the spending index keeps them.
+    static func make(records: [ExpenseRecord], inputs: Inputs) -> Self {
+        var snapshot = Self()
+        for record in records {
+            guard let accountID = record.accountID else { continue }
+            snapshot.expenseTotal[accountID, default: 0] += record.amount
+            if record.date >= inputs.month.start && record.date < inputs.month.end {
+                snapshot.monthSpent[accountID, default: 0] += record.amount
+            }
+            if snapshot.lastExpenseDate[accountID].map({ record.date > $0 }) ?? true {
+                snapshot.lastExpenseDate[accountID] = record.date
+            }
+            if !record.isHidden(revealed: inputs.revealed),
+               snapshot.recentIDs[accountID, default: []].count < recentLimit {
+                snapshot.recentIDs[accountID, default: []].append(record.id)
+            }
+        }
+        return snapshot
+    }
+}

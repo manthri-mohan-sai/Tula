@@ -27,7 +27,6 @@ struct StatsView: View {
     /// Every expense, private ones included: totals, charts and heat-maps
     /// are aggregates, so private spend counts there. Anything itemised
     /// (categories, merchants, day details) uses `rangeVisibleExpenses`.
-    @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
     @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
     @Query(sort: \Category.sortOrder) private var allCategories: [Category]
     private let privacy = PrivacySession.shared
@@ -174,10 +173,18 @@ struct StatsView: View {
         computed = (result.version, inputs, result.snapshot)
     }
 
-    /// Item lists (day details, drill-downs) still read the models, on demand.
+    /// Item lists (day details, drill-downs) read the models on demand,
+    /// fetched for just the dates they show.
+    private func fetchExpenses(from start: Date, to end: Date) -> [Expense] {
+        let descriptor = FetchDescriptor<Expense>(
+            predicate: #Predicate { $0.date >= start && $0.date < end },
+            sortBy: [SortDescriptor(\.date, order: .reverse)]
+        )
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
     private var rangeExpenses: [Expense] {
-        let range = currentRange
-        return allExpenses.filter { $0.date >= range.start && $0.date < range.end }
+        fetchExpenses(from: currentRange.start, to: currentRange.end)
     }
 
     private var rangeVisibleExpenses: [Expense] { privacy.visible(rangeExpenses) }
@@ -403,7 +410,7 @@ struct StatsView: View {
         let end = isMonthly
             ? (cal.date(byAdding: .month, value: 1, to: start) ?? start)
             : (cal.date(byAdding: .day, value: 1, to: start) ?? start)
-        let dayAll = rangeExpenses.filter { $0.date >= start && $0.date < end }
+        let dayAll = fetchExpenses(from: start, to: end)
         let dayExpenses = privacy.visible(dayAll).sorted { $0.amount > $1.amount }
         let total = dayAll.reduce(0) { $0 + $1.amount }
         let biggest = dayExpenses.first
@@ -1412,9 +1419,11 @@ struct StatsView: View {
     @ViewBuilder
     private func calendarDayDetail(for date: Date) -> some View {
         let cal = Calendar.current
-        let dayExpenses = rangeVisibleExpenses
-            .filter { cal.isDate($0.date, inSameDayAs: date) }
-            .sorted { $0.amount > $1.amount }
+        let dayStart = cal.startOfDay(for: date)
+        let dayExpenses = privacy.visible(
+            fetchExpenses(from: dayStart, to: cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart)
+        )
+        .sorted { $0.amount > $1.amount }
         let dayTotal = dayExpenses.reduce(0) { $0 + $1.amount }
 
         Divider()

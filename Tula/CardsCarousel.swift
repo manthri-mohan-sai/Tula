@@ -36,6 +36,9 @@ struct CardsCarousel: View {
     /// The currently centered card. Updated by the system as the user
     /// swipes; can also be set programmatically to scroll to a card.
     @Binding var activeID: UUID?
+    /// Balances from the Accounts snapshot; a missing entry falls back to
+    /// the model's own (slower) computation.
+    var balances: [UUID: Double] = [:]
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -83,7 +86,8 @@ struct CardsCarousel: View {
                 ForEach(accounts, id: \.id) { account in
                     AccountCardView(
                         account: account,
-                        isActive: account.id == (activeID ?? accounts.first?.id)
+                        isActive: account.id == (activeID ?? accounts.first?.id),
+                        balance: balances[account.id]
                     )
                         // ISO width (85.6 × 54 mm) unless the screen is too
                         // narrow; margins below centre it exactly.
@@ -183,6 +187,7 @@ struct CardsCarousel: View {
 struct AccountCardView: View {
     let account: Account
     var isActive: Bool = true
+    var balance: Double? = nil
     @PrimaryCurrency private var currencyCode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -209,8 +214,9 @@ struct AccountCardView: View {
     /// Every kind shows its balance (or amount owed) here, so the hero
     /// number means the same thing on each card. Month spend lives in the
     /// panel below the carousel.
-    private var cardAmount: Double { account.displayAmount }
-    private var cardLabel: String { account.displayLabel }
+    private var resolvedBalance: Double { balance ?? account.derivedBalance }
+    private var cardAmount: Double { abs(resolvedBalance) }
+    private var cardLabel: String { account.displayLabel(forBalance: resolvedBalance) }
 
     private var limit: Double? {
         guard isCredit, let limit = account.creditLimit, limit > 0 else { return nil }
@@ -220,7 +226,7 @@ struct AccountCardView: View {
     /// Used / limit for credit cards, 0…1. Nil without a limit.
     private var utilization: Double? {
         guard let limit else { return nil }
-        return min(1, max(0, account.derivedBalance / limit))
+        return min(1, max(0, resolvedBalance / limit))
     }
 
     private var last4: String? {

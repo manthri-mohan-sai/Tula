@@ -22,6 +22,7 @@
 //
 
 import Foundation
+import os
 import Observation
 import SwiftData
 import SwiftUI
@@ -37,12 +38,17 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
     let isPrivate: Bool
     /// In a vault account: never itemised in main screens.
     let inVault: Bool
+    var note: String? = nil
 
     /// Itemised in main screens? Mirrors `PrivacySession.isHiddenFromMainViews`.
     func isHidden(revealed: Bool) -> Bool {
         inVault || (!revealed && isPrivate)
     }
 }
+
+/// Instruments › Points of Interest shows each rebuild and snapshot as an
+/// interval, so their cost can be read at any data size.
+nonisolated let aggregatesSignposter = OSSignposter(subsystem: "com.app.Tula", category: .pointsOfInterest)
 
 @MainActor
 @Observable
@@ -82,6 +88,8 @@ final class SpendingIndex {
     }
 
     private func rebuild() {
+        let signpost = aggregatesSignposter.beginInterval("Index rebuild", id: aggregatesSignposter.makeSignpostID(), "\(self.source.count) expenses")
+        defer { aggregatesSignposter.endInterval("Index rebuild", signpost) }
         let target = version
         let built = withObservationTracking {
             let scope = PrivacySession.shared.scope
@@ -94,7 +102,8 @@ final class SpendingIndex {
                     accountID: expense.account?.id,
                     merchant: expense.merchant,
                     isPrivate: scope.isPrivate(expense),
-                    inVault: expense.account?.isVault ?? false
+                    inVault: expense.account?.isVault ?? false,
+                    note: expense.note
                 )
             }
         } onChange: { [weak self] in
@@ -132,7 +141,11 @@ enum SnapshotRunner {
         guard index.isCurrent else { return nil }
         let version = index.version
         let records = index.records
-        let snapshot = await Task.detached(priority: .userInitiated) { make(records) }.value
+        let snapshot = await Task.detached(priority: .userInitiated) {
+            let signpost = aggregatesSignposter.beginInterval("Snapshot", id: aggregatesSignposter.makeSignpostID(), "\(String(describing: Snapshot.self), privacy: .public)")
+            defer { aggregatesSignposter.endInterval("Snapshot", signpost) }
+            return make(records)
+        }.value
         guard index.version == version else { return nil }
         return (version, snapshot)
     }

@@ -26,11 +26,16 @@ struct CardsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
-    @Query(sort: \Expense.date, order: .reverse) private var queriedExpenses: [Expense]
     private let privacy = PrivacySession.shared
     /// Vault accounts live only in the vault.
     private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
-    private var allExpenses: [Expense] { privacy.visible(queriedExpenses) }
+
+    // Expense figures come from `AccountsSnapshot`, computed off the main
+    // thread from the spending index; this screen never walks expenses.
+    private let index = SpendingIndex.shared
+    @State private var accountsCache: (version: Int, inputs: AccountsSnapshot.Inputs, snapshot: AccountsSnapshot)?
+    /// The panel's few recent expenses, fetched by ID.
+    @State private var panelRows: [Expense] = []
     @PrimaryCurrency private var currencyCode
 
     @Namespace private var cardNamespace
@@ -92,7 +97,7 @@ struct CardsView: View {
 
     private func lastUsedDate(for account: Account) -> Date? {
         var dates: [Date] = []
-        dates.append(contentsOf: account.expenses.map(\.date))
+        if let last = shownAccounts.lastExpenseDate[account.id] { dates.append(last) }
         dates.append(contentsOf: account.outgoingTransfers.map(\.date))
         dates.append(contentsOf: account.incomingTransfers.map(\.date))
         return dates.max()
@@ -126,6 +131,72 @@ struct CardsView: View {
         }
     }
 
+    // MARK: - Snapshot
+
+    private var accountsInputs: AccountsSnapshot.Inputs {
+        AccountsSnapshot.Inputs(
+            month: Calendar.current.dateInterval(of: .month, for: .now) ?? DateInterval(start: .now, duration: 0),
+            revealed: privacy.privateRevealed
+        )
+    }
+
+    private struct AccountsKey: Hashable {
+        var version: Int
+        var built: Int
+        var inputs: AccountsSnapshot.Inputs
+    }
+
+    private var accountsKey: AccountsKey {
+        AccountsKey(version: index.version, built: index.builtVersion, inputs: accountsInputs)
+    }
+
+    /// Figures for exactly this data, or nil while they're computed.
+    private var accountsSnapshot: AccountsSnapshot? {
+        guard let accountsCache, accountsCache.version == index.version,
+              accountsCache.inputs == accountsInputs else { return nil }
+        return accountsCache.snapshot
+    }
+
+    private var shownAccounts: AccountsSnapshot { accountsSnapshot ?? AccountsSnapshot() }
+
+    private func refreshAccounts() async {
+        // `.task(id:)` restarts on every tab appearance; skip when current.
+        guard accountsSnapshot == nil else { return }
+        let inputs = accountsInputs
+        guard let result = await SnapshotRunner.compute({ AccountsSnapshot.make(records: $0, inputs: inputs) })
+        else { return }
+        accountsCache = (result.version, inputs, result.snapshot)
+    }
+
+    private func balance(for account: Account) -> Double {
+        account.derivedBalance(expenseTotal: shownAccounts.expenseTotal[account.id] ?? 0)
+    }
+
+    private var balances: [UUID: Double] {
+        Dictionary(uniqueKeysWithValues: displayAccounts.map { ($0.id, balance(for: $0)) })
+    }
+
+    private struct PanelKey: Equatable {
+        var account: UUID?
+        var ids: [UUID]?
+    }
+
+    private var panelKey: PanelKey {
+        let id = panelAccount?.id
+        return PanelKey(account: id, ids: id.flatMap { accountsSnapshot?.recentIDs[$0] ?? (accountsSnapshot == nil ? nil : []) })
+    }
+
+    private func refreshPanelRows(_ ids: [UUID]) {
+        guard !ids.isEmpty else {
+            panelRows = []
+            return
+        }
+        let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { ids.contains($0.id) })
+        let fetched = (try? context.fetch(descriptor)) ?? []
+        let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        panelRows = fetched.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+    }
+
     // MARK: - Aggregates
 
     private var netSummary: Double {
@@ -133,16 +204,18 @@ struct CardsView: View {
         var outstanding: Double = 0
         for account in displayAccounts {
             switch account.kind {
-            case .bank, .cash, .wallet: liquid += account.derivedBalance
-            case .creditCard:           outstanding += account.derivedBalance
+            case .bank, .cash, .wallet: liquid += balance(for: account)
+            case .creditCard:           outstanding += balance(for: account)
             }
         }
         return liquid - outstanding
     }
 
+    /// The panel's rows, once fetched for this account. A row deleted a
+    /// moment ago drops out before the next snapshot lands.
     private func recentExpenses(for account: Account, limit: Int = 5) -> [Expense] {
-        Array(allExpenses
-            .filter { $0.account?.id == account.id }
+        Array(panelRows
+            .filter { !$0.isDeleted && $0.modelContext != nil && $0.account?.id == account.id }
             .prefix(limit))
     }
 
@@ -152,11 +225,9 @@ struct CardsView: View {
         let spent: Double
         let transfersOut: Double
 
-        init(account: Account, now: Date = .now) {
+        init(account: Account, spent: Double, now: Date = .now) {
             let monthStart = Calendar.current.dateInterval(of: .month, for: now)?.start ?? now
-            spent = account.expenses
-                .filter { $0.date >= monthStart }
-                .reduce(0) { $0 + $1.amount }
+            self.spent = spent
             transfersOut = account.outgoingTransfers
                 .filter { $0.date >= monthStart }
                 .reduce(0) { $0 + $1.amount }
@@ -188,7 +259,8 @@ struct CardsView: View {
                         onSettle: { id in
                             settlePanel(on: id)
                         },
-                        activeID: $activeCardID
+                        activeID: $activeCardID,
+                        balances: balances
                     )
                     .padding(.top, Spacing.sm)
 
@@ -204,6 +276,13 @@ struct CardsView: View {
                 }
             }
             .padding(.bottom, Spacing.xxxl)
+            // Until this data's snapshot lands: no stale or zero balances.
+            .redacted(reason: accountsSnapshot == nil ? .placeholder : [])
+        }
+        .task(id: accountsKey) { await refreshAccounts() }
+        .task(id: panelKey) {
+            // Nil while a new snapshot computes: keep the rows on screen.
+            if let ids = panelKey.ids { refreshPanelRows(ids) }
         }
         .background {
             ZStack {
@@ -313,10 +392,10 @@ struct CardsView: View {
                 Text("This will permanently remove \(Currency.format(expense.amount, code: currencyCode)) from \(expense.merchant ?? "this expense").")
             }
         }
-        .task {
-            // Open on the most-recently-used card. Done in .task (not
-            // .onAppear) so it runs once after the query loads.
-            if activeCardID == nil {
+        .task(id: accountsSnapshot == nil) {
+            // Open on the most-recently-used card, once the snapshot that
+            // knows each account's last expense has landed.
+            if activeCardID == nil, accountsSnapshot != nil {
                 let startID = (mostRecentlyUsedAccount ?? displayAccounts.first)?.id
                 activeCardID = startID
                 panelCardID = startID
@@ -373,7 +452,7 @@ struct CardsView: View {
     /// container.
     private func activeCardSection(for account: Account) -> some View {
         let recents = recentExpenses(for: account, limit: maxInlineTransactions)
-        let activity = MonthActivity(account: account)
+        let activity = MonthActivity(account: account, spent: shownAccounts.monthSpent[account.id] ?? 0)
 
         return VStack(spacing: 0) {
             sectionHeader(for: account)
@@ -449,7 +528,7 @@ struct CardsView: View {
         HStack(alignment: .top, spacing: Spacing.md) {
             statColumn("Spent this month", amount: activity.spent)
             if account.kind == .creditCard, let limit = account.creditLimit, limit > 0 {
-                statColumn("Available limit", amount: max(0, limit - account.derivedBalance))
+                statColumn("Available limit", amount: max(0, limit - balance(for: account)))
             } else if activity.transfersOut > 0 {
                 statColumn("Transfers out", amount: activity.transfersOut)
             }

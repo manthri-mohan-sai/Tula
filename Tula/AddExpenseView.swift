@@ -102,6 +102,11 @@ struct AddExpenseView: View {
     /// holds that merchant, so the strip doesn't offer what was just chosen.
     @State private var appliedSuggestionKey: String? = nil
     @FocusState private var merchantFocused: Bool
+    /// Recent distinct items per merchant (canonical key), newest first,
+    /// and across all merchants — suggestions for the Item field.
+    @State private var notesByMerchant: [String: [String]] = [:]
+    @State private var recentNotes: [String] = []
+    private static let notesPerMerchant = 6
 
     /// Most recent expenses snapshotted for suggestions and the
     /// time-of-day default category. Older history barely moves a
@@ -164,10 +169,16 @@ struct AddExpenseView: View {
 
     @FocusState private var amountFocused: Bool
 
-    init(existingExpense: Expense? = nil, openCameraOnAppear: Bool = false, vaultAccount: Account? = nil) {
+    /// Set by the Add sheet: shows the Expense | Transfer switch in the
+    /// title bar and hands the amount over when the user picks Transfer.
+    let onSwitchToTransfer: ((Double) -> Void)?
+
+    init(existingExpense: Expense? = nil, openCameraOnAppear: Bool = false, vaultAccount: Account? = nil,
+         presetAmount: Double = 0, onSwitchToTransfer: ((Double) -> Void)? = nil) {
         self.existingExpense = existingExpense
         self.openCameraOnAppear = openCameraOnAppear
         self.vaultAccount = vaultAccount
+        self.onSwitchToTransfer = onSwitchToTransfer
         if let e = existingExpense {
             _amount = State(initialValue: e.amount)
             _selectedCategory = State(initialValue: e.category)
@@ -198,7 +209,7 @@ struct AddExpenseView: View {
                 _receiptImage = State(initialValue: nil)
             }
         } else {
-            _amount = State(initialValue: 0)
+            _amount = State(initialValue: presetAmount)
             _selectedCategory = State(initialValue: nil)
             _selectedAccount = State(initialValue: vaultAccount)
             _accountManuallySet = State(initialValue: vaultAccount != nil)
@@ -243,8 +254,8 @@ struct AddExpenseView: View {
                     // or the typed merchant, one tap to fill merchant +
                     // category + account. The "Tula moment" — a glow-and-
                     // breathe entrance signals "I recognized this." While
-                    // the merchant field is focused the strip moves under
-                    // it (see `detailsCard`) so it stays above the keyboard.
+                    // the merchant field is focused the chips move to the
+                    // bar on top of the keyboard, so it can't cover them.
                     if !merchantFocused && !merchantSuggestions.isEmpty {
                         predictiveChipsStrip
                             .padding(.horizontal, Spacing.xl)
@@ -285,7 +296,11 @@ struct AddExpenseView: View {
                     if !isEditing, amount > 0 {
                         VStack(spacing: Spacing.md) {
                             emiButton
-                            transferButton
+                            // With the title-bar switch, Transfer is one tap
+                            // away already.
+                            if onSwitchToTransfer == nil {
+                                transferButton
+                            }
                         }
                         .padding(.horizontal, Spacing.xl)
                     }
@@ -327,9 +342,18 @@ struct AddExpenseView: View {
                     .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .principal) {
-                    Text(isEditing ? "Edit Expense" : "Expense")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                    if let onSwitchToTransfer, !isEditing {
+                        EntryModePicker(current: .expense) { _ in onSwitchToTransfer(amount) }
+                    } else {
+                        Text(isEditing ? "Edit Expense" : "Expense")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                    }
+                }
+                if showsKeyboardSuggestions {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        keyboardSuggestionBar
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -357,8 +381,14 @@ struct AddExpenseView: View {
                     PrivateAIGuard.begin()
                     aiGuardHeld = true
                 }
-                let recentHistory = loadSuggestionHistoryIfNeeded()
-                setupDefaults(recentExpenses: recentHistory)
+                setupDefaults()
+                // After the sheet's first frame: suggestions and the
+                // time-of-day category arrive a moment later instead of
+                // delaying the presentation.
+                Task { @MainActor in
+                    await Task.yield()
+                    loadSuggestionHistoryIfNeeded()
+                }
                 if openCameraOnAppear {
                     // Scan mode: open camera after the sheet finishes
                     // presenting. Don't focus the amount field — the
@@ -500,34 +530,31 @@ struct AddExpenseView: View {
     // account only when the user hasn't chosen them). The amount stays as
     // the user entered it — they've already committed to that number.
 
-    /// Snapshots recent expenses and merchant rules into the suggestion
-    /// engine, once per presentation. Returns the fetched expenses so
-    /// `setupDefaults` can reuse them instead of fetching again.
-    private func loadSuggestionHistoryIfNeeded() -> [Expense] {
-        guard !suggestionHistoryLoaded else { return [] }
+    /// Builds the suggestion engine and the time-of-day category default
+    /// from the spending index: value records already in memory, so opening
+    /// the form never fetches or faults the expense table. Runs once per
+    /// presentation, a turn after the sheet starts presenting.
+    private func loadSuggestionHistoryIfNeeded() {
+        guard !suggestionHistoryLoaded else { return }
         suggestionHistoryLoaded = true
 
-        var descriptor = FetchDescriptor<Expense>(
-            sortBy: [SortDescriptor(\.date, order: .reverse)]
-        )
-        descriptor.fetchLimit = Self.suggestionHistoryLimit
-        let recent = (try? context.fetch(descriptor)) ?? []
-
+        let recent = SpendingIndex.shared.records.prefix(Self.suggestionHistoryLimit)
         let editingID = existingExpense?.id
+        let revealed = privacy.privateRevealed
         // Suggestions never surface private merchants outside a private form.
-        let history: [MerchantSuggestionEngine.HistoryEntry] = recent.compactMap { expense in
-            guard expense.id != editingID,
-                  isPrivateForm || !privacy.isHiddenFromMainViews(expense),
-                  let name = expense.merchant,
+        let history: [MerchantSuggestionEngine.HistoryEntry] = recent.compactMap { record in
+            guard record.id != editingID,
+                  isPrivateForm || !record.isHidden(revealed: revealed),
+                  let name = record.merchant,
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
             return MerchantSuggestionEngine.HistoryEntry(
                 merchant: name,
-                categoryID: expense.category?.id,
-                accountID: expense.account?.id,
-                amount: expense.amount,
-                date: expense.date,
-                note: expense.note
+                categoryID: record.categoryID,
+                accountID: record.accountID,
+                amount: record.amount,
+                date: record.date,
+                note: record.note
             )
         }
         let rules: [MerchantSuggestionEngine.RuleEntry] = allMerchantRules.map { rule in
@@ -540,7 +567,104 @@ struct AddExpenseView: View {
         }
         suggestionEngine = MerchantSuggestionEngine(history: history, rules: rules)
         refreshMerchantSuggestions()
-        return recent
+        indexNotes(history)
+
+        if !isEditing, selectedCategory == nil, !categoryManuallySet,
+           let category = timeBasedDefaultCategory(recent: Array(recent.prefix(200))) {
+            selectedCategory = category
+        }
+    }
+
+    private func indexNotes(_ history: [MerchantSuggestionEngine.HistoryEntry]) {
+        var byMerchant: [String: [String]] = [:]
+        var recent: [String] = []
+        for entry in history {  // newest first
+            guard let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !note.isEmpty else { continue }
+            let key = MerchantSuggestionEngine.canonicalKey(entry.merchant)
+            var notes = byMerchant[key, default: []]
+            if notes.count < Self.notesPerMerchant,
+               !notes.contains(where: { $0.caseInsensitiveCompare(note) == .orderedSame }) {
+                notes.append(note)
+                byMerchant[key] = notes
+            }
+            if recent.count < Self.notesPerMerchant,
+               !recent.contains(where: { $0.caseInsensitiveCompare(note) == .orderedSame }) {
+                recent.append(note)
+            }
+        }
+        notesByMerchant = byMerchant
+        recentNotes = recent
+    }
+
+    /// Items used before with this merchant (or lately, without one),
+    /// narrowed by what's typed.
+    private var noteSuggestions: [String] {
+        let typedMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pool = typedMerchant.isEmpty
+            ? recentNotes
+            : (notesByMerchant[MerchantSuggestionEngine.canonicalKey(typedMerchant)] ?? [])
+        let typed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return pool.filter { candidate in
+            guard !typed.isEmpty else { return true }
+            return candidate.localizedCaseInsensitiveContains(typed)
+                && candidate.caseInsensitiveCompare(typed) != .orderedSame
+        }
+    }
+
+    // MARK: - Keyboard suggestion bar
+    //
+    // Suggestions for the focused field ride on top of the keyboard, the
+    // one place the keyboard can never cover, whatever the device size.
+
+    private var showsKeyboardSuggestions: Bool {
+        (merchantFocused && !merchantSuggestions.isEmpty)
+            || (noteFocused && !noteSuggestions.isEmpty)
+    }
+
+    private var keyboardSuggestionBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Spacing.sm) {
+                if merchantFocused {
+                    ForEach(merchantSuggestions) { suggestion in
+                        keyboardChip(
+                            suggestion.displayName,
+                            dot: activeCategory(withID: suggestion.categoryID).map { Color(hex: $0.colorHex) }
+                        ) {
+                            applyPredictiveSuggestion(suggestion)
+                        }
+                    }
+                } else if noteFocused {
+                    ForEach(noteSuggestions, id: \.self) { item in
+                        keyboardChip(item, dot: nil) {
+                            Haptics.tap()
+                            note = item
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .scrollDismissesKeyboard(.never)
+    }
+
+    private func keyboardChip(_ title: String, dot: Color?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let dot {
+                    Circle().fill(dot).frame(width: 7, height: 7)
+                }
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(Color.tulaBrandFallback.opacity(0.12), in: Capsule())
+            .foregroundStyle(.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(merchantFocused ? "Fills merchant, category and account" : "Fills the item")
     }
 
     /// Re-queries the engine for the current merchant text and amount.
@@ -1270,11 +1394,6 @@ struct AddExpenseView: View {
                         .autocorrectionDisabled()
                         .multilineTextAlignment(.trailing)
                         .focused($merchantFocused)
-                }
-                if merchantFocused && !merchantSuggestions.isEmpty {
-                    predictiveChipsStrip
-                        .padding(.horizontal, Spacing.lg)
-                        .padding(.bottom, Spacing.sm)
                 }
                 Divider().padding(.leading, 48)
                 detailRow(label: "Item", icon: "text.alignleft") {
@@ -2366,7 +2485,7 @@ struct AddExpenseView: View {
 
     // MARK: - Logic
 
-    private func setupDefaults(recentExpenses: [Expense]) {
+    private func setupDefaults() {
         if isEditing { return }
         if selectedAccount == nil {
             if !lastUsedAccountID.isEmpty,
@@ -2377,19 +2496,16 @@ struct AddExpenseView: View {
                 selectedAccount = activeAccounts.first
             }
         }
-        // Smart default: pre-select the most common category for this
-        // time of day based on the user's history. Only if no category
-        // was already set (e.g. from a merchant rule or receipt parse).
-        if selectedCategory == nil && !categoryManuallySet {
-            selectedCategory = timeBasedDefaultCategory(recentExpenses: recentExpenses)
-        }
+        // The time-of-day category default is applied with the suggestion
+        // history in `loadSuggestionHistoryIfNeeded`.
     }
 
     /// Returns the user's most commonly used category for the current
     /// time-of-day bucket, based on recent expense history. Returns nil
     /// if no clear pattern exists (fewer than 3 data points).
-    private func timeBasedDefaultCategory(recentExpenses: [Expense]) -> Category? {
-        let hour = Calendar.current.component(.hour, from: .now)
+    private func timeBasedDefaultCategory(recent: [ExpenseRecord]) -> Category? {
+        let calendar = Calendar.current
+        let hour = calendar.component(.hour, from: .now)
         let bucket: ClosedRange<Int>
         switch hour {
         case 5...9:   bucket = 5...9    // Morning
@@ -2398,17 +2514,17 @@ struct AddExpenseView: View {
         case 18...22: bucket = 18...22  // Evening/Dinner
         default:      return nil        // Late night — no default
         }
-        let recent = Array(recentExpenses.prefix(200))
-        let matching = recent.filter { expense in
-            let h = Calendar.current.component(.hour, from: expense.date)
-            return bucket.contains(h) && expense.category != nil
+        let matching = recent.compactMap { record -> UUID? in
+            guard let categoryID = record.categoryID,
+                  bucket.contains(calendar.component(.hour, from: record.date)) else { return nil }
+            return categoryID
         }
         guard matching.count >= 3 else { return nil }
-        let counts = Dictionary(grouping: matching, by: { $0.category!.id })
-        guard let topEntry = counts.max(by: { $0.value.count < $1.value.count }),
-              topEntry.value.count >= 2,
-              Double(topEntry.value.count) / Double(matching.count) >= 0.3 else { return nil }
-        return topEntry.value.first?.category
+        let counts = Dictionary(matching.map { ($0, 1) }, uniquingKeysWith: +)
+        guard let top = counts.max(by: { $0.value < $1.value }),
+              top.value >= 2,
+              Double(top.value) / Double(matching.count) >= 0.3 else { return nil }
+        return activeCategory(withID: top.key)
     }
 
     /// Live category prediction while the merchant is typed: merchant rule

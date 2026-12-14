@@ -34,10 +34,16 @@ struct TransferFormView: View {
 
     private var isEditing: Bool { existingTransfer != nil }
 
+    /// Set by the Add sheet: shows the Expense | Transfer switch and hands
+    /// the amount back when the user picks Expense.
+    var onSwitchToExpense: ((Double) -> Void)? = nil
+
     init(presetKind: TransferKind? = nil,
          presetFromAccount: Account? = nil,
          presetToAccount: Account? = nil,
-         presetAmount: Double = 0) {
+         presetAmount: Double = 0,
+         onSwitchToExpense: ((Double) -> Void)? = nil) {
+        self.onSwitchToExpense = onSwitchToExpense
         self.presetKind = presetKind
         self.presetFromAccount = presetFromAccount
         self.presetToAccount = presetToAccount
@@ -123,6 +129,11 @@ struct TransferFormView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                }
+                if let onSwitchToExpense, !isEditing {
+                    ToolbarItem(placement: .principal) {
+                        EntryModePicker(current: .transfer) { _ in onSwitchToExpense(amount) }
+                    }
                 }
                 if isEditing {
                     ToolbarItem(placement: .bottomBar) {

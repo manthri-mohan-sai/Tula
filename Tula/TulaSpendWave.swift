@@ -109,6 +109,12 @@ struct TulaSpendWave: View {
             .frame(height: labelHeight)
         }
         .onAppear {
+            if drawn, animated, !reduceMotion {
+                withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
+                    haloPulse = true
+                }
+                return
+            }
             guard animated, !drawn else { return }
             if reduceMotion {
                 drawn = true
@@ -119,6 +125,9 @@ struct TulaSpendWave: View {
                 }
             }
         }
+        // A repeat-forever animation keeps rendering while Home is off
+        // screen in the tab view; stop it there and resume on return.
+        .onDisappear { haloPulse = false }
     }
 
     @ViewBuilder

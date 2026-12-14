@@ -140,6 +140,9 @@ struct TulaApp: App {
                             SeedData.installIfNeeded(into: context)
                             seedDataInstalled = true
                         }
+                        #if DEBUG
+                        ScaleSeeder.runIfRequested(in: context)
+                        #endif
                         privacy.refreshScope(using: context)
                         // Heavy work runs on a background thread with its
                         // own ModelContext. RecurringEngine.generateMissing
@@ -438,7 +441,7 @@ struct RootTabView: View {
         // Keeps the off-main-thread spending index in step with the store.
         .background { SpendingIndexFeeder() }
         .sheet(item: $addExpenseMode) { mode in
-            AddExpenseView(openCameraOnAppear: mode == .scan)
+            AddEntrySheet(openCameraOnAppear: mode == .scan)
                 .presentationSizing(.page)
         }
         .sheet(item: $planSheet, onDismiss: { planSheetTick += 1 }) { sheet in
