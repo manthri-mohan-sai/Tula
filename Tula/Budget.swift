@@ -144,6 +144,18 @@ extension Budget {
         return .healthy
     }
 
+    /// When this period's budget runs out if spending continues at the
+    /// pace so far. Nil when nothing is spent yet, it's already used up,
+    /// or the money lasts the period.
+    func runOutDate(spent: Double, now: Date = .now, calendar: Calendar = .current) -> Date? {
+        let window = currentPeriodWindow(now: now, calendar: calendar)
+        let remaining = amount - spent
+        guard spent > 0, remaining > 0 else { return nil }
+        let elapsedDays = max(1, now.timeIntervalSince(window.start) / 86_400)
+        let date = now.addingTimeInterval(remaining / (spent / elapsedDays) * 86_400)
+        return date < window.end ? date : nil
+    }
+
     func pace(spent: Double, now: Date = .now) -> BudgetPace {
         let spentFrac = progress(spent: spent)
         if spentFrac > 1.0 { return .overBudget }

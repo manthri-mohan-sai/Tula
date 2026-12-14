@@ -40,7 +40,9 @@ struct BudgetsView: View {
             specs: budgets.map(\.spendSpec),
             month: month,
             lastMonth: cal.dateInterval(of: .month, for: previous) ?? month,
-            revealed: PrivacySession.shared.privateRevealed
+            revealed: PrivacySession.shared.privateRevealed,
+            today: cal.dateInterval(of: .day, for: .now),
+            week: cal.dateInterval(of: .weekOfYear, for: .now)
         )
     }
 
@@ -129,64 +131,104 @@ struct BudgetsView: View {
 
     // MARK: - Sectioning
 
-    /// Category budgets grouped by period (Monthly → Weekly → Yearly).
-    /// Overall budgets are excluded — they live only in the pinned card.
-    private var sectionedBudgets: [(period: BudgetPeriod, budgets: [Budget])] {
-        let orderedPeriods: [BudgetPeriod] = [.monthly, .weekly, .yearly]
-        return orderedPeriods.compactMap { p in
-            let items = budgets
-                .filter { $0.period == p && $0.category != nil }
-                .sorted { a, b in
-                    a.progress(spent: shownSpend.spent(a)) > b.progress(spent: shownSpend.spent(b))
+    /// Over or near their limit, worst first. Overall lives in the header.
+    private var attentionBudgets: [Budget] {
+        let spend = shownSpend
+        return allCategoryBudgets
+            .filter { $0.status(spent: spend.spent($0)) != .healthy }
+            .sorted { $0.progress(spent: spend.spent($0)) > $1.progress(spent: spend.spent($1)) }
+    }
+
+    private var onTrackBudgets: [Budget] {
+        let spend = shownSpend
+        return allCategoryBudgets
+            .filter { $0.status(spent: spend.spent($0)) == .healthy }
+            .sorted { $0.progress(spent: spend.spent($0)) > $1.progress(spent: spend.spent($1)) }
+    }
+
+    // MARK: - Attention banner
+
+    /// One line per budget in trouble, the worst two named.
+    private func attentionLine(for budget: Budget) -> String {
+        let spent = shownSpend.spent(budget)
+        if budget.status(spent: spent) == .overBudget {
+            return "\(budget.displayName) over by \(Currency.format(spent - budget.amount, code: currencyCode))"
+        }
+        if let date = budget.runOutDate(spent: spent) {
+            return "\(budget.displayName) runs out ~\(date.formatted(.dateTime.day().month(.abbreviated)))"
+        }
+        return "\(budget.displayName) near its limit"
+    }
+
+    @ViewBuilder
+    private var attentionBanner: some View {
+        let troubled = attentionBudgets
+        if troubled.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.green)
+                Text("All budgets on track")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+            }
+            .padding(14)
+            .background(Color.green.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            let anyOver = troubled.contains { $0.status(spent: shownSpend.spent($0)) == .overBudget }
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark")
+                    .font(.subheadline.weight(.heavy))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(anyOver ? Color.red : Color.orange, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("^[\(troubled.count) budget](inflect: true) \(troubled.count == 1 ? "needs" : "need") attention")
+                        .font(.subheadline.weight(.semibold))
+                    Text(troubled.prefix(2).map(attentionLine).joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
                 }
-            return items.isEmpty ? nil : (p, items)
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(
+                LinearGradient(
+                    colors: [(anyOver ? Color.red : Color.orange).opacity(0.13), Color.orange.opacity(0.08)],
+                    startPoint: .leading, endPoint: .trailing
+                ),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .accessibilityElement(children: .combine)
         }
     }
 
-    // MARK: - Budget Callout
+    // MARK: - Sections
 
-    private var budgetCallout: some View {
-        let spend = shownSpend
-        let overCount = allCategoryBudgets.filter { $0.status(spent: spend.spent($0)) == .overBudget }.count
-        let warningCount = allCategoryBudgets.filter { $0.status(spent: spend.spent($0)) == .warning }.count
-        let attentionCount = overCount + warningCount
+    private func budgetSection(_ title: String, tint: Color, budgets: [Budget]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 4)
+                .accessibilityAddTraits(.isHeader)
 
-        return Group {
-            if attentionCount > 0 {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(overCount > 0 ? .red : .orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(attentionCount) budget\(attentionCount == 1 ? "" : "s") need\(attentionCount == 1 ? "s" : "") attention")
-                            .font(.subheadline.weight(.semibold))
-                        if overCount > 0 && warningCount > 0 {
-                            Text("\(overCount) over budget · \(warningCount) near limit")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+            ForEach(budgets) { budget in
+                NavigationLink {
+                    BudgetTransactionsScreen(budget: budget, currencyCode: currencyCode)
+                } label: {
+                    BudgetCard(budget: budget,
+                               spent: shownSpend.spent(budget),
+                               currencyCode: currencyCode)
+                        .overlay(alignment: .topTrailing) {
+                            if pausedBudgetIDs.contains(budget.id) {
+                                PausedPlanBadge()
+                                    .padding(Spacing.sm)
+                            }
                         }
-                    }
-                    Spacer()
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill((overCount > 0 ? Color.red : Color.orange).opacity(0.1))
-                )
-            } else {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(.green)
-                    Text("All budgets on track")
-                        .font(.subheadline.weight(.medium))
-                    Spacer()
-                }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.green.opacity(0.1))
-                )
+                .buttonStyle(.plain)
             }
         }
     }
@@ -205,6 +247,7 @@ struct BudgetsView: View {
                     uncategorized:     uncategorizedAmount,
                     totalMonthlySpent: totalMonthlySpent,
                     spend:             shownSpend,
+                    weekStart:         Calendar.current.dateInterval(of: .weekOfYear, for: .now)?.start ?? .now,
                     categoriesByID:    Dictionary(categories.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
                     currencyCode:      currencyCode
                 ) {
@@ -212,38 +255,18 @@ struct BudgetsView: View {
                 }
 
                 // Category budgets
-                if sectionedBudgets.isEmpty {
+                if allCategoryBudgets.isEmpty {
                     categoryEmptyPrompt
                 } else {
-                    budgetCallout
+                    attentionBanner
 
-                    ForEach(sectionedBudgets, id: \.period) { section in
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(section.period.displayName)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-
-                            ForEach(section.budgets) { budget in
-                                NavigationLink {
-                                    BudgetTransactionsScreen(
-                                        budget: budget,
-                                        currencyCode: currencyCode
-                                    )
-                                } label: {
-                                    BudgetCard(budget: budget,
-                                               spent: shownSpend.spent(budget),
-                                               currencyCode: currencyCode)
-                                        .overlay(alignment: .topTrailing) {
-                                            if pausedBudgetIDs.contains(budget.id) {
-                                                PausedPlanBadge()
-                                                    .padding(Spacing.sm)
-                                            }
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                    let troubled = attentionBudgets
+                    if !troubled.isEmpty {
+                        budgetSection("Needs attention", tint: .red, budgets: troubled)
+                    }
+                    let onTrack = onTrackBudgets
+                    if !onTrack.isEmpty {
+                        budgetSection("On track", tint: .secondary, budgets: onTrack)
                     }
                 }
             }
@@ -254,7 +277,7 @@ struct BudgetsView: View {
         .background {
             VStack(spacing: 0) {
                 LinearGradient(
-                    colors: [Color.tulaBrandFallback.opacity(0.12), Color.tulaBrandFallback.opacity(0.05), Color.tulaBackground],
+                    colors: [Color.tulaBrandFallback.opacity(0.18), Color.tulaBrandFallback.opacity(0.07), Color.tulaBackground],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -362,6 +385,7 @@ struct OverallBudgetCard: View {
     let uncategorized:     Double
     let totalMonthlySpent: Double
     let spend:             BudgetSpendSnapshot
+    let weekStart:         Date
     let categoriesByID:    [UUID: Category]
     let currencyCode:      String
     let onEdit:            () -> Void
@@ -423,12 +447,14 @@ struct OverallBudgetCard: View {
     // MARK: - Body
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             headerRow
-            Divider()
-            amountRow
             if displayTotal > 0 {
+                heroRow
                 overallStatBoxes
+            } else {
+                Divider()
+                amountRow
             }
             if categoryBudgets.isEmpty {
                 Text("Add category budgets below to start allocating your spending.")
@@ -437,20 +463,163 @@ struct OverallBudgetCard: View {
             } else {
                 legendRows
             }
+            if displayTotal > 0, spend.weekTotals.count == 7 {
+                weekStrip
+            }
             if let comparison = vsLastMonth {
                 comparisonRow(comparison)
             }
         }
-        .padding(16)
+        .padding(18)
         .compositingGroup()
-        .tulaHeroSurface(cornerRadius: 16)
+        .tulaHeroSurface(cornerRadius: 22)
+        // A warm lift so the summary reads as the page's anchor.
+        .shadow(color: Color.tulaBrandFallback.opacity(0.14), radius: 18, y: 8)
+    }
+
+    // MARK: - Hero: month ring + safe to spend today
+
+    private var calendar: Calendar { .current }
+
+    private var daysInMonth: Int {
+        calendar.range(of: .day, in: .month, for: .now)?.count ?? 30
+    }
+
+    private var dayOfMonth: Int { calendar.component(.day, from: .now) }
+
+    /// Share of the month gone, counting today: where spending "should" be.
+    private var monthElapsed: Double { Double(dayOfMonth) / Double(daysInMonth) }
+
+    /// What can still go out today without falling behind: the money left
+    /// at the start of today, spread over the days left (today included),
+    /// minus what today has already spent.
+    private var safeToSpendToday: Double {
+        let spentBeforeToday = totalMonthlySpent - spend.todayTotal
+        let daysLeftIncludingToday = Double(max(1, daysInMonth - dayOfMonth + 1))
+        let allowance = (displayTotal - spentBeforeToday) / daysLeftIncludingToday
+        return max(0, allowance - spend.todayTotal)
+    }
+
+    /// Positive when spending is behind the month's pace (good).
+    private var underPaceBy: Double { displayTotal * monthElapsed - totalMonthlySpent }
+
+    private var heroColor: Color {
+        if isOverBudget { return .red }
+        if progress >= 0.75 { return .orange }
+        return Color.tulaBrandFallback
+    }
+
+    private var heroRow: some View {
+        HStack(alignment: .center, spacing: 18) {
+            monthRing
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isOverBudget ? "Over this month's budget" : "Safe to spend today")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(isOverBudget ? Color.red : Color.tulaBrandFallback)
+                Text(Currency.format(isOverBudget ? totalMonthlySpent - displayTotal : safeToSpendToday, code: currencyCode))
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                Text("\(Currency.format(max(0, displayTotal - totalMonthlySpent), code: currencyCode)) left of \(Currency.format(displayTotal, code: currencyCode))")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if !isOverBudget {
+                    pacePill
+                        .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var monthRing: some View {
+        let size: CGFloat = 108
+        let line: CGFloat = 12
+        return ZStack {
+            ActivityRingView(progress: progress, ringColor: heroColor, lineWidth: line)
+            // Where spending should be today: a tick at the month's
+            // elapsed share, so ahead/behind reads without numbers.
+            Capsule()
+                .fill(Color.primary.opacity(0.75))
+                .frame(width: 3, height: line + 6)
+                .offset(y: -(size - line) / 2)
+                .rotationEffect(.degrees(360 * monthElapsed))
+            VStack(spacing: 0) {
+                Text("\(Int((min(progress, 9.99) * 100).rounded()))%")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text("spent")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("\(Int((progress * 100).rounded())) percent spent, \(Int((monthElapsed * 100).rounded())) percent of the month gone")
+    }
+
+    @ViewBuilder
+    private var pacePill: some View {
+        let gap = underPaceBy
+        if abs(gap) >= 1 {
+            let ahead = gap > 0
+            Text("\(Currency.format(abs(gap), code: currencyCode)) \(ahead ? "under" : "over") pace")
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .foregroundStyle(ahead ? Color.green : Color.orange)
+                .background((ahead ? Color.green : Color.orange).opacity(0.14), in: Capsule())
+        }
+    }
+
+    // MARK: - Week strip
+
+    /// This week day by day: green under the daily budget, red over it,
+    /// today outlined, days to come greyed.
+    private var weekStrip: some View {
+        let dailyBudget = displayTotal / Double(daysInMonth)
+        let today = calendar.startOfDay(for: .now)
+        return HStack(spacing: 0) {
+            ForEach(0..<7, id: \.self) { offset in
+                let day = calendar.date(byAdding: .day, value: offset, to: weekStart) ?? weekStart
+                let total = spend.weekTotals[offset]
+                let isToday = day == today
+                let isFuture = day > today
+                let isOver = !isFuture && total > dailyBudget
+                VStack(spacing: 4) {
+                    Text(day, format: .dateTime.weekday(.narrow))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(day, format: .dateTime.day())
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .frame(width: 32, height: 32)
+                        .foregroundStyle(isFuture ? Color.secondary : (isToday ? Color.tulaBrandFallback : (isOver ? Color.red : Color.green)))
+                        .background(
+                            Circle().fill(isFuture ? Color(uiColor: .tertiarySystemFill)
+                                          : isToday ? Color.clear
+                                          : (isOver ? Color.red : Color.green).opacity(0.14))
+                        )
+                        .overlay(Circle().strokeBorder(Color.tulaBrandFallback, lineWidth: isToday ? 2 : 0))
+                }
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(isFuture ? "upcoming" : Currency.format(total, code: currencyCode))\(isOver ? ", over the daily budget" : "")")
+            }
+        }
     }
 
     // MARK: - Header
 
     private var headerRow: some View {
         HStack {
-            Text("Monthly Overview")
+            Text("\(Date.now.formatted(.dateTime.month(.wide))) overview")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
 
@@ -608,18 +777,8 @@ struct OverallBudgetCard: View {
     }
 
     private var legendRows: some View {
+        // Spent vs total is in the hero line above; the bar shows the split.
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Spending")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text("\(Currency.format(totalMonthlySpent, code: currencyCode)) of \(Currency.format(displayTotal, code: currencyCode))")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
             GeometryReader { geo in
                 HStack(spacing: 1.5) {
                     ForEach(spentSortedBudgets) { budget in
@@ -637,12 +796,13 @@ struct OverallBudgetCard: View {
                 // no layout recalculation per frame = no jitter.
                 .scaleEffect(x: barAnimated ? 1 : 0, anchor: .leading)
             }
-            .frame(height: 18)
+            .frame(height: 12)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color(uiColor: .tertiarySystemFill))
             )
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .accessibilityLabel("Spending split by category: \(Currency.format(totalMonthlySpent, code: currencyCode)) of \(Currency.format(displayTotal, code: currencyCode))")
             // The per-category legend grid that used to sit here was dropped:
             // the cards below already name every category and its progress, so
             // repeating the split as text just added clutter. The colored bar
@@ -718,59 +878,103 @@ struct BudgetCard: View {
 
     // MARK: - Body
 
+    /// Cards in trouble carry their status colour; healthy ones their
+    /// category's, so the list reads by colour before any number.
+    private var tint: Color {
+        status == .healthy ? iconColor : ringColor
+    }
+
+    /// The one fact that matters for a card in trouble.
+    private var badgeText: String? {
+        switch status {
+        case .overBudget:
+            return "Over \(Currency.format(-remaining, code: currencyCode))"
+        case .warning:
+            if let date = budget.runOutDate(spent: spent) {
+                return "Runs out ~\(date.formatted(.dateTime.day().month(.abbreviated)))"
+            }
+            return "Near limit"
+        case .healthy:
+            return nil
+        }
+    }
+
+    private var periodLabel: String? {
+        switch budget.period {
+        case .monthly: return nil
+        case .weekly:  return "Weekly"
+        case .yearly:  return "Yearly"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                // Left: name, percentage, spent/cap
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Image(systemName: iconKey)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(iconColor)
-                            .frame(width: 26, height: 26)
-                            .background(iconColor.opacity(0.15), in: Circle())
-                        Text(budget.displayName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
+            HStack(spacing: 10) {
+                Image(systemName: iconKey)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(tint, in: Circle())
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(budget.displayName)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let periodLabel {
+                        Text(periodLabel)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
                     }
+                }
+                Spacer(minLength: 8)
+                if let badgeText {
+                    Text(badgeText)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(ringColor, in: Capsule())
+                        .lineLimit(1)
+                }
+            }
 
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(percentText)
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
                         .foregroundStyle(ringColor)
                         .monospacedDigit()
                         .contentTransition(.numericText(value: progressValue))
                         .animation(.snappy(duration: 0.35), value: progressValue)
-
-                    Text("\(Currency.format(spent, code: currencyCode))/\(Currency.format(budget.amount, code: currencyCode))")
+                    Text("\(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode))")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-
-                Spacer()
-
-                // Right: activity ring
+                Spacer(minLength: 8)
                 budgetRing
             }
 
             footerRow
         }
-        .padding(14)
+        .padding(16)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color.tulaCardSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(LinearGradient(colors: [tint.opacity(0.10), tint.opacity(0.0)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                )
         )
-        // Problem budgets carry a soft status-colored outline so the eye can
-        // triage by color alone — no need to read every card. Healthy budgets
-        // stay clean (no stroke).
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(statusStrokeColor, lineWidth: status == .healthy ? 0 : 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(tint.opacity(status == .healthy ? 0.12 : 0.35), lineWidth: 1)
         )
+        .shadow(color: tint.opacity(0.08), radius: 10, y: 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(budget.displayName) budget: \(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode)), \(percentText) used")
-
+        .accessibilityLabel("\(budget.displayName) budget: \(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode)), \(percentText) used\(badgeText.map { ", \($0)" } ?? "")")
     }
 
     // MARK: - Ring
@@ -789,7 +993,9 @@ struct BudgetCard: View {
     /// how far over, or how much is left and for how long.
     private var footerRow: some View {
         HStack(spacing: 6) {
-            if pace == .overPace || pace == .overBudget {
+            // Cards in trouble say it in the badge; a healthy card spending
+            // ahead of pace gets the early warning here.
+            if status == .healthy && pace == .overPace {
                 Text(pace.label)
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 7)
@@ -827,14 +1033,6 @@ struct BudgetCard: View {
         case .overBudget: return .red
         case .warning:    return .orange
         case .healthy:    return .secondary
-        }
-    }
-
-    private var statusStrokeColor: Color {
-        switch status {
-        case .overBudget: return Color.red.opacity(0.45)
-        case .warning:    return Color.orange.opacity(0.40)
-        case .healthy:    return .clear
         }
     }
 

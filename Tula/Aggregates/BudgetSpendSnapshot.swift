@@ -31,6 +31,10 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
         var month: DateInterval
         var lastMonth: DateInterval
         var revealed: Bool
+        /// Today and the current week, for "safe to spend today" and the
+        /// week strip. Optional so callers that don't show them can skip.
+        var today: DateInterval? = nil
+        var week: DateInterval? = nil
     }
 
     /// What leads this month's spend, for the summary card.
@@ -43,12 +47,17 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
     var spentByBudget: [UUID: Double] = [:]
     var monthTotal: Double = 0
     var lastMonthTotal: Double = 0
+    var todayTotal: Double = 0
+    /// Spend per day of the current week, first day first.
+    var weekTotals: [Double] = []
     var top: (key: TopKey, amount: Double)?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.spentByBudget == rhs.spentByBudget
             && lhs.monthTotal == rhs.monthTotal
             && lhs.lastMonthTotal == rhs.lastMonthTotal
+            && lhs.todayTotal == rhs.todayTotal
+            && lhs.weekTotals == rhs.weekTotals
             && lhs.top?.key == rhs.top?.key
             && lhs.top?.amount == rhs.top?.amount
     }
@@ -64,7 +73,18 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
         for spec in inputs.specs {
             snapshot.spentByBudget[spec.id] = 0
         }
+        if inputs.week != nil { snapshot.weekTotals = [Double](repeating: 0, count: 7) }
         for record in records {
+            if let today = inputs.today, record.date >= today.start, record.date < today.end {
+                snapshot.todayTotal += record.amount
+            }
+            if let week = inputs.week, record.date >= week.start, record.date < week.end {
+                let calendar = Calendar.current
+                if let day = calendar.dateComponents([.day], from: week.start, to: calendar.startOfDay(for: record.date)).day,
+                   snapshot.weekTotals.indices.contains(day) {
+                    snapshot.weekTotals[day] += record.amount
+                }
+            }
             for spec in inputs.specs where spec.counts(record) {
                 snapshot.spentByBudget[spec.id, default: 0] += record.amount
             }
