@@ -35,6 +35,9 @@ struct StatsView: View {
     /// spending index (see SpendingIndex). Only used while it matches the
     /// current data and inputs; otherwise the screen shows placeholders.
     @State private var computed: (version: Int, inputs: StatsSnapshot.Inputs, snapshot: StatsSnapshot)?
+    /// The period's expenses for item lists (menus, day details), fetched
+    /// once per data version and period, never from a view body.
+    @State private var rangeCache: (version: Int, range: DateInterval, expenses: [Expense])?
     private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
     @PrimaryCurrency private var currencyCode
     @AppStorage("themePresetID") private var themePresetID: String = "saffron"
@@ -171,6 +174,10 @@ struct StatsView: View {
         let inputs = statsInputs
         guard let result = await SnapshotRunner.compute({ StatsSnapshot.make(records: $0, inputs: inputs) }) else { return }
         computed = (result.version, inputs, result.snapshot)
+        let range = DateInterval(start: currentRange.start, end: currentRange.end)
+        if rangeCache?.version != result.version || rangeCache?.range != range {
+            rangeCache = (result.version, range, fetchExpenses(from: range.start, to: range.end))
+        }
     }
 
     /// Item lists (day details, drill-downs) read the models on demand,
@@ -183,8 +190,23 @@ struct StatsView: View {
         return (try? context.fetch(descriptor)) ?? []
     }
 
+    /// Cached by `refreshStats`. Deleted rows drop out until the next
+    /// refresh replaces the list.
     private var rangeExpenses: [Expense] {
-        fetchExpenses(from: currentRange.start, to: currentRange.end)
+        guard let rangeCache, rangeCache.version == index.version,
+              rangeCache.range.start == currentRange.start,
+              rangeCache.range.end == currentRange.end else { return [] }
+        return rangeCache.expenses.filter { !$0.isDeleted && $0.modelContext != nil }
+    }
+
+    /// Expenses in [start, end): from the cached period when it covers the
+    /// span, otherwise one fetch (a day outside the period, rarely).
+    private func expenses(from start: Date, to end: Date) -> [Expense] {
+        if let rangeCache, rangeCache.version == index.version,
+           start >= rangeCache.range.start, end <= rangeCache.range.end {
+            return rangeExpenses.filter { $0.date >= start && $0.date < end }
+        }
+        return fetchExpenses(from: start, to: end)
     }
 
     private var rangeVisibleExpenses: [Expense] { privacy.visible(rangeExpenses) }
@@ -410,7 +432,7 @@ struct StatsView: View {
         let end = isMonthly
             ? (cal.date(byAdding: .month, value: 1, to: start) ?? start)
             : (cal.date(byAdding: .day, value: 1, to: start) ?? start)
-        let dayAll = fetchExpenses(from: start, to: end)
+        let dayAll = expenses(from: start, to: end)
         let dayExpenses = privacy.visible(dayAll).sorted { $0.amount > $1.amount }
         let total = dayAll.reduce(0) { $0 + $1.amount }
         let biggest = dayExpenses.first
@@ -1421,7 +1443,7 @@ struct StatsView: View {
         let cal = Calendar.current
         let dayStart = cal.startOfDay(for: date)
         let dayExpenses = privacy.visible(
-            fetchExpenses(from: dayStart, to: cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart)
+            expenses(from: dayStart, to: cal.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart)
         )
         .sorted { $0.amount > $1.amount }
         let dayTotal = dayExpenses.reduce(0) { $0 + $1.amount }
