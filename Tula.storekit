@@ -1,0 +1,115 @@
+{
+  "identifier": "79FB165D-33D4-4E72-9BA2-1FE4186A594A",
+  "nonRenewingSubscriptions": [],
+  "products": [],
+  "settings": {
+    "_developerTeamID": "9Y2LHDTP5V",
+    "_failTransactionsEnabled": false,
+    "_locale": "en_IN",
+    "_storefront": "IND",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [
+    {
+      "id": "22703134",
+      "localizations": [],
+      "name": "Tula Plans",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "139",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "2185127663",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "Max AI, review, private expenses and vault",
+              "displayName": "Tula Pro",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "tula_pro_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Pro Monthly",
+          "subscriptionGroupID": "22703134",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "1299",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "2301736876",
+          "introductoryOffer": {
+            "displayPrice": "1049",
+            "internalID": "2076970075",
+            "numberOfPeriods": 1,
+            "paymentMode": "payUpFront",
+            "subscriptionPeriod": "P1Y"
+          },
+          "localizations": [
+            {
+              "description": "Max AI, review, private expenses and vault",
+              "displayName": "Tula Pro",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "tula_pro_yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Pro Yearly",
+          "subscriptionGroupID": "22703134",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "79",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "1434203495",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "More AI scans and entries, your own AI key",
+              "displayName": "Tula Plus",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "tula_plus_monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Plus Monthly",
+          "subscriptionGroupID": "22703134",
+          "type": "RecurringSubscription"
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "699",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "2368029889",
+          "introductoryOffer": null,
+          "localizations": [
+            {
+              "description": "More AI scans and entries, your own AI key",
+              "displayName": "Tula Plus",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "tula_plus_yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Plus Yearly",
+          "subscriptionGroupID": "22703134",
+          "type": "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

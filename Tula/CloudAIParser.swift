@@ -594,7 +594,7 @@ enum CloudAIParser {
         let result = validateReceiptResult(decodeReceiptJSON(json))
         let decodeMs = Int(Date().timeIntervalSince(decodeStart) * 1000)
         let totalMs = Int(Date().timeIntervalSince(parseStart) * 1000)
-        aiLog.info("parseReceiptImage: decode+validate=\(decodeMs)ms, total=\(totalMs)ms, amount=\(result.amount, privacy: .public), merchantLen=\((result.merchant ?? "").count)")
+        aiLog.info("parseReceiptImage: decode+validate=\(decodeMs)ms, total=\(totalMs)ms, amount=\(result.amount, privacy: .private), merchantLen=\((result.merchant ?? "").count)")
         if result.amount <= 0 {
             await MainActor.run { lastParseError = "Couldn't find a total on this receipt. Please enter the amount manually." }
         }
@@ -1000,13 +1000,13 @@ enum CloudAIParser {
 
         if amount <= 0 && itemsSum > 0 {
             amount = itemsSum
-            print("☁️ [Validate] amount was 0, inferred from items sum: \(itemsSum)")
+            debugLog("☁️ [Validate] amount was 0, inferred from items sum: \(itemsSum)")
         }
 
         if !items.isEmpty && amount > 0 && itemsSum > 0 {
             let ratio = itemsSum / amount
             if ratio < 0.3 || ratio > 3.0 {
-                print("☁️ [Validate] ⚠️ Items sum (\(itemsSum)) vs amount (\(amount)) ratio \(String(format: "%.2f", ratio)) — likely misread")
+                debugLog("☁️ [Validate] ⚠️ Items sum (\(itemsSum)) vs amount (\(amount)) ratio \(String(format: "%.2f", ratio)) — likely misread")
             }
         }
 
@@ -1207,13 +1207,13 @@ enum CloudAIParser {
 
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let httpResponse = response as? HTTPURLResponse else {
-            print("☁️ [CloudAI] Request failed — no response")
+            debugLog("☁️ [CloudAI] Request failed — no response")
             return nil
         }
 
         guard httpResponse.statusCode == 200 else {
             let errorBody = String(data: data, encoding: .utf8) ?? "(no body)"
-            print("☁️ [CloudAI] HTTP \(httpResponse.statusCode): \(errorBody)")
+            debugLog("☁️ [CloudAI] HTTP \(httpResponse.statusCode): \(errorBody)")
             return nil
         }
 
@@ -1240,7 +1240,7 @@ enum CloudAIParser {
         }
 
         guard let url = URL(string: config.endpoint) else {
-            print("🖼️ [CloudAI] Invalid endpoint URL: \(config.endpoint)")
+            debugLog("🖼️ [CloudAI] Invalid endpoint URL: \(config.endpoint)")
             return nil
         }
 
@@ -1555,9 +1555,9 @@ enum CloudAIParser {
               let parts = content["parts"] as? [[String: Any]],
               let textPart = parts.first,
               let text = textPart["text"] as? String else {
-            print("☁️ [Gemini \(label)] Failed to parse response structure")
+            debugLog("☁️ [Gemini \(label)] Failed to parse response structure")
             if let raw = String(data: data, encoding: .utf8) {
-                print("☁️ [Gemini \(label)] Raw: \(raw.prefix(1000))")
+                debugLog("☁️ [Gemini \(label)] Raw: \(raw.prefix(1000))")
             }
             return nil
         }
@@ -1569,11 +1569,11 @@ enum CloudAIParser {
 
         guard let contentData = cleaned.data(using: .utf8),
               let parsed = try? JSONSerialization.jsonObject(with: contentData) as? [String: Any] else {
-            print("☁️ [Gemini \(label)] Failed to parse JSON: \(cleaned.prefix(500))")
+            debugLog("☁️ [Gemini \(label)] Failed to parse JSON: \(cleaned.prefix(500))")
             return nil
         }
 
-        print("☁️ [Gemini \(label)] Parsed result: \(cleaned.prefix(1000))")
+        debugLog("☁️ [Gemini \(label)] Parsed result: \(cleaned.prefix(1000))")
         return parsed
     }
 
@@ -1583,7 +1583,7 @@ enum CloudAIParser {
               let firstChoice = choices.first,
               let message = firstChoice["message"] as? [String: Any],
               let content = message["content"] as? String else {
-            print("☁️ [CloudAI] Failed to parse response structure")
+            debugLog("☁️ [CloudAI] Failed to parse response structure")
             return nil
         }
 
@@ -1594,7 +1594,7 @@ enum CloudAIParser {
 
         guard let contentData = cleaned.data(using: .utf8),
               let parsed = try? JSONSerialization.jsonObject(with: contentData) as? [String: Any] else {
-            print("☁️ [CloudAI] Failed to parse JSON: \(cleaned.prefix(500))")
+            debugLog("☁️ [CloudAI] Failed to parse JSON: \(cleaned.prefix(500))")
             return nil
         }
 
@@ -1774,4 +1774,12 @@ extension Data {
         }
         return "image/jpeg"
     }
+}
+
+/// Debug-only console output. Release builds print nothing: these lines can
+/// carry merchants, amounts, line items and provider error bodies.
+nonisolated func debugLog(_ message: @autoclosure () -> String) {
+    #if DEBUG
+    print(message())
+    #endif
 }

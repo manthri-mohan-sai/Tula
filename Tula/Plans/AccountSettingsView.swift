@@ -170,7 +170,7 @@ struct AccountSettingsView: View {
                     }
                     Button("Sign out", role: .destructive) { showingSignOutConfirm = true }
                 } else {
-                    SignInWithAppleButton(.signIn) { request in
+                    AppleSignInButton(label: .signIn) { request in
                         let nonce = Self.randomNonce()
                         currentNonce = nonce
                         request.requestedScopes = [.email]
@@ -178,10 +178,7 @@ struct AccountSettingsView: View {
                     } onCompletion: { result in
                         handleAppleSignIn(result)
                     }
-                    .signInWithAppleButtonStyle(.black)
-                    .frame(height: 48)
-                    .listRowInsets(EdgeInsets(top: Spacing.sm, leading: Spacing.lg,
-                                              bottom: Spacing.sm, trailing: Spacing.lg))
+                    .standaloneListRow()
                 }
             } header: {
                 Text("Sign in")

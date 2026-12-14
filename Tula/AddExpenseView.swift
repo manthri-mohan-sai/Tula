@@ -1979,7 +1979,7 @@ struct AddExpenseView: View {
         let isDirectImageMode = SmartExpenseParser.hasCloudVision
         let extraPages = receiptPages
         #if DEBUG
-        print(SmartExpenseParser.routingDiagnostics(for: .receipt) + " directImage=\(isDirectImageMode)")
+        debugLog(SmartExpenseParser.routingDiagnostics(for: .receipt) + " directImage=\(isDirectImageMode)")
         #endif
 
         Task.detached(priority: .userInitiated) {
@@ -1991,7 +1991,7 @@ struct AddExpenseView: View {
             }
             #if DEBUG
             if let gateResult {
-                print("[AIRouting] receipt gate shouldCallAI=\(gateResult.shouldCallAI) score=\(gateResult.score) reason=\(gateResult.reason) textLength=\(gateResult.rawTextLength) keywords=\(gateResult.keywordHits) money=\(gateResult.hasMoneyPattern)")
+                debugLog("[AIRouting] receipt gate shouldCallAI=\(gateResult.shouldCallAI) score=\(gateResult.score) reason=\(gateResult.reason) textLength=\(gateResult.rawTextLength) keywords=\(gateResult.keywordHits) money=\(gateResult.hasMoneyPattern)")
             }
             #endif
 

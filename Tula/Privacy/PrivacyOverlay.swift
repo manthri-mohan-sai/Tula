@@ -552,7 +552,7 @@ struct ForgotPINView: View {
                 List {
                     if services.account.isLinkedWithApple {
                         Section {
-                            SignInWithAppleButton(.continue) { request in
+                            AppleSignInButton(label: .continue) { request in
                                 let nonce = AccountSettingsView.randomNonce()
                                 currentNonce = nonce
                                 request.requestedScopes = []
@@ -560,8 +560,7 @@ struct ForgotPINView: View {
                             } onCompletion: { result in
                                 handleApple(result)
                             }
-                            .signInWithAppleButtonStyle(.black)
-                            .frame(height: 48)
+                            .standaloneListRow()
                         } footer: {
                             Text("Confirm it's you with the Apple ID linked to Tula, then choose a new PIN. Nothing is deleted.")
                         }

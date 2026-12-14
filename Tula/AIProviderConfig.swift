@@ -90,8 +90,9 @@ enum AIProvider: String, CaseIterable, Identifiable {
 // MARK: - Cloud AI Configuration
 
 /// Stores cloud AI provider settings (endpoint, key, model).
-/// Persisted to UserDefaults (App Group-aware so the share extension
-/// can also read it).
+/// Endpoint and model live in the App Group's UserDefaults; the key lives in
+/// the Keychain group shared with the share extension, on this device only,
+/// so it never lands in a plist, a device backup or a jailbroken file dump.
 struct CloudAIConfig: Codable {
     var endpoint: String
     var apiKey: String
@@ -116,30 +117,54 @@ struct CloudAIConfig: Codable {
     private static let storageKey = "cloudAIConfig"
     private static let geminiStorageKey = "geminiAIConfig"
 
-    /// Load from UserDefaults (shared App Group container).
-    static func load() -> CloudAIConfig {
+    private static var keychain: KeychainStore {
+        KeychainStore(service: "com.app.tula-native.ai-keys", accessGroup: SharedKeychain.accessGroup)
+    }
+
+    /// Settings from UserDefaults, key from the Keychain. A key saved by an
+    /// earlier build inside the UserDefaults copy is moved to the Keychain.
+    private static func read(_ storageKey: String) -> CloudAIConfig? {
         guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
               let data = defaults.data(forKey: storageKey),
-              let config = try? JSONDecoder().decode(CloudAIConfig.self, from: data) else {
-            return .default
+              var config = try? JSONDecoder().decode(CloudAIConfig.self, from: data) else { return nil }
+        if !config.apiKey.isEmpty {
+            config.write(storageKey)
+        } else {
+            config.apiKey = keychain.data(for: storageKey).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         }
         return config
     }
 
-    /// Save to UserDefaults (shared App Group container).
+    private func write(_ storageKey: String) {
+        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID) else { return }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            Self.keychain.remove(storageKey)
+        } else if !Self.keychain.set(Data(key.utf8), for: storageKey) {
+            // Never fall back to the plist: without the Keychain the key is not kept.
+            return
+        }
+        var stored = self
+        stored.apiKey = ""
+        guard let data = try? JSONEncoder().encode(stored) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    /// Load from UserDefaults (shared App Group container) and the Keychain.
+    static func load() -> CloudAIConfig {
+        read(storageKey) ?? .default
+    }
+
+    /// Save to UserDefaults (shared App Group container) and the Keychain.
     func save() {
-        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
-              let data = try? JSONEncoder().encode(self) else { return }
-        defaults.set(data, forKey: CloudAIConfig.storageKey)
+        write(CloudAIConfig.storageKey)
     }
 
     // MARK: - Gemini Persistence
 
     /// Load Gemini config from UserDefaults.
     static func loadGemini() -> CloudAIConfig {
-        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
-              let data = defaults.data(forKey: geminiStorageKey),
-              var config = try? JSONDecoder().decode(CloudAIConfig.self, from: data) else {
+        guard var config = read(geminiStorageKey) else {
             return .geminiDefault
         }
         // Self-heal: earlier builds could persist a non-model string (e.g. the
@@ -154,9 +179,7 @@ struct CloudAIConfig: Codable {
 
     /// Save as Gemini config to UserDefaults.
     func saveAsGemini() {
-        guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
-              let data = try? JSONEncoder().encode(self) else { return }
-        defaults.set(data, forKey: CloudAIConfig.geminiStorageKey)
+        write(CloudAIConfig.geminiStorageKey)
     }
 
 }
