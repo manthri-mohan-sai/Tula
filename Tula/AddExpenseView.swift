@@ -1,5 +1,7 @@
 import SwiftUI
 import SwiftData
+import PDFKit
+import UniformTypeIdentifiers
 
 /// New / edit expense form. Designed for speed:
 /// - Amount centered prominently at top
@@ -158,6 +160,19 @@ struct AddExpenseView: View {
     /// Action sheet for choosing camera vs photo library when adding a
     /// receipt. Both paths feed the same OCR pipeline.
     @State private var showingReceiptSourcePicker: Bool = false
+    /// The attached receipt came from a PDF with a text layer: AI reads its
+    /// Markdown instead of the page image (far fewer tokens), and the rules
+    /// read its lines instead of OCR.
+    @State private var receiptDocument: PDFReceiptText?
+    @State private var showingPDFImporter = false
+    @State private var showingPDFPaywall = false
+    @State private var pdfNotice: PDFNotice?
+    /// A locked PDF waiting for its password; kept apart from the alert's
+    /// state, which flips before a button's action runs.
+    @State private var lockedPDF: PDFDocument?
+    @State private var showingPDFPassword = false
+    @State private var pdfPassword = ""
+    @State private var pdfPasswordWrong = false
 
     // MARK: - Split Payment State
 
@@ -1548,7 +1563,35 @@ struct AddExpenseView: View {
         ) {
             Button("Take photo") { amountFocused = false; showingCamera = true }
             Button("Choose from library") { amountFocused = false; showingLibraryPicker = true }
+            Button(canChoosePDF ? "Choose PDF" : "Choose PDF · Plus") {
+                amountFocused = false
+                if canChoosePDF { showingPDFImporter = true } else { showingPDFPaywall = true }
+            }
             Button("Cancel", role: .cancel) { }
+        }
+        .fileImporter(isPresented: $showingPDFImporter, allowedContentTypes: [.pdf]) { result in
+            if case .success(let url) = result { openPDF(at: url) }
+        }
+        .paywallSheet(isPresented: $showingPDFPaywall, highlight: .plus)
+        .alert(pdfNotice?.title ?? "", isPresented: Binding(
+            get: { pdfNotice != nil },
+            set: { if !$0 { pdfNotice = nil } }
+        )) {
+            Button("OK", role: .cancel) { pdfNotice = nil }
+        } message: {
+            Text(pdfNotice?.message ?? "")
+        }
+        .alert("This PDF is password protected", isPresented: $showingPDFPassword) {
+            SecureField("Password", text: $pdfPassword)
+            Button("Unlock") { unlockPDF() }
+            Button("Cancel", role: .cancel) {
+                lockedPDF = nil
+                pdfPassword = ""
+            }
+        } message: {
+            Text(pdfPasswordWrong
+                 ? "That password didn't work. Try again."
+                 : "Enter its password to read the bill. It's used once to open the file and isn't saved.")
         }
         .fullScreenCover(isPresented: $showingCamera) {
             ReceiptPicker(source: .camera) { pages in
@@ -1844,10 +1887,11 @@ struct AddExpenseView: View {
 
     // MARK: Receipt pages & duplicates
 
-    private func acceptReceiptPages(_ pages: [UIImage]) {
+    private func acceptReceiptPages(_ pages: [UIImage], document: PDFReceiptText? = nil) {
         guard let combined = ReceiptPages.stitch(pages) else { return }
         Haptics.success()
         receiptImage = combined
+        receiptDocument = document
         receiptPages = pages.count > 1 ? Array(pages.prefix(ReceiptPages.maxPages)) : []
         possibleDuplicateText = nil
         receiptFingerprint = pages.first.flatMap(ReceiptFingerprint.hash)
@@ -1865,12 +1909,18 @@ struct AddExpenseView: View {
         receiptOCRInFlight = true
         let checked = Array(pages.prefix(ReceiptPages.maxPages))
         Task {
-            async let several = ReceiptCountCheck.looksLikeSeveral(checked)
+            // A PDF is one document whose text is already known: no
+            // several-receipts check on its rendered page, and no OCR.
+            async let several = document == nil ? ReceiptCountCheck.looksLikeSeveral(checked) : false
             // Free on-device read, so a purchase already logged is caught
             // before a scan is spent on it — including a second paper for
             // the same payment (GST invoice plus its card slip), which the
             // photo fingerprint can't recognise.
-            let local = await ReceiptStorage.parse(combined)
+            let local = if let document {
+                await ReceiptStorage.parse(lines: document.lines)
+            } else {
+                await ReceiptStorage.parse(combined)
+            }
             let isSeveral = await several
             // A newer photo replaced this one while the checks ran.
             guard receiptImage === combined else { return }
@@ -1891,9 +1941,72 @@ struct AddExpenseView: View {
 
     private func clearReceipt() {
         receiptImage = nil
+        receiptDocument = nil
         receiptPages = []
         receiptFingerprint = nil
         possibleDuplicateText = nil
+    }
+
+    // MARK: PDF receipts
+
+    /// Plus and Pro, like reading a receipt photo.
+    private var canChoosePDF: Bool {
+        EntitlementsStore.shared.access(.scanCloud).isGranted
+    }
+
+    private func openPDF(at url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let document = PDFDocument(data: data) else {
+            pdfNotice = PDFNotice(title: "Couldn't open this PDF",
+                                  message: "Try another file, or add a photo of the bill.")
+            return
+        }
+        guard !document.isLocked else {
+            lockedPDF = document
+            pdfPassword = ""
+            pdfPasswordWrong = false
+            showingPDFPassword = true
+            return
+        }
+        readPDF(document)
+    }
+
+    private func unlockPDF() {
+        guard let document = lockedPDF else { return }
+        let password = pdfPassword
+        pdfPassword = ""
+        if document.unlock(withPassword: password) {
+            lockedPDF = nil
+            readPDF(document)
+            return
+        }
+        pdfPasswordWrong = true
+        // The alert closes on any button; ask again once it has.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            if lockedPDF != nil { showingPDFPassword = true }
+        }
+    }
+
+    /// Same rules as sharing a PDF: statements stop here and never reach
+    /// AI; a text PDF is read as Markdown; an image-only one like a photo.
+    private func readPDF(_ document: PDFDocument) {
+        guard let first = document.page(at: 0) else { return }
+        let page = PDFDocumentReader.render(first)
+        switch PDFDocumentReader.read(document) {
+        case .scanned:
+            acceptReceiptPages([page])
+        case .text(let markdown, let lines, _):
+            if StatementDetector.looksLikeStatement(lines) {
+                pdfNotice = PDFNotice(
+                    title: "Statements aren't supported yet",
+                    message: "This looks like a bank or card statement. Statement import is on its way in a future update. For now, choose a single bill or receipt."
+                )
+                return
+            }
+            acceptReceiptPages([page], document: PDFReceiptText(markdown: markdown, lines: lines))
+        }
     }
 
     private func savedExpense(matching fingerprint: UInt64) -> Expense? {
@@ -2010,7 +2123,8 @@ struct AddExpenseView: View {
         // Sendable so the actor hop is safe.
         let contextBlock = FMContextBuilder.build(modelContext: context)
 
-        let isDirectImageMode = SmartExpenseParser.hasCloudVision
+        let document = receiptDocument
+        let isDirectImageMode = document == nil && SmartExpenseParser.hasCloudVision
         let extraPages = receiptPages
         #if DEBUG
         debugLog(SmartExpenseParser.routingDiagnostics(for: .receipt) + " directImage=\(isDirectImageMode)")
@@ -2033,7 +2147,9 @@ struct AddExpenseView: View {
             // to the AI — no OCR needed. The AI reads the image itself.
             // For Apple FM: run OCR first, then send the text to FM.
             let initialRegex: ReceiptStorage.ParseResult?
-            if isDirectImageMode {
+            if let document {
+                initialRegex = await ReceiptStorage.parse(lines: document.lines)
+            } else if isDirectImageMode {
                 initialRegex = nil
             } else {
                 initialRegex = await ReceiptStorage.parse(image)
@@ -2043,6 +2159,14 @@ struct AddExpenseView: View {
             let smartResult: ReceiptSmartParseResult? = await withTaskGroup(of: ReceiptSmartParseResult?.self) { group in
                 group.addTask {
                     guard smartIsAvailable else { return nil }
+
+                    if let document {
+                        return await SmartExpenseParser.parseReceiptDocument(
+                            document.markdown,
+                            categories: categoryEntries,
+                            contextBlock: contextBlock
+                        )
+                    }
 
                     if isDirectImageMode {
                         if let gateResult, !gateResult.shouldCallAI {
@@ -2070,7 +2194,7 @@ struct AddExpenseView: View {
                     )
                 }
                 group.addTask {
-                    let timeout: Duration = isDirectImageMode ? .seconds(30) : .seconds(6)
+                    let timeout: Duration = isDirectImageMode || document != nil ? .seconds(30) : .seconds(6)
                     try? await Task.sleep(for: timeout)
                     return nil
                 }
@@ -3018,4 +3142,15 @@ struct CategoryGridItem: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel("\(category.name) category")
     }
+}
+
+/// A receipt PDF's text layer, read on device.
+nonisolated struct PDFReceiptText: Sendable {
+    let markdown: String
+    let lines: [String]
+}
+
+struct PDFNotice: Equatable {
+    let title: String
+    let message: String
 }
