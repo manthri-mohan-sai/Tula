@@ -533,8 +533,8 @@ struct PINSetupView: View {
 
 // MARK: - Forgot PIN
 
-/// Signed in with Apple: re-authenticate to set a new PIN. Otherwise the
-/// only way back in is erasing private data.
+/// Signed in with Apple or Google: re-authenticate to set a new PIN.
+/// Otherwise the only way back in is erasing private data.
 struct ForgotPINView: View {
     @Environment(\.dismiss) private var dismiss
     private let services = AppServices.shared
@@ -555,19 +555,25 @@ struct ForgotPINView: View {
         } else {
             NavigationStack {
                 List {
-                    if services.account.isLinkedWithApple {
+                    if services.account.isLinkedWithApple || services.account.isLinkedWithGoogle {
                         Section {
-                            AppleSignInButton(label: .continue) { request in
-                                let nonce = AccountSettingsView.randomNonce()
-                                currentNonce = nonce
-                                request.requestedScopes = []
-                                request.nonce = AccountSettingsView.sha256(nonce)
-                            } onCompletion: { result in
-                                handleApple(result)
+                            if services.account.isLinkedWithApple {
+                                AppleSignInButton(label: .continue) { request in
+                                    let nonce = AccountSettingsView.randomNonce()
+                                    currentNonce = nonce
+                                    request.requestedScopes = []
+                                    request.nonce = AccountSettingsView.sha256(nonce)
+                                } onCompletion: { result in
+                                    handleApple(result)
+                                }
+                                .standaloneListRow()
                             }
-                            .standaloneListRow()
+                            if services.account.isLinkedWithGoogle, GoogleSignInFlow.isAvailable {
+                                GoogleSignInButton(title: "Continue with Google", action: verifyWithGoogle)
+                                    .standaloneListRow()
+                            }
                         } footer: {
-                            Text("Confirm it's you with the Apple ID linked to Tula, then choose a new PIN. Nothing is deleted.")
+                            Text("Confirm it's you with the login linked to Tula, then choose a new PIN. Nothing is deleted.")
                         }
                     }
                     Section {
@@ -609,24 +615,30 @@ struct ForgotPINView: View {
             }
             return
         }
-        let uidBefore = services.account.uid
         isWorking = true
         Task {
             defer { isWorking = false }
+            if await services.reauthenticateApple(idToken: idToken, rawNonce: nonce) {
+                verified = true
+            } else {
+                errorMessage = "Couldn't confirm it's you. Use the Apple ID linked to Tula and check your connection."
+            }
+        }
+    }
+
+    private func verifyWithGoogle() {
+        Task {
             do {
-                let outcome = try await services.signInWithApple(idToken: idToken, rawNonce: nonce, fullName: nil)
-                let uidAfter: String
-                switch outcome {
-                case .linked(let uid), .switchedToExisting(let uid): uidAfter = uid
-                }
-                // Only the account that is already linked may reset the PIN.
-                if let uidBefore, uidBefore == uidAfter {
+                guard let tokens = try await GoogleSignInFlow.run() else { return }
+                isWorking = true
+                defer { isWorking = false }
+                if await services.reauthenticateGoogle(idToken: tokens.idToken, accessToken: tokens.accessToken) {
                     verified = true
                 } else {
-                    errorMessage = "That Apple ID isn't the one linked to Tula."
+                    errorMessage = "Couldn't confirm it's you. Use the Google account linked to Tula and check your connection."
                 }
             } catch {
-                errorMessage = "Couldn't verify with Apple. Check your connection and try again."
+                errorMessage = error.localizedDescription
             }
         }
     }

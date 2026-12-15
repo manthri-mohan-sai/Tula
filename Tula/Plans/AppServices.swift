@@ -144,6 +144,14 @@ final class AppServices {
         try await completeSignIn(backend.signInWithGoogle(idToken: idToken, accessToken: accessToken))
     }
 
+    func reauthenticateApple(idToken: String, rawNonce: String) async -> Bool {
+        await backend.reauthenticateApple(idToken: idToken, rawNonce: rawNonce)
+    }
+
+    func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool {
+        await backend.reauthenticateGoogle(idToken: idToken, accessToken: accessToken)
+    }
+
     private func completeSignIn(_ outcome: SignInOutcome) async -> SignInOutcome {
         account = backend.accountSummary
         switch outcome {

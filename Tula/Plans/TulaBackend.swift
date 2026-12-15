@@ -69,6 +69,9 @@ protocol TulaBackend: AnyObject, Sendable {
     func signInWithApple(idToken: String, rawNonce: String,
                          fullName: PersonNameComponents?) async throws -> SignInOutcome
     func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome
+    /// Forgot Tula PIN: true only when the login re-authenticates the current, signed-in user.
+    func reauthenticateApple(idToken: String, rawNonce: String) async -> Bool
+    func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool
     func signOut() throws
     /// Monthly report email opt-in (CONTRACT.md v1.3).
     func setReportEmail(enabled: Bool) async throws
@@ -113,6 +116,8 @@ final class UnavailableTulaBackend: TulaBackend {
     func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome {
         throw BackendError.notConfigured
     }
+    func reauthenticateApple(idToken: String, rawNonce: String) async -> Bool { false }
+    func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool { false }
     func signOut() throws {}
     func setReportEmail(enabled: Bool) async throws { throw BackendError.notConfigured }
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws {
@@ -233,6 +238,25 @@ final class FirebaseTulaBackend: TulaBackend {
         guard isConfigured else { throw BackendError.notConfigured }
         return try await signIn(with: GoogleAuthProvider.credential(withIDToken: idToken,
                                                                     accessToken: accessToken))
+    }
+
+    func reauthenticateApple(idToken: String, rawNonce: String) async -> Bool {
+        await reauthenticate(with: OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: rawNonce, fullName: nil))
+    }
+
+    func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool {
+        await reauthenticate(with: GoogleAuthProvider.credential(withIDToken: idToken, accessToken: accessToken))
+    }
+
+    /// Fails with a user mismatch when the login belongs to another account.
+    private func reauthenticate(with credential: AuthCredential) async -> Bool {
+        guard isConfigured, let user = Auth.auth().currentUser, !user.isAnonymous else { return false }
+        do {
+            let result = try await user.reauthenticate(with: credential)
+            return result.user.uid == user.uid
+        } catch {
+            return false
+        }
     }
 
     /// Links the login to the current user. An anonymous user whose login already

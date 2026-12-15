@@ -177,9 +177,9 @@ struct PrivacySettingsView: View {
     }
 
     private var forgotPINNote: String {
-        AppServices.shared.account.isLinkedWithApple
-            ? "Forgot it? Confirm with your Apple ID to set a new one."
-            : "Forgot it? Without Sign in with Apple, the only way back in is erasing your private expenses and vault."
+        AppServices.shared.account.isSignedIn
+            ? "Forgot it? Confirm with the Apple or Google login linked to Tula to set a new one."
+            : "Forgot it? Without signing in with Apple or Google, the only way back in is erasing your private expenses and vault."
     }
 
     private func changeLockMode(to mode: AppLockMode) {
