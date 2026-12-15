@@ -317,6 +317,7 @@ struct TulaApp: App {
     private func runForegroundRefresh() {
         let container = sharedContainer
         Task { await MonthlyReportCenter.shared.runIfNeeded(container: container) }
+        Task { await CloudBackupCenter.shared.runIfDue(container: container) }
         Task.detached {
             let ctx = ModelContext(container)
             let upcomingRecurrings = buildUpcomingRecurrings(in: ctx)

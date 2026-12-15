@@ -6,6 +6,7 @@
 	<array>
 		<string>com.app.Tula.widgetRefresh</string>
 		<string>com.app.Tula.monthlyReport</string>
+		<string>com.app.Tula.cloudBackup</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
@@ -81,6 +82,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>processing</string>
 	</array>
 </dict>
 </plist>

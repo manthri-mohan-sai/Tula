@@ -44,6 +44,15 @@ struct BackupRestoreView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        CloudBackupView()
+                    } label: {
+                        Label("Cloud Backup", systemImage: "icloud.and.arrow.up")
+                    }
+                } footer: {
+                    Text("Encrypted daily backups only you can read. Restore on any iPhone or Android phone.")
+                }
                 exportSection
                 importSection
 

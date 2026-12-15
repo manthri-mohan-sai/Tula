@@ -56,12 +56,15 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     /// Lend & borrow ledgers: recording new money lent or borrowed. Existing
     /// ledgers stay readable and repayable on every plan.
     case lendBorrow
+    /// New cloud backups (contract v2.7). Restoring and deleting existing
+    /// ones stay open on every plan.
+    case cloudBackup
 
     /// Cheapest plan that unlocks the feature — drives upsell copy.
     var minimumPlan: PlanTier {
         switch self {
         case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud, .receiptItems, .tulaAi,
-             .lendBorrow:
+             .lendBorrow, .cloudBackup:
             return .plus
         case .aiReview, .privateExpenses, .privateVault:
             return .pro
@@ -326,8 +329,8 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
     static func defaultFeatures(for plan: PlanTier) -> Set<PlanFeature> {
         switch plan {
         case .free: return []
-        case .plus: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi]
-        case .pro: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi,
+        case .plus: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi, .cloudBackup]
+        case .pro: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi, .cloudBackup,
                            .aiReview, .privateExpenses, .privateVault]
         }
     }

@@ -48,6 +48,14 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             self.handleMonthlyReport(task as! BGAppRefreshTask)
         }
 
+        // Cloud backup: daily, on any network (contract v2.7).
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: CloudBackupCenter.backgroundTaskID,
+            using: nil
+        ) { task in
+            self.handleCloudBackup(task as! BGProcessingTask)
+        }
+
         if let shortcut = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
            let urlString = shortcut.userInfo?["url"] as? String {
             pendingShortcutURL = URL(string: urlString)
@@ -114,6 +122,18 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             await MonthlyReportCenter.shared.runIfNeeded(container: container)
             task.setTaskCompleted(success: true)
         }
+    }
+
+    private func handleCloudBackup(_ task: BGProcessingTask) {
+        let work = Task { @MainActor in
+            guard let container = RecurringConfirmationHandler.sharedContainer() else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            await CloudBackupCenter.shared.runIfDue(container: container)
+            task.setTaskCompleted(success: true)
+        }
+        task.expirationHandler = { work.cancel() }
     }
 
     // MARK: - Home Screen Quick Actions

@@ -93,7 +93,7 @@ struct EntitlementsTests {
     @Test("Plus unlocks BYOK, PDF, scans with line items and AI entry, not privacy or themes")
     func plusAccess() {
         let plus = Entitlements.local(plan: .plus, source: .store)
-        for feature in [PlanFeature.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi] {
+        for feature in [PlanFeature.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi, .cloudBackup] {
             #expect(plus.access(feature) == .granted)
         }
         #expect(plus.access(.themes) != .granted)
