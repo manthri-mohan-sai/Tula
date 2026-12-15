@@ -16,7 +16,7 @@ struct AccountDetailView: View {
     @State private var editingExpense: Expense?
     @State private var editingTransfer: Transfer?
     @State private var deletingAdjustment: BalanceAdjustment?
-    @State private var openingLedger: Debt?
+    @State private var openingLedger: LedgerSheet?
     @State private var showingUpdateBalance = false
     @State private var timelineScope: TimelineScope = .thisMonth
     @State private var timelineSort: TimelineSort = .dateNewest
@@ -203,9 +203,9 @@ struct AccountDetailView: View {
         .sheet(item: $editingExpense) { expense in
             AddExpenseView(existingExpense: expense)
         }
-        .sheet(item: $openingLedger) { debt in
+        .sheet(item: $openingLedger) { sheet in
             NavigationStack {
-                PersonLedgerView(personKey: debt.personKey)
+                PersonLedgerView(personKey: sheet.personKey)
             }
         }
         .sheet(item: $editingTransfer) { transfer in
@@ -460,7 +460,7 @@ struct AccountDetailView: View {
         case .debt(let entry):
             Button {
                 Haptics.tap()
-                openingLedger = entry.debt
+                openingLedger = entry.debt.map { LedgerSheet(personKey: $0.personKey) }
             } label: {
                 DebtEntryRow(entry: entry, showsPerson: true)
                     .padding(.horizontal, Spacing.md)
@@ -513,6 +513,13 @@ struct AccountDetailView: View {
                 .fill(Color.tulaCardSurface)
         )
     }
+}
+
+/// Sheet identity for a person's ledger, keyed by name rather than by the
+/// model so presenting it doesn't lean on the model's conformances.
+private struct LedgerSheet: Identifiable {
+    let personKey: String
+    var id: String { personKey }
 }
 
 // MARK: - Timeline Item

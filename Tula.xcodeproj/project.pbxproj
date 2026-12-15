@@ -171,6 +171,7 @@
 				"GoogleService-Info.plist",
 				MerchantRuleResolver.swift,
 				Models.swift,
+				PDFDocumentReader.swift,
 				Plans/FirebaseShared.swift,
 				Plans/KeychainStore.swift,
 				PrivacyDisplay.swift,

@@ -592,6 +592,31 @@ enum SmartExpenseParser {
         return nil
     }
 
+    /// A receipt from a PDF's text layer, as Markdown. Same routes as a
+    /// photo receipt (it counts as a scan), but text instead of an image,
+    /// so the call is a fraction of the tokens.
+    static func parseReceiptDocument(_ markdown: String,
+                                     categories: [CategoryEntry],
+                                     contextBlock: String = "") async -> ReceiptSmartParseResult? {
+        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !categories.isEmpty else { return nil }
+        for route in routes(for: .receipt) {
+            switch route {
+            case .tulaAI:
+                if let result = await CloudAIParser.parseReceiptDocument(trimmed, categories: categories, contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed)) {
+                    return result
+                }
+            case .byok(let provider):
+                if let result = await CloudAIParser.parseReceiptDocument(trimmed, categories: categories, contextBlock: contextBlock, backend: .byok(byokConfig(provider))) {
+                    return result
+                }
+            case .onDeviceModel:
+                return nil
+            }
+        }
+        return nil
+    }
+
     /// **Lightweight transcript-cleanup pass** for parallel correction
     /// during dictation pauses. Unlike `parseVoice` (which returns a full
     /// structured ParsedExpense), this just returns the corrected string —

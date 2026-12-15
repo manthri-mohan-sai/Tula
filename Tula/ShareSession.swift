@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
+import PDFKit
 import UIKit
 import Combine
 import ImageIO
@@ -63,6 +64,8 @@ final class ShareSession: ObservableObject {
     enum SharedContent {
         case image(UIImage)
         case text(String)
+        /// A PDF with a text layer, read as Markdown. `preview` is page one.
+        case pdf(preview: UIImage?, pageCount: Int)
         case empty  // share sheet opened with nothing parseable
     }
 
@@ -75,6 +78,8 @@ final class ShareSession: ObservableObject {
         case saving            // user tapped Add, write in progress
         case saved             // write succeeded — about to dismiss
         case failed(String)    // unrecoverable error with reason
+        case needsPassword(wrongAttempt: Bool) // locked PDF
+        case notice(title: String, message: String) // understood, but not supported (statements)
     }
 
     @Published var phase: Phase = .loading
@@ -109,6 +114,9 @@ final class ShareSession: ObservableObject {
     /// (signed out, or the app hasn't refreshed its App Check token).
     var cloudAIUnavailable = false
 
+    /// A locked PDF waiting for its password.
+    private var lockedPDF: PDFDocument?
+
     // MARK: - Wiring
 
     private weak var extensionContext: NSExtensionContext?
@@ -137,7 +145,9 @@ final class ShareSession: ObservableObject {
 
         let providers = items.flatMap { $0.attachments ?? [] }
 
-        if let imageProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
+        if let pdfProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) }) {
+            loadPDF(from: pdfProvider)
+        } else if let imageProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
             loadImage(from: imageProvider)
         } else if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.text.identifier) }) {
             loadText(from: textProvider)
@@ -226,6 +236,150 @@ final class ShareSession: ObservableObject {
                 }
                 self.content = .image(downscaled)
                 self.runImagePipeline(image: downscaled)
+            }
+        }
+    }
+
+    // MARK: - PDF
+
+    /// PDFs are read from their bytes: the file URL a provider hands over is
+    /// only valid inside the callback.
+    private func loadPDF(from provider: NSItemProvider) {
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.pdf.identifier) { [weak self] data, error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard error == nil, let data, let document = PDFDocument(data: data) else {
+                    self.phase = .failed("Couldn't open this PDF")
+                    return
+                }
+                if document.isLocked {
+                    self.lockedPDF = document
+                    self.phase = .needsPassword(wrongAttempt: false)
+                } else {
+                    self.processPDF(document)
+                }
+            }
+        }
+    }
+
+    /// Bank and card statements usually come password-protected. The
+    /// password only unlocks this copy in memory; it is never stored.
+    func unlockPDF(with password: String) {
+        guard let document = lockedPDF else { return }
+        if document.unlock(withPassword: password) {
+            lockedPDF = nil
+            processPDF(document)
+        } else {
+            phase = .needsPassword(wrongAttempt: true)
+        }
+    }
+
+    /// Text-layer PDFs go to AI as Markdown; image-only ones are read like
+    /// a photo of their first page. Statements stop here, before any AI.
+    private func processPDF(_ document: PDFDocument) {
+        phase = .parsing
+        parsingStatus = "Reading the PDF…"
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let read = PDFDocumentReader.read(document)
+            let preview = document.page(at: 0).map { PDFDocumentReader.render($0) }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                switch read {
+                case .scanned:
+                    guard let preview else {
+                        self.phase = .failed("Couldn't read this PDF")
+                        return
+                    }
+                    self.content = .image(preview)
+                    self.runImagePipeline(image: preview)
+                case .text(let markdown, let lines, let pageCount):
+                    if StatementDetector.looksLikeStatement(lines) {
+                        self.parsingStatus = ""
+                        self.phase = .notice(
+                            title: "Statements aren't supported yet",
+                            message: "This looks like a bank or card statement. Statement import is on its way in a future update. For now, share a single bill or receipt."
+                        )
+                        return
+                    }
+                    self.content = .pdf(preview: preview, pageCount: pageCount)
+                    self.runDocumentPipeline(markdown: markdown, lines: lines)
+                }
+            }
+        }
+    }
+
+    /// Rules read the text first (free, offline); AI reads the Markdown when
+    /// the plan allows. AI wins where it answered, rules fill the gaps.
+    private func runDocumentPipeline(markdown: String, lines: [String]) {
+        phase = .parsing
+        parsingStatus = "Reading the invoice…"
+        let aiHint = aiUnavailableHint
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let categoryEntries = await Self.loadCategoryEntries()
+            let fmContext = await Self.loadFMContext()
+            let rules = ReceiptStorage.parse(lines: lines)
+            let aiAvailable = await MainActor.run { SmartExpenseParser.isReceiptAIAvailable }
+
+            let smart: ReceiptSmartParseResult? = await withTaskGroup(of: ReceiptSmartParseResult?.self) { group in
+                group.addTask {
+                    guard aiAvailable else { return nil }
+                    return await SmartExpenseParser.parseReceiptDocument(
+                        markdown, categories: categoryEntries, contextBlock: fmContext
+                    )
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(30))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+
+            let amount = smart.flatMap { $0.amount > 0 ? $0.amount : nil } ?? rules.amount ?? 0
+            let merchantName = (smart?.merchant).flatMap { $0.isEmpty ? nil : $0 } ?? rules.merchant ?? ""
+            let date = Self.parseISODate(smart?.date, time: smart?.time) ?? rules.date ?? .now
+            let items = smart?.items ?? []
+            let noteText: String = items.isEmpty
+                ? (rules.formattedNote(currencyCode: "INR") ?? "")
+                : items.map { item in
+                    let qty = item.quantity > 1 ? " ×\(item.quantity)" : ""
+                    return "\(item.name)\(qty) ₹\(Int(item.price))"
+                }.joined(separator: " · ")
+
+            let warning: String? = await {
+                if smart == nil, aiAvailable {
+                    return await MainActor.run { CloudAIParser.lastParseError }
+                        ?? "Couldn't read this invoice with Tula AI. Check the details below."
+                }
+                if smart == nil { return rules.confidenceReason ?? aiHint }
+                return nil
+            }()
+
+            let categoryName = await Self.resolveCategoryName(merchant: merchantName, fmSuggestion: smart?.category)
+            let (categoryNames, accountEntries, matchedAccountName) = await Self.loadPickerData(
+                paymentMode: smart?.paymentMode ?? rules.paymentMode,
+                cardLast4: smart?.cardLast4 ?? rules.cardLast4
+            )
+
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.amount = AmountLimits.isAcceptable(amount) ? amount : 0
+                self.merchant = merchantName
+                self.date = date
+                self.note = noteText
+                self.items = items
+                self.discount = smart?.discount ?? 0
+                self.tax = smart?.tax ?? 0
+                self.categoryName = categoryName
+                self.usedSmartParser = smart != nil
+                self.parseWarning = warning
+                self.canRetryAIGate = false
+                self.parsingStatus = ""
+                self.availableCategories = categoryNames
+                self.availableAccounts = accountEntries
+                self.selectedAccountName = matchedAccountName
+                self.phase = .preview
             }
         }
     }
@@ -675,10 +829,14 @@ final class ShareSession: ObservableObject {
             account: account
         )
 
-        // If we have an image, compress it and attach.
-        if case .image(let image) = content,
-           let data = ReceiptStorage.compress(image) {
-            expense.receiptImageData = data
+        // If we have an image (or a PDF's first page), compress it and attach.
+        switch content {
+        case .image(let image), .pdf(preview: .some(let image), _):
+            if let data = ReceiptStorage.compress(image) {
+                expense.receiptImageData = data
+            }
+        default:
+            break
         }
 
         context.insert(expense)

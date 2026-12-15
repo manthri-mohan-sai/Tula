@@ -148,7 +148,7 @@ struct DaySummaryView: View {
 
                 if !visibleDebtEntries.isEmpty {
                     Section {
-                        ForEach(visibleDebtEntries) { entry in
+                        ForEach(visibleDebtEntries, id: \.id) { entry in
                             DebtEntryRow(entry: entry, showsPerson: true)
                         }
                     } header: {

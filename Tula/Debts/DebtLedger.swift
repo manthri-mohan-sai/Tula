@@ -211,16 +211,24 @@ enum DebtLedger {
     /// from a bank alert, or nil when none is close enough to ask about.
     static func bestOpenMatch(for payee: String, direction: DebtDirection,
                               in context: ModelContext) -> Debt? {
-        let all = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
-        let scored = all
-            .filter { $0.direction == direction && !$0.isSettled }
-            .map { debt -> (Debt, Double) in
-                let names = [debt.person] + debt.matchKeys
-                return (debt, names.map { DebtMath.matchScore(payee, $0) }.max() ?? 0)
+        let all: [Debt] = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
+        var best: Debt?
+        var bestScore = DebtMath.matchThreshold
+        for debt in all where debt.direction == direction && !debt.isSettled {
+            var score = DebtMath.matchScore(payee, debt.person)
+            for key in debt.matchKeys {
+                score = max(score, DebtMath.matchScore(payee, key))
             }
-            .filter { $0.1 >= DebtMath.matchThreshold }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.lastActivity > $1.0.lastActivity }
-        return scored.first?.0
+            guard score >= bestScore else { continue }
+            // Equal scores: the person dealt with most recently wins.
+            var isNewer = true
+            if let current = best { isNewer = debt.lastActivity > current.lastActivity }
+            if score > bestScore || isNewer {
+                best = debt
+                bestScore = score
+            }
+        }
+        return best
     }
 
     /// Whether an alert with this bank reference is already on a ledger.

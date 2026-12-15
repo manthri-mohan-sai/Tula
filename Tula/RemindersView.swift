@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import SwiftData
 
 struct RemindersView: View {
     @Environment(\.dismiss) private var dismiss

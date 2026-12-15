@@ -659,7 +659,12 @@ enum ReceiptStorage {
             }
         }
         let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+        return parse(lines: lines)
+    }
 
+    /// Rule-based extraction from lines of receipt text, however they were
+    /// read: OCR of a photo, or the text layer of a PDF invoice.
+    static func parse(lines: [String]) -> ParseResult {
         let documentType = classifyDocument(from: lines)
 
         let amount: Double?

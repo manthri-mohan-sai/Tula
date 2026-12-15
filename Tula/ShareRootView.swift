@@ -26,6 +26,10 @@ struct ShareRootView: View {
     @State private var amountText = ""
     @FocusState private var amountFocused: Bool
 
+    // Locked PDF
+    @State private var pdfPassword = ""
+    @FocusState private var passwordFocused: Bool
+
     @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 52
     @ScaledMetric(relativeTo: .largeTitle) private var savedGlyphSize: CGFloat = 64
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -92,6 +96,10 @@ struct ShareRootView: View {
             savedView
         case .failed(let reason):
             failedView(reason: reason)
+        case .needsPassword(let wrongAttempt):
+            passwordView(wrongAttempt: wrongAttempt)
+        case .notice(let title, let message):
+            noticeView(title: title, message: message)
         }
     }
 
@@ -152,6 +160,8 @@ struct ShareRootView: View {
                     }
                     secondaryCard
                     if case .image(let image) = session.content {
+                        receiptPreview(image)
+                    } else if case .pdf(.some(let image), _) = session.content {
                         receiptPreview(image)
                     }
                     Label(SensitiveDataCopy.message, systemImage: "lock.shield")
@@ -800,6 +810,83 @@ struct ShareRootView: View {
 
     // MARK: - Failed
 
+    /// Locked PDFs (most bank statements and some e-bills). The password
+    /// unlocks this copy in memory only and is never stored.
+    private func passwordView(wrongAttempt: Bool) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "lock.doc.fill")
+                .font(.largeTitle)
+                .foregroundStyle(brand)
+                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text("This PDF is locked")
+                    .font(.headline)
+                Text(wrongAttempt ? "That password didn't work. Try again." : "Enter its password to read it. Tula doesn't keep it.")
+                    .font(.subheadline)
+                    .foregroundStyle(wrongAttempt ? Color.red : Color.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+            }
+            SecureField("Password", text: $pdfPassword)
+                .textContentType(.password)
+                .submitLabel(.go)
+                .focused($passwordFocused)
+                .onSubmit(unlock)
+                .padding(12)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 32)
+            Button(action: unlock) {
+                Text("Unlock")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(onBrand)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(brand, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .disabled(pdfPassword.isEmpty)
+            .padding(.horizontal, 32)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 40)
+        .onAppear { passwordFocused = true }
+    }
+
+    private func unlock() {
+        guard !pdfPassword.isEmpty else { return }
+        let password = pdfPassword
+        pdfPassword = ""
+        session.unlockPDF(with: password)
+    }
+
+    /// Something Tula recognised but can't take yet (bank statements).
+    /// Calm, not an error: nothing went wrong.
+    private func noticeView(title: String, message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "doc.text.magnifyingglass")
+                .font(.largeTitle)
+                .foregroundStyle(brand)
+                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+            }
+            Button("Close") {
+                session.cancel()
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(brand)
+            .frame(minHeight: 44)
+            .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, 40)
+    }
+
     private func failedView(reason: String) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -862,6 +949,10 @@ struct ShareRootView: View {
         case .saving: message = "Saving"
         case .saved: message = "Logged in Tula, \(amountString)"
         case .failed(let reason): message = "Couldn't add. \(reason)"
+        case .needsPassword(let wrongAttempt):
+            message = wrongAttempt ? "Wrong password. Try again." : "This PDF is locked. Enter its password."
+        case .notice(let title, let message_):
+            message = "\(title). \(message_)"
         }
         AccessibilityNotification.Announcement(message).post()
     }

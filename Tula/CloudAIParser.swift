@@ -500,6 +500,34 @@ enum CloudAIParser {
         return validateReceiptResult(decodeReceiptJSON(json))
     }
 
+    // MARK: - PDF Receipt Parse
+
+    /// Reads a receipt from a PDF's text layer, converted to Markdown.
+    /// Tula AI gets it as a v2 `document`; the user's own key gets it through
+    /// the text receipt prompt.
+    static func parseReceiptDocument(_ markdown: String,
+                                     categories: [CategoryEntry],
+                                     contextBlock: String = "",
+                                     backend: Backend) async -> ReceiptSmartParseResult? {
+        let categories = cloudSafe(categories)
+        switch backend {
+        case .tulaAI(let includeItems):
+            await MainActor.run { lastParseError = nil }
+            let json = await callTulaAI(
+                task: .receipt,
+                system: "",
+                user: "",
+                geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema),
+                v2: v2Input(task: "receipt", text: nil, categories: categories, accounts: [], document: markdown)
+            )
+            guard let json else { return nil }
+            return validateReceiptResult(decodeReceiptJSON(json))
+        case .byok(let config):
+            return await parseReceipt(markdown, categories: categories, documentType: .generic,
+                                      contextBlock: contextBlock, backend: .byok(config))
+        }
+    }
+
     // MARK: - Image-Based Receipt Parse
 
     static func parseReceiptImage(_ imageData: Data,
@@ -860,13 +888,14 @@ enum CloudAIParser {
     /// caller's route chain falls through to BYOK / on-device parsing.
     private static func v2Input(task: String, text: String?,
                                 categories: [CategoryEntry], accounts: [AccountEntry],
-                                pages: [Data] = []) -> TulaAIV2Input {
+                                pages: [Data] = [], document: String? = nil) -> TulaAIV2Input {
         TulaAIV2Input(
             task: task,
             text: text,
             categories: categories.map(\.name),
             accounts: accounts.map { .init(name: $0.name, kind: $0.kind, last4: $0.last4Digits) },
-            pages: pages.prefix(3).map { .init(base64: $0.base64EncodedString(), mime: $0.detectMimeType()) }
+            pages: pages.prefix(3).map { .init(base64: $0.base64EncodedString(), mime: $0.detectMimeType()) },
+            document: document
         )
     }
 
@@ -904,8 +933,9 @@ enum CloudAIParser {
             aiLog.error("[TulaAI] image exceeds the 4 MB limit")
             return nil
         }
-        // `receipt` needs an image of a supported type (CONTRACT.md v1.2).
-        if task == .receipt {
+        // `receipt` needs an image of a supported type (CONTRACT.md v1.2),
+        // unless it carries a PDF's text instead (v2.5).
+        if task == .receipt, request.v2?.document == nil {
             guard let mime = request.imageMime, request.imageBase64 != nil,
                   TulaAIRequest.allowedImageMimes.contains(mime) else {
                 aiLog.error("[TulaAI] receipt requires a jpeg/png/webp/heic image")

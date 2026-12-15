@@ -15,7 +15,7 @@ struct PersonLedgerView: View {
     @State private var writingOff: Debt?
     @State private var deletingLedger: Debt?
     @State private var deletingEntry: DebtEntry?
-    @State private var remindingFor: Debt?
+    @State private var remindingFor: ReminderTarget?
     @State private var renaming = false
     @State private var newName = ""
     @State private var errorMessage: String?
@@ -52,7 +52,7 @@ struct PersonLedgerView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
-            ForEach(ordered) { debt in
+            ForEach(ordered, id: \.id) { debt in
                 ledgerSection(debt)
             }
         }
@@ -70,8 +70,8 @@ struct PersonLedgerView: View {
         .sheet(item: $form) { mode in
             DebtFormView(mode: mode)
         }
-        .sheet(item: $remindingFor) { debt in
-            DebtReminderSheet(debt: debt)
+        .sheet(item: $remindingFor) { target in
+            DebtReminderSheet(debt: target.debt)
         }
         .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
         .confirmationDialog(
@@ -205,7 +205,7 @@ struct PersonLedgerView: View {
             }
             .font(.subheadline.weight(.medium))
 
-            ForEach(entries) { entry in
+            ForEach(entries, id: \.id) { entry in
                 DebtEntryRow(entry: entry)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
@@ -222,7 +222,7 @@ struct PersonLedgerView: View {
                 Menu {
                     if !debt.isSettled {
                         Button {
-                            remindingFor = debt
+                            remindingFor = ReminderTarget(debt: debt)
                         } label: {
                             Label(debt.remindAt == nil ? "Remind me…" : "Change reminder…", systemImage: "bell")
                         }
@@ -290,6 +290,11 @@ struct PersonLedgerView: View {
             errorMessage = error.localizedDescription
         }
     }
+}
+
+private struct ReminderTarget: Identifiable {
+    let debt: Debt
+    var id: UUID { debt.id }
 }
 
 /// Sets or clears a ledger's follow-up reminder.
