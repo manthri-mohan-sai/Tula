@@ -475,11 +475,14 @@ enum CloudAIParser {
         let json: [String: Any]?
         switch resolved {
         case .tulaAI(let includeItems):
+            // Contract v2: receipt text goes as a document; the server builds the prompt.
             json = await callTulaAI(
                 task: .receipt,
                 system: systemPrompt,
                 user: rawText,
-                geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema)
+                geminiSchema: includeItems ? receiptSchema : TulaAISchema.removingItems(fromGemini: receiptSchema),
+                v2: v2Input(task: "receipt", text: nil, categories: categories, accounts: [],
+                            document: String(rawText.prefix(TulaAIV2Input.maxDocumentChars)))
             )
         case .byok(let cfg) where isGeminiConfig(cfg):
             json = await callGeminiNativeText(
