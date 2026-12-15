@@ -751,53 +751,58 @@ struct HomeView: View {
                 AddExpenseView(existingExpense: expense)
             }
             .fullScreenCover(isPresented: $showingVoiceOverlay) {
-                VoiceInputOverlay(
-                    accounts: allAccounts.filter { !$0.isArchived },
-                    categories: allCategories.filter { !$0.isArchived },
-                    merchantRules: allMerchantRules,
-                    defaultAccount: defaultAccount,
-                    currencyCode: currencyCode,
-                    topMerchants: frequentMerchantNames,
-                    onSave: { expense in
-                        ExpenseWriter.commit(
-                            built: [expense],
-                            in: context,
-                            budgets: Array(activeBudgets)
-                        )
-                        if let acct = expense.account {
-                            lastUsedAccountID = acct.id.uuidString
-                        }
-                        Haptics.success()
-                        triggerSavePulse()
-                        showToast("Expense saved · Voice")
-                    },
-                    onEdit: { expense in
-                        context.insert(expense)
-                        context.safeSave()
-                        // Slight delay so fullScreenCover dismisses before
-                        // the edit sheet appears — avoids SwiftUI sheet
-                        // conflicts.
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(0.3))
-                            editingExpense = expense
-                        }
-                    },
-                    onSaveMany: { expenses in
-                        guard !expenses.isEmpty else { return }
-                        ExpenseWriter.commit(
-                            built: expenses,
-                            in: context,
-                            budgets: Array(activeBudgets)
-                        )
-                        if let last = expenses.last?.account {
-                            lastUsedAccountID = last.id.uuidString
-                        }
-                        Haptics.success()
-                        triggerSavePulse()
-                        showToast("\(expenses.count) expenses saved · Voice")
-                    },
-                    onDismiss: {}
-                )
+                // The stack only hosts the keyboard toolbar (the amount pad's Done);
+                // its bar stays hidden.
+                NavigationStack {
+                    VoiceInputOverlay(
+                        accounts: allAccounts.filter { !$0.isArchived },
+                        categories: allCategories.filter { !$0.isArchived },
+                        merchantRules: allMerchantRules,
+                        defaultAccount: defaultAccount,
+                        currencyCode: currencyCode,
+                        topMerchants: frequentMerchantNames,
+                        onSave: { expense in
+                            ExpenseWriter.commit(
+                                built: [expense],
+                                in: context,
+                                budgets: Array(activeBudgets)
+                            )
+                            if let acct = expense.account {
+                                lastUsedAccountID = acct.id.uuidString
+                            }
+                            Haptics.success()
+                            triggerSavePulse()
+                            showToast("Expense saved · Voice")
+                        },
+                        onEdit: { expense in
+                            context.insert(expense)
+                            context.safeSave()
+                            // Slight delay so fullScreenCover dismisses before
+                            // the edit sheet appears — avoids SwiftUI sheet
+                            // conflicts.
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(0.3))
+                                editingExpense = expense
+                            }
+                        },
+                        onSaveMany: { expenses in
+                            guard !expenses.isEmpty else { return }
+                            ExpenseWriter.commit(
+                                built: expenses,
+                                in: context,
+                                budgets: Array(activeBudgets)
+                            )
+                            if let last = expenses.last?.account {
+                                lastUsedAccountID = last.id.uuidString
+                            }
+                            Haptics.success()
+                            triggerSavePulse()
+                            showToast("\(expenses.count) expenses saved · Voice")
+                        },
+                        onDismiss: {}
+                    )
+                    .toolbar(.hidden, for: .navigationBar)
+                }
             }
             .sheet(isPresented: $showingSettings) {
                 SettingsView()

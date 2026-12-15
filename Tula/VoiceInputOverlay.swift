@@ -100,6 +100,8 @@ struct VoiceInputOverlay: View {
     var body: some View {
         ZStack {
             backgroundLayer
+                .contentShape(Rectangle())
+                .onTapGesture { hideKeyboard() }
 
             VStack(spacing: 0) {
                 topBar
@@ -740,6 +742,7 @@ struct VoiceInputOverlay: View {
                 .padding(.horizontal, Spacing.lg)
                 .padding(.vertical, Spacing.xs)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 

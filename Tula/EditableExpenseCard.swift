@@ -240,10 +240,8 @@ struct EditableExpenseCard: View {
                 .accessibilityHint(draft.confidence.amount < .high ? "Low confidence, please verify" : "Double tap to edit")
                 .toolbar {
                     ToolbarItemGroup(placement: .keyboard) {
-                        if amountFocused {
-                            Spacer()
-                            Button("Done") { amountFocused = false }
-                        }
+                        Spacer()
+                        Button("Done") { amountFocused = false }
                     }
                 }
 
