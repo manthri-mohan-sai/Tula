@@ -20,6 +20,8 @@
 		47FE5BAD2FC7308C00E58C93 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAC2FC7308C00E58C93 /* WidgetKit.framework */; };
 		47FE5BAF2FC7308C00E58C93 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAE2FC7308C00E58C93 /* SwiftUI.framework */; };
 		47FE5BBE2FC7308D00E58C93 /* Tula WidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 47FE5BAA2FC7308C00E58C93 /* Tula WidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4A1C0E2D30DF110000A1B2C1 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */; };
+		4A1C0E2F30DF110000A1B2C1 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */; };
 		757D27368C792DFD90051872 /* FirebaseFunctions in Frameworks */ = {isa = PBXBuildFile; productRef = 4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */; };
 		8055142B168A68268A9D9B9F /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 50731C6E799EF2BEBCB4DCB7 /* FirebaseAuth */; };
 		9630A4FA020CD2A9DA57D865 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 594B0341DBFBEE87BB572152 /* FirebaseAppCheck */; };
@@ -310,6 +312,8 @@
 				4788593030CC2C4300CEB4FE /* FirebaseAppCheck in Frameworks */,
 				4788593930CC2C7600CEB4FE /* RevenueCatUI in Frameworks */,
 				4788593230CC2C4300CEB4FE /* FirebaseAuth in Frameworks */,
+				4A1C0E2D30DF110000A1B2C1 /* GoogleSignIn in Frameworks */,
+				4A1C0E2F30DF110000A1B2C1 /* FirebaseStorage in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -488,6 +492,8 @@
 				4788593330CC2C4300CEB4FE /* FirebaseFunctions */,
 				4788593630CC2C7600CEB4FE /* RevenueCat */,
 				4788593830CC2C7600CEB4FE /* RevenueCatUI */,
+				4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */,
+				4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */,
 			);
 			productName = Tula;
 			productReference = 47FE5AB82FC5D3B200E58C93 /* Tula.app */;
@@ -559,6 +565,7 @@
 				476D39262FF8D00000CDCF15 /* XCRemoteSwiftPackageReference "WhisperKit" */,
 				4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				4788593530CC2C7600CEB4FE /* XCRemoteSwiftPackageReference "purchases-ios-spm" */,
+				4A1C0E2B30DF110000A1B2C1 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 47FE5AB92FC5D3B200E58C93 /* Products */;
@@ -1286,6 +1293,14 @@
 				minimumVersion = 5.108.1;
 			};
 		};
+		4A1C0E2B30DF110000A1B2C1 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 9.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1313,6 +1328,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4788593530CC2C7600CEB4FE /* XCRemoteSwiftPackageReference "purchases-ios-spm" */;
 			productName = RevenueCatUI;
+		};
+		4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4A1C0E2B30DF110000A1B2C1 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+		4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseStorage;
 		};
 		4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */ = {
 			isa = XCSwiftPackageProductDependency;

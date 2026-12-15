@@ -88,7 +88,10 @@ nonisolated enum BackendError: Error, Equatable, LocalizedError, Sendable {
         case .resourceExhausted: return "Too many requests. Try again in a minute."
         case .failedPrecondition: return "This can't be done right now."
         case .notFound: return "Not found."
-        case .alreadyExists: return "Already used."
+        case .alreadyExists(let reason):
+            return reason == "credential-in-use"
+                ? "That login already has its own Tula account. Sign out and sign in with it to use that account."
+                : "Already used."
         case .invalidArgument: return "Something in the request wasn't valid."
         case .unavailable: return "Tula's servers are busy. Try again shortly."
         case .network: return "You're offline. Check your connection and try again."

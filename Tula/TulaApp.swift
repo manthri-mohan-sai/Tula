@@ -538,6 +538,7 @@ struct RootTabView: View {
         // and posts a notification that the QuickLogBar listens to —
         // starting voice capture without manual tap.
         .onOpenURL { url in
+            if GoogleSignInFlow.handle(url) { return }
             if !launchAnimationDone { launchAnimationDone = true }
             handleDeepLink(url)
         }

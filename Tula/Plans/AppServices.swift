@@ -136,8 +136,15 @@ final class AppServices {
     // MARK: Identity
 
     func signInWithApple(idToken: String, rawNonce: String,
-                         fullName: PersonNameComponents?) async throws -> AppleSignInOutcome {
-        let outcome = try await backend.signInWithApple(idToken: idToken, rawNonce: rawNonce, fullName: fullName)
+                         fullName: PersonNameComponents?) async throws -> SignInOutcome {
+        try await completeSignIn(backend.signInWithApple(idToken: idToken, rawNonce: rawNonce, fullName: fullName))
+    }
+
+    func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome {
+        try await completeSignIn(backend.signInWithGoogle(idToken: idToken, accessToken: accessToken))
+    }
+
+    private func completeSignIn(_ outcome: SignInOutcome) async -> SignInOutcome {
         account = backend.accountSummary
         switch outcome {
         case .linked(let uid), .switchedToExisting(let uid):
@@ -155,6 +162,7 @@ final class AppServices {
     /// user. Local data on this device is untouched.
     func signOut() async throws {
         try backend.signOut()
+        GoogleSignInFlow.signOut()
         await purchases.logOut()
         entitlements.reset()
         account = .signedOut

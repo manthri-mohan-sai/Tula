@@ -155,37 +155,74 @@ struct AccountSettingsView: View {
     private var signInSection: some View {
         if services.isOnlineServicesAvailable {
             Section {
-                if account.isLinkedWithApple {
-                    HStack {
-                        Image(systemName: "apple.logo")
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Signed in with Apple")
-                            if let email = account.email {
-                                Text(email)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                if account.isSignedIn {
+                    if account.isLinkedWithApple { linkedRow("Apple", systemImage: "apple.logo") }
+                    if account.isLinkedWithGoogle { linkedRow("Google", systemImage: "g.circle.fill") }
+                    if !account.isLinkedWithApple {
+                        appleButton(.continue)
+                    }
+                    if !account.isLinkedWithGoogle, GoogleSignInFlow.isAvailable {
+                        GoogleSignInButton(title: "Link Google", action: startGoogleSignIn)
+                            .standaloneListRow()
                     }
                     Button("Sign out", role: .destructive) { showingSignOutConfirm = true }
                 } else {
-                    AppleSignInButton(label: .signIn) { request in
-                        let nonce = Self.randomNonce()
-                        currentNonce = nonce
-                        request.requestedScopes = [.email]
-                        request.nonce = Self.sha256(nonce)
-                    } onCompletion: { result in
-                        handleAppleSignIn(result)
+                    appleButton(.signIn)
+                    if GoogleSignInFlow.isAvailable {
+                        GoogleSignInButton(title: "Sign in with Google", action: startGoogleSignIn)
+                            .standaloneListRow()
                     }
-                    .standaloneListRow()
                 }
             } header: {
                 Text("Sign in")
             } footer: {
-                Text(account.isLinkedWithApple
-                     ? "Your plan follows this Apple ID if you reinstall or switch iPhones."
-                     : "Optional. Keeps your plan and Tula ID if you reinstall or switch iPhones. Your expenses stay on this device.")
+                Text(account.isSignedIn
+                     ? "Your plan and backups follow this account on any iPhone or Android phone. Link both logins to reach it either way."
+                     : "Optional. Keeps your plan and Tula ID if you reinstall or switch phones, and turns on cloud backup.")
+            }
+        }
+    }
+
+    private func linkedRow(_ provider: String, systemImage: String) -> some View {
+        HStack {
+            Image(systemName: systemImage)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Signed in with \(provider)")
+                if let email = account.email {
+                    Text(email)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func appleButton(_ label: SignInWithAppleButton.Label) -> some View {
+        AppleSignInButton(label: label) { request in
+            let nonce = Self.randomNonce()
+            currentNonce = nonce
+            request.requestedScopes = [.email]
+            request.nonce = Self.sha256(nonce)
+        } onCompletion: { result in
+            handleAppleSignIn(result)
+        }
+        .standaloneListRow()
+    }
+
+    private func startGoogleSignIn() {
+        Task {
+            do {
+                guard let tokens = try await GoogleSignInFlow.run() else { return }
+                run("Signing in…") {
+                    let outcome = try await services.signInWithGoogle(idToken: tokens.idToken,
+                                                                      accessToken: tokens.accessToken)
+                    if case .switchedToExisting = outcome {
+                        infoMessage = "Signed in to your existing Tula account. Your plan from that account now applies here."
+                    }
+                }
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }

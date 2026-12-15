@@ -35,16 +35,18 @@ nonisolated struct AccountSummary: Equatable, Sendable {
     static let signedOut = AccountSummary(uid: nil, isAnonymous: true, email: nil, providerIDs: [])
 
     var isLinkedWithApple: Bool { providerIDs.contains("apple.com") }
+    var isLinkedWithGoogle: Bool { providerIDs.contains("google.com") }
+    var isSignedIn: Bool { !isAnonymous && uid != nil }
 
     /// Monthly report email needs a linked account with a verified address.
     var canReceiveReportEmail: Bool { !isAnonymous && email != nil && isEmailVerified }
 }
 
-nonisolated enum AppleSignInOutcome: Equatable, Sendable {
-    /// Credential linked to the current anonymous user; uid unchanged.
+nonisolated enum SignInOutcome: Equatable, Sendable {
+    /// Credential linked to the current user (anonymous or signed in); uid unchanged.
     case linked(uid: String)
-    /// The Apple ID already belonged to another Tula account; now signed in
-    /// to that one instead (CONTRACT.md "Identity").
+    /// The login already belonged to another Tula account; now signed in
+    /// to that one instead (CONTRACT.md "Identity"). Only from an anonymous user.
     case switchedToExisting(uid: String)
 }
 
@@ -65,7 +67,8 @@ protocol TulaBackend: AnyObject, Sendable {
     func deleteAccount() async throws
     func ai(_ request: TulaAIRequest) async throws -> TulaAIResponse
     func signInWithApple(idToken: String, rawNonce: String,
-                         fullName: PersonNameComponents?) async throws -> AppleSignInOutcome
+                         fullName: PersonNameComponents?) async throws -> SignInOutcome
+    func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome
     func signOut() throws
     /// Monthly report email opt-in (CONTRACT.md v1.3).
     func setReportEmail(enabled: Bool) async throws
@@ -104,7 +107,10 @@ final class UnavailableTulaBackend: TulaBackend {
     func deleteAccount() async throws { throw BackendError.notConfigured }
     func ai(_ request: TulaAIRequest) async throws -> TulaAIResponse { throw TulaAIError.notConfigured }
     func signInWithApple(idToken: String, rawNonce: String,
-                         fullName: PersonNameComponents?) async throws -> AppleSignInOutcome {
+                         fullName: PersonNameComponents?) async throws -> SignInOutcome {
+        throw BackendError.notConfigured
+    }
+    func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome {
         throw BackendError.notConfigured
     }
     func signOut() throws {}
@@ -216,11 +222,23 @@ final class FirebaseTulaBackend: TulaBackend {
     }
 
     func signInWithApple(idToken: String, rawNonce: String,
-                         fullName: PersonNameComponents?) async throws -> AppleSignInOutcome {
+                         fullName: PersonNameComponents?) async throws -> SignInOutcome {
         guard isConfigured else { throw BackendError.notConfigured }
-        let credential = OAuthProvider.appleCredential(withIDToken: idToken,
-                                                       rawNonce: rawNonce,
-                                                       fullName: fullName)
+        return try await signIn(with: OAuthProvider.appleCredential(withIDToken: idToken,
+                                                                    rawNonce: rawNonce,
+                                                                    fullName: fullName))
+    }
+
+    func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome {
+        guard isConfigured else { throw BackendError.notConfigured }
+        return try await signIn(with: GoogleAuthProvider.credential(withIDToken: idToken,
+                                                                    accessToken: accessToken))
+    }
+
+    /// Links the login to the current user. An anonymous user whose login already
+    /// owns a Tula account switches to that account; a signed-in user never does,
+    /// since that would silently leave the account they're in.
+    private func signIn(with credential: AuthCredential) async throws -> SignInOutcome {
         guard let user = Auth.auth().currentUser else {
             do {
                 let result = try await Auth.auth().signIn(with: credential)
@@ -234,12 +252,12 @@ final class FirebaseTulaBackend: TulaBackend {
             return .linked(uid: result.user.uid)
         } catch {
             let nsError = error as NSError
-            guard nsError.domain == AuthErrors.domain,
-                  nsError.code == AuthErrorCode.credentialAlreadyInUse.rawValue else {
-                throw Self.map(error)
-            }
-            // The Apple ID already owns a Tula account: switch to it. Apple
-            // id tokens are single-use, so prefer the updated credential.
+            let inUse = nsError.domain == AuthErrors.domain
+                && (nsError.code == AuthErrorCode.credentialAlreadyInUse.rawValue
+                    || nsError.code == AuthErrorCode.emailAlreadyInUse.rawValue)
+            guard inUse else { throw Self.map(error) }
+            guard user.isAnonymous else { throw BackendError.alreadyExists(reason: "credential-in-use") }
+            // Apple id tokens are single-use, so prefer the updated credential.
             let updated = nsError.userInfo[AuthErrors.userInfoUpdatedCredentialKey] as? AuthCredential
             do {
                 let result = try await Auth.auth().signIn(with: updated ?? credential)
