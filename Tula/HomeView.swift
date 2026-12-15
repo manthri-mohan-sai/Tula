@@ -705,6 +705,18 @@ struct HomeView: View {
         NavigationStack(path: $navPath) {
             mainScrollView
         }
+        // On the stack rather than the page so the toast sits just under the
+        // status bar instead of below the large "Tula" title.
+        .overlay(alignment: .top) {
+            if let toast = toastMessage {
+                Toast(
+                    message: toast,
+                    onUndo: toastUndoAction != nil ? { performUndo() } : nil
+                )
+                .padding(.top, Spacing.xs)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
     }
 
     private var mainScrollView: some View {
@@ -889,16 +901,6 @@ struct HomeView: View {
                 )
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
-            }
-            .overlay(alignment: .top) {
-                if let toast = toastMessage {
-                    Toast(
-                        message: toast,
-                        onUndo: toastUndoAction != nil ? { performUndo() } : nil
-                    )
-                    .padding(.top, Spacing.sm)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
             }
             .onChange(of: toastMessage) { _, newValue in
                 if let message = newValue {
