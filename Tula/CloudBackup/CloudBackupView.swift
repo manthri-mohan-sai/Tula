@@ -44,10 +44,18 @@ struct CloudBackupView: View {
                 }
             case .needsPlan, .ready:
                 if center.availability == .needsPlan {
-                    Section {
-                        Button("See Plus") { showingPaywall = true }
-                    } footer: {
-                        Text("New backups need Plus or Pro. Backups you already have can always be restored.")
+                    if EntitlementsStore.shared.current.plan == .free {
+                        Section {
+                            Button("See Plus") { showingPaywall = true }
+                        } footer: {
+                            Text("New backups need Plus or Pro. Backups you already have can always be restored.")
+                        }
+                    } else {
+                        Section {
+                            Button("Refresh my plan") { refreshPlan() }
+                        } footer: {
+                            Text("Your plan includes cloud backup, but this iPhone hasn't heard that from Tula's servers yet.")
+                        }
                     }
                 } else if !center.hasPassphrase {
                     passphraseSection
@@ -190,6 +198,13 @@ struct CloudBackupView: View {
             backups = try await center.list()
         } catch {
             message = error.localizedDescription
+        }
+    }
+
+    private func refreshPlan() {
+        run("Checking your plan…") {
+            await AppServices.shared.refreshEntitlements(force: true)
+            await reload()
         }
     }
 

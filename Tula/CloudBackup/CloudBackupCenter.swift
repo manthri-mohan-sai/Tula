@@ -35,7 +35,7 @@ nonisolated struct CloudBackupFile: Identifiable, Hashable, Sendable {
 }
 
 nonisolated enum CloudBackupError: LocalizedError, Sendable {
-    case unavailable, notSignedIn, notAllowed, noPassphrase, notFound
+    case unavailable, notSignedIn, notAllowed, noPassphrase, notFound, notSetUp
     case failed(String)
 
     var errorDescription: String? {
@@ -45,6 +45,7 @@ nonisolated enum CloudBackupError: LocalizedError, Sendable {
         case .notAllowed: return "Cloud backup isn't included in your plan."
         case .noPassphrase: return "Set a backup passphrase first."
         case .notFound: return "That backup no longer exists."
+        case .notSetUp: return "Cloud backup isn't set up on Tula's servers yet. Try again later."
         case .failed(let message): return message
         }
     }
@@ -217,7 +218,13 @@ final class CloudBackupCenter {
     private func listFiles(uid: String) async throws -> [CloudBackupFile] {
         try await freshToken()
         do {
-            let items = try await folder(uid).listAll().items
+            let items: [StorageReference]
+            do {
+                items = try await folder(uid).listAll().items
+            } catch let error as NSError
+                where error.domain == StorageErrorDomain && error.code == StorageErrorCode.objectNotFound.rawValue {
+                return []   // nothing uploaded yet
+            }
             var files: [CloudBackupFile] = []
             for item in items {
                 guard let created = CloudBackupFile.createdAt(of: item.name) else { continue }
@@ -254,6 +261,7 @@ final class CloudBackupCenter {
         switch StorageErrorCode(rawValue: nsError.code) {
         case .unauthorized, .unauthenticated: return CloudBackupError.notAllowed
         case .objectNotFound: return CloudBackupError.notFound
+        case .bucketNotFound, .projectNotFound: return CloudBackupError.notSetUp
         default: return CloudBackupError.failed(nsError.localizedDescription)
         }
     }
