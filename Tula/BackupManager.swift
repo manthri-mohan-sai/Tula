@@ -594,63 +594,85 @@ enum BackupManager {
 
     // MARK: - Crypto
 
-    /// File format: [16 bytes salt][12 bytes nonce][...ciphertext+tag...]
-    /// Key derived via PBKDF2-SHA256, 100k iterations.
+    /// Byte-compatible with Android's `BackupCrypto`. AES-256-GCM, key from
+    /// PBKDF2-HMAC-SHA256 over the passphrase's UTF-8 bytes.
+    /// - v2 (written): `"TULB"[0x02][iterations u32 BE][16B salt][12B nonce][ciphertext+tag]`.
+    ///   The 9-byte header is GCM associated data, so the iteration count can't be
+    ///   lowered without breaking the tag.
+    /// - v1 (read only): `[16B salt][12B nonce][ciphertext+tag]`, 100k iterations.
+    private static let magic = Data("TULB".utf8)
+    private static let formatVersion: UInt8 = 2
+    private static let headerSize = 9
     private static let saltSize = 16
     private static let nonceSize = 12
-    private static let iterations = 100_000
+    private static let tagSize = 16
+    /// OWASP's 2023 guidance for PBKDF2-HMAC-SHA256.
+    static let iterations: UInt32 = 600_000
+    static let legacyIterations: UInt32 = 100_000
+    /// Bounds on a v2 file's stated count, so a crafted file can't stall the phone.
+    private static let maxIterations: UInt32 = 10_000_000
+
+    private static func randomBytes(_ count: Int) throws -> Data {
+        var bytes = Data(count: count)
+        let status = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
+        guard status == errSecSuccess else { throw BackupError.encryptionFailed }
+        return bytes
+    }
 
     private static func encrypt(_ plaintext: Data, passphrase: String) throws -> Data {
-        var salt = Data(count: saltSize)
-        let saltStatus = salt.withUnsafeMutableBytes { ptr in
-            SecRandomCopyBytes(kSecRandomDefault, saltSize, ptr.baseAddress!)
-        }
-        guard saltStatus == errSecSuccess else { throw BackupError.encryptionFailed }
+        var header = magic
+        header.append(formatVersion)
+        withUnsafeBytes(of: iterations.bigEndian) { header.append(contentsOf: $0) }
 
-        let key = try deriveKey(from: passphrase, salt: salt)
+        let salt = try randomBytes(saltSize)
+        let key = try deriveKey(from: passphrase, salt: salt, iterations: iterations)
         let nonce = AES.GCM.Nonce()
-        let sealed = try AES.GCM.seal(plaintext, using: key, nonce: nonce)
+        let sealed = try AES.GCM.seal(plaintext, using: key, nonce: nonce, authenticating: header)
+        // sealed.combined = nonce + ciphertext + tag.
+        guard let combined = sealed.combined else { throw BackupError.encryptionFailed }
 
-        var output = Data()
+        var output = header
         output.append(salt)
-        output.append(contentsOf: nonce)
-        if let combined = sealed.combined {
-            // sealed.combined = nonce + ciphertext + tag. We already prepended
-            // nonce separately; strip it to avoid duplicating bytes.
-            output.append(combined.dropFirst(nonceSize))
-        } else {
-            throw BackupError.encryptionFailed
-        }
+        output.append(combined)
         return output
     }
 
     private static func decrypt(_ data: Data, passphrase: String) throws -> Data {
-        guard data.count > saltSize + nonceSize + 16 else { throw BackupError.malformedBackup }
+        let bytes = Data(data)   // zero-based indices
+        if bytes.count > headerSize, bytes.prefix(magic.count) == magic, bytes[magic.count] == formatVersion {
+            guard bytes.count > headerSize + saltSize + nonceSize + tagSize else { throw BackupError.malformedBackup }
+            let header = bytes.prefix(headerSize)
+            let stated = bytes[(magic.count + 1)..<headerSize].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            guard (legacyIterations...maxIterations).contains(stated) else { throw BackupError.malformedBackup }
+            let salt = bytes.dropFirst(headerSize).prefix(saltSize)
+            let combined = bytes.dropFirst(headerSize + saltSize)
+            return try open(Data(combined), key: deriveKey(from: passphrase, salt: Data(salt), iterations: stated),
+                            authenticating: Data(header))
+        }
+        guard bytes.count > saltSize + nonceSize + tagSize else { throw BackupError.malformedBackup }
+        let salt = bytes.prefix(saltSize)
+        let combined = bytes.dropFirst(saltSize)
+        return try open(Data(combined), key: deriveKey(from: passphrase, salt: Data(salt), iterations: legacyIterations),
+                        authenticating: nil)
+    }
 
-        let salt = data.prefix(saltSize)
-        let nonceBytes = data.dropFirst(saltSize).prefix(nonceSize)
-        let ciphertextAndTag = data.dropFirst(saltSize + nonceSize)
-
-        let key = try deriveKey(from: passphrase, salt: salt)
-
-        // Validate nonce structure — throws if malformed, value not needed
-        // beyond the validation since SealedBox(combined:) reconstructs it.
-        _ = try AES.GCM.Nonce(data: nonceBytes)
-
-        // sealed.combined expects nonce + ciphertext + tag, so reassemble.
-        var combined = Data()
-        combined.append(nonceBytes)
-        combined.append(ciphertextAndTag)
-
+    /// `combined` is nonce + ciphertext + tag.
+    private static func open(_ combined: Data, key: SymmetricKey, authenticating header: Data?) throws -> Data {
+        let box: AES.GCM.SealedBox
         do {
-            let box = try AES.GCM.SealedBox(combined: combined)
+            box = try AES.GCM.SealedBox(combined: combined)
+        } catch {
+            throw BackupError.malformedBackup
+        }
+        do {
+            if let header { return try AES.GCM.open(box, using: key, authenticating: header) }
             return try AES.GCM.open(box, using: key)
         } catch {
             throw BackupError.wrongPassphrase
         }
     }
 
-    private static func deriveKey(from passphrase: String, salt: Data) throws -> SymmetricKey {
+    private static func deriveKey(from passphrase: String, salt: Data, iterations: UInt32) throws -> SymmetricKey {
         let passwordData = Data(passphrase.utf8)
         var derivedKeyData = Data(count: 32)
 
@@ -662,7 +684,7 @@ enum BackupManager {
                         passwordBytes.baseAddress, passwordData.count,
                         saltBytes.baseAddress, salt.count,
                         CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                        UInt32(iterations),
+                        iterations,
                         derivedBytes.baseAddress, 32
                     )
                 }
