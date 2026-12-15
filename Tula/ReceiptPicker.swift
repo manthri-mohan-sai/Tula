@@ -1,18 +1,18 @@
 import SwiftUI
 import UIKit
 import PhotosUI
-import VisionKit
 
 /// SwiftUI wrapper for receipt photo capture/selection. Routes to the
 /// camera or the PhotosUI picker based on the `source` parameter.
 ///
-/// Why two pickers and not just PHPickerViewController? PHPicker doesn't
-/// support the camera (it's library-only by design). For camera capture
-/// we need the older UIImagePickerController, which is also the only
-/// path for "take a photo right now."
+/// The camera path opens Tula's own scanner (`ReceiptScannerView`): one
+/// shot per receipt, cropped and flattened. VisionKit's document camera
+/// was replaced because it can't be limited to a single page and always
+/// needs a Save tap. The plain camera stays as the fallback for devices
+/// the scanner can't run on, and PHPicker is library-only by design.
 ///
-/// Calls `onPick` with up to `ReceiptPages.maxPages` images (pages of one
-/// receipt, in order), or an empty array if the user cancelled.
+/// Calls `onPick` with the receipt photo, or an empty array if the user
+/// cancelled.
 /// The picker never dismisses itself: it is the root of a SwiftUI
 /// sheet / fullScreenCover, so the caller flips the presenting state in
 /// `onPick` and SwiftUI tears the picker down. (Dismissing from UIKit as
@@ -34,11 +34,11 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         switch source {
         case .camera:
-            // Document scanner first: edge detection, auto-capture and a
-            // flattened, cropped page — better input for OCR and Tula AI.
-            if VNDocumentCameraViewController.isSupported {
-                let scanner = VNDocumentCameraViewController()
-                scanner.delegate = context.coordinator
+            // Scanner first: edge detection, auto-capture and a flattened,
+            // cropped page — better input for OCR and Tula AI.
+            if ReceiptScannerSession.isCameraAvailable {
+                let scanner = UIHostingController(rootView: ReceiptScannerView(onFinish: onPick))
+                scanner.view.backgroundColor = .black
                 return scanner
             }
             // Plain camera where the scanner isn't supported; library when
@@ -65,7 +65,7 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     private func libraryPicker(coordinator: Coordinator) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
         config.filter = .images
-        // One photo from the library; multi-page invoices come from the scanner.
+        // One photo from the library; long receipts come from the scanner.
         config.selectionLimit = 1
         // `.compatible` is the older but more predictable PHPicker
         // delivery mode. `.current` (the default) sometimes returns
@@ -83,12 +83,13 @@ struct ReceiptPicker: UIViewControllerRepresentable {
     // MARK: - Coordinator
     //
     // Bridges UIKit's two different delegate protocols (legacy UIImagePicker
-    // and modern PHPicker) into a single `onPick([UIImage])` callback.
+    // and modern PHPicker) into a single `onPick([UIImage])` callback. The
+    // scanner reports through `onPick` directly and needs no delegate.
     // The complexity lives here so the rest of the view tree doesn't have
     // to think about delegate methods or NSItemProvider gymnastics.
 
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate,
-                             PHPickerViewControllerDelegate, VNDocumentCameraViewControllerDelegate {
+                             PHPickerViewControllerDelegate {
         let onPick: ([UIImage]) -> Void
 
         init(onPick: @escaping ([UIImage]) -> Void) {
@@ -102,26 +103,6 @@ struct ReceiptPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-            onPick([])
-        }
-
-        // MARK: VNDocumentCameraViewController (scanner path)
-        //
-        // A long invoice can be scanned as several pages; the first
-        // `ReceiptPages.maxPages` are read together as one receipt.
-
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController,
-                                          didFinishWith scan: VNDocumentCameraScan) {
-            let count = min(scan.pageCount, ReceiptPages.maxPages)
-            onPick((0..<count).map { scan.imageOfPage(at: $0) })
-        }
-
-        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
-            onPick([])
-        }
-
-        func documentCameraViewController(_ controller: VNDocumentCameraViewController,
-                                          didFailWithError error: Error) {
             onPick([])
         }
 

@@ -134,6 +134,9 @@ struct AddExpenseView: View {
     @State private var receiptFingerprint: UInt64?
     /// A saved expense whose receipt looks like the one just picked.
     @State private var duplicateReceiptExpense: Expense?
+    /// Why `duplicateReceiptExpense` was matched: the same photo, or the
+    /// same purchase read from a different photo or paper.
+    @State private var duplicateReceiptReason: DuplicateReceiptReason = .samePhoto
     @State private var possibleDuplicateText: String?
     @State private var receiptNotice: String?
     /// The photo seems to hold more than one receipt: nothing is sent until
@@ -1851,6 +1854,7 @@ struct AddExpenseView: View {
         if let fingerprint = receiptFingerprint, let match = savedExpense(matching: fingerprint) {
             // Ask before reading again: a re-scan costs a scan and usually
             // means a duplicate expense.
+            duplicateReceiptReason = .samePhoto
             duplicateReceiptExpense = match
             return
         }
@@ -1861,12 +1865,24 @@ struct AddExpenseView: View {
         receiptOCRInFlight = true
         let checked = Array(pages.prefix(ReceiptPages.maxPages))
         Task {
-            let several = await ReceiptCountCheck.looksLikeSeveral(checked)
-            // A newer photo replaced this one while the check ran.
+            async let several = ReceiptCountCheck.looksLikeSeveral(checked)
+            // Free on-device read, so a purchase already logged is caught
+            // before a scan is spent on it — including a second paper for
+            // the same payment (GST invoice plus its card slip), which the
+            // photo fingerprint can't recognise.
+            let local = await ReceiptStorage.parse(combined)
+            let isSeveral = await several
+            // A newer photo replaced this one while the checks ran.
             guard receiptImage === combined else { return }
-            if several {
+            if isSeveral {
                 receiptOCRInFlight = false
                 severalReceiptsWarning = true
+            } else if let amount = local.amount,
+                      let match = likelyDuplicate(amount: amount, merchant: local.merchant,
+                                                  around: local.date ?? date, requiresMerchant: true) {
+                receiptOCRInFlight = false
+                duplicateReceiptReason = .samePurchase
+                duplicateReceiptExpense = match
             } else {
                 runReceiptOCR(on: combined)
             }
@@ -1890,22 +1906,41 @@ struct AddExpenseView: View {
         return nil
     }
 
+    enum DuplicateReceiptReason { case samePhoto, samePurchase }
+
     private var duplicateReceiptMessage: String {
         guard let expense = duplicateReceiptExpense else { return "" }
         let day = expense.date.formatted(date: .abbreviated, time: .omitted)
+        let lead = duplicateReceiptReason == .samePhoto
+            ? "This receipt looks like one you saved on \(day)"
+            : "This looks like a purchase you already logged on \(day)"
         if PrivacyScope.make(in: context).isPrivate(expense) {
-            return "This receipt looks like one you already saved on \(day). Scanning it again may create a duplicate."
+            return "\(lead). Scanning it may create a duplicate."
         }
         let place = expense.merchant.map { " at \($0)" } ?? ""
-        return "This receipt looks like one you saved on \(day): \(Currency.format(expense.amount, code: expense.account?.currencyCode ?? currencyCode))\(place). Scanning it again may create a duplicate."
+        return "\(lead): \(Currency.format(expense.amount, code: expense.account?.currencyCode ?? currencyCode))\(place). Scanning it may create a duplicate."
     }
 
-    /// Same amount within a day of the form's date and a matching merchant
-    /// (when both have one) — a likely second entry for one purchase.
+    /// Hint shown after a receipt is read: same amount within a day of the
+    /// form's date, merchant matching when both have one.
     private func duplicateHint(amount: Double?, merchant: String?) -> String? {
-        guard let amount, amount > 0 else { return nil }
+        guard let amount, amount > 0,
+              let match = likelyDuplicate(amount: amount, merchant: merchant, around: date, requiresMerchant: false)
+        else { return nil }
+        let place = match.merchant.map { " at \($0)" } ?? ""
+        return "Possible duplicate: \(Currency.format(match.amount, code: match.account?.currencyCode ?? currencyCode))\(place) on \(match.date.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    /// A saved expense that looks like the same purchase: same amount,
+    /// dated from a day before to a day after `anchor`.
+    ///
+    /// - Parameter requiresMerchant: Also require both to name a matching
+    ///   merchant. Used where the match interrupts the user: amount alone
+    ///   would stop a daily ₹40 tea every day.
+    private func likelyDuplicate(amount: Double, merchant: String?, around anchor: Date, requiresMerchant: Bool) -> Expense? {
+        guard amount > 0 else { return nil }
         let calendar = Calendar.current
-        let day = calendar.startOfDay(for: date)
+        let day = calendar.startOfDay(for: anchor)
         guard let from = calendar.date(byAdding: .day, value: -1, to: day),
               let to = calendar.date(byAdding: .day, value: 2, to: day) else { return nil }
         let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= from && $0.date < to })
@@ -1913,15 +1948,14 @@ struct AddExpenseView: View {
         let scope = PrivacyScope.make(in: context)
         let key = merchant.map(Self.merchantKey)
         let editingID = existingExpense?.id
-        let match = candidates.first { candidate in
+        return candidates.first { candidate in
             guard candidate.id != editingID, !scope.isPrivate(candidate),
                   abs(candidate.amount - amount) < 0.5 else { return false }
-            guard let key, !key.isEmpty, let other = candidate.merchant.map(Self.merchantKey), !other.isEmpty else { return true }
+            guard let key, !key.isEmpty, let other = candidate.merchant.map(Self.merchantKey), !other.isEmpty else {
+                return !requiresMerchant
+            }
             return key.contains(other) || other.contains(key)
         }
-        guard let match else { return nil }
-        let place = match.merchant.map { " at \($0)" } ?? ""
-        return "Possible duplicate: \(Currency.format(match.amount, code: match.account?.currencyCode ?? currencyCode))\(place) on \(match.date.formatted(date: .abbreviated, time: .omitted))"
     }
 
     private static func merchantKey(_ name: String) -> String {
