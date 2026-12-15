@@ -102,8 +102,10 @@ enum CategoryClassifier {
         ),
         Lexicon(
             canonical: "Fuel",
-            synonyms: ["fuel", "petrol", "diesel"],
-            tokens: ["petrol", "diesel", "fuel", "cng", "petrolpump", "gas"]
+            // Most users keep fuel under Transport; a dedicated Fuel/Petrol category wins when present.
+            synonyms: ["fuel", "petrol", "diesel", "transport", "vehicle"],
+            tokens: ["petrol", "diesel", "fuel", "cng", "petrolpump", "gas",
+                     "indianoil", "iocl", "bpcl", "hpcl", "bharatpetroleum", "hindustanpetroleum", "nayara"]
         ),
         Lexicon(
             canonical: "Transport",
@@ -252,7 +254,13 @@ enum CategoryClassifier {
         "gol gappa": "golgappa",
         "pav bhaji": "pavbhaji",
         "vada pav": "vadapav",
-        "ice cream": "icecream"
+        "ice cream": "icecream",
+        // Fuel brands: "Indian Oil" must not read as cooking oil (Groceries).
+        "indian oil": "indianoil",
+        "bharat petroleum": "bharatpetroleum",
+        "hindustan petroleum": "hindustanpetroleum",
+        "petrol bunk": "petrolpump",
+        "petrol pump": "petrolpump"
     ]
 
     /// Lowercased alphanumeric tokens of length ≥ 3, after collapsing known

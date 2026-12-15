@@ -65,10 +65,11 @@ struct ExpenseInterpreter {
 
         let (account, accountConfidence) = resolveAccount(segment: segment, whole: whole)
         let segmentCategory = CategoryClassifier.classify(segment, into: categories)
-        let category = segmentCategory ?? sharedCategory
         let merchant = resolveMerchant(in: segment)
         let segItems = Self.extractItems(segment)
         let items = segItems.isEmpty ? sharedItems : segItems
+        let category = segmentCategory ?? sharedCategory
+            ?? fallbackCategory(merchant: merchant, items: items, segment: segment)
         let date = ExpenseParser.extractRelativeDate(
             from: segment, relativeTo: referenceDate
         ).date
@@ -92,6 +93,34 @@ struct ExpenseInterpreter {
             rawInput: rawInput,
             confidence: confidence
         )
+    }
+
+    // MARK: - Category fallback
+
+    /// When the item lexicon is silent: merchant rules (user-defined first, then
+    /// the shipped brand rules), then category keyword hints, then the category
+    /// this merchant is usually saved under. Same order as Android's interpreter.
+    private func fallbackCategory(merchant: String?, items: [String], segment: String) -> Category? {
+        let named = ([merchant?.lowercased()].compactMap { $0 } + items).joined(separator: " ")
+        let searchText = named.isEmpty
+            ? Self.tokens(segment)
+                .filter { token in !token.contains(where: \.isNumber) && !Self.fillers.contains(token) }
+                .joined(separator: " ")
+            : named
+        guard !searchText.isEmpty else { return nil }
+
+        let active = categories.filter { !$0.isArchived }
+        let rules = merchantRules.filter(\.isUserDefined) + merchantRules.filter { !$0.isUserDefined }
+        if let hit = FuzzyMatcher.matchCategory(for: searchText, in: rules), !hit.isArchived {
+            return hit
+        }
+        if let hit = CategoryHint.matchCategory(text: searchText, categories: active.map { ($0, $0.iconKey) }) {
+            return hit
+        }
+        if let merchant, let preferred = UserLearningEngine.preferredCategory(for: merchant) {
+            return active.first { $0.name.lowercased() == preferred.lowercased() }
+        }
+        return nil
     }
 
     // MARK: - Account (marker precedence)
