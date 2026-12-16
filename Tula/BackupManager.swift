@@ -16,7 +16,7 @@ import CryptoKit
 // MARK: - DTOs
 
 struct BackupBundle: Codable {
-    var schemaVersion: Int = 2
+    var schemaVersion: Int = 3
     var exportedAt: Date = .now
     var accounts: [AccountDTO]
     var categories: [CategoryDTO]
@@ -28,6 +28,8 @@ struct BackupBundle: Codable {
     var budgets: [BudgetDTO]?
     /// Lend & borrow ledgers. Optional so older backups still decode.
     var debts: [DebtDTO]? = nil
+    /// Shared data model (docs/DATA_MODEL.md): written by both apps since v3.
+    var balanceAdjustments: [BalanceAdjustmentDTO]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -74,6 +76,27 @@ struct ExpenseDTO: Codable {
     var isPrivate: Bool? = nil
     /// Optional so older backups decode; nil there means "not accepted".
     var reviewedAt: Date? = nil
+    var tax: Double? = nil
+    var discount: Double? = nil
+    var lineItems: [LineItemDTO]? = nil
+}
+
+struct LineItemDTO: Codable {
+    let id: UUID
+    let name: String
+    let price: Double?
+    let createdAt: Date
+}
+
+struct BalanceAdjustmentDTO: Codable {
+    let id: UUID
+    let accountID: UUID
+    let delta: Double
+    let resultingBalance: Double
+    let date: Date
+    let note: String?
+    let source: String
+    let createdAt: Date
 }
 
 struct TransferDTO: Codable {
@@ -119,6 +142,8 @@ struct RecurringRuleDTO: Codable {
     let dueDayOfMonth: Int?
     let reminderDaysBefore: Int?
     let lastPaidDate: Date?
+    var isEMI: Bool? = nil
+    var installmentTotal: Int? = nil
 }
 
 struct MerchantRuleDTO: Codable {
@@ -315,6 +340,7 @@ enum BackupManager {
         let merchantRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
         let budgets = (try? context.fetch(FetchDescriptor<Budget>())) ?? []
         let debts = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
+        let adjustments = (try? context.fetch(FetchDescriptor<BalanceAdjustment>())) ?? []
 
         guard !accounts.isEmpty || !expenses.isEmpty || !debts.isEmpty else {
             throw BackupError.noData
@@ -328,7 +354,8 @@ enum BackupManager {
             recurringRules: recurringRules.map(RecurringRuleDTO.from),
             merchantRules: merchantRules.map(MerchantRuleDTO.from),
             budgets: budgets.map(BudgetDTO.from),
-            debts: debts.map(DebtDTO.from)
+            debts: debts.map(DebtDTO.from),
+            balanceAdjustments: adjustments.compactMap(BalanceAdjustmentDTO.from)
         )
     }
 
@@ -474,6 +501,8 @@ enum BackupManager {
             rule.dueDayOfMonth = dto.dueDayOfMonth ?? 0
             rule.reminderDaysBefore = dto.reminderDaysBefore ?? 3
             rule.lastPaidDate = dto.lastPaidDate
+            rule.isEMI = dto.isEMI ?? false
+            rule.installmentTotal = dto.installmentTotal ?? 0
             context.insert(rule)
             ruleByID[dto.id] = rule
         }
@@ -496,7 +525,16 @@ enum BackupManager {
             expense.receiptImageData = dto.receiptImageData
             expense.isPrivate = dto.isPrivate ?? false
             expense.reviewedAt = dto.reviewedAt
+            expense.tax = dto.tax
+            expense.discount = dto.discount
             context.insert(expense)
+            for itemDTO in dto.lineItems ?? [] {
+                let item = LineItem(name: itemDTO.name, price: itemDTO.price)
+                item.id = itemDTO.id
+                item.createdAt = itemDTO.createdAt
+                item.expense = expense
+                context.insert(item)
+            }
         }
 
         for dto in bundle.transfers {
@@ -529,6 +567,17 @@ enum BackupManager {
             budget.createdAt = dto.createdAt
             budget.isVault = dto.isVault ?? false
             context.insert(budget)
+        }
+
+        for dto in bundle.balanceAdjustments ?? [] {
+            guard let account = accountByID[dto.accountID] else { continue }
+            let adjustment = BalanceAdjustment(delta: dto.delta, resultingBalance: dto.resultingBalance,
+                                               account: account, date: dto.date,
+                                               source: AdjustmentSource(rawValue: dto.source) ?? .manual,
+                                               note: dto.note)
+            adjustment.id = dto.id
+            adjustment.createdAt = dto.createdAt
+            context.insert(adjustment)
         }
 
         for dto in bundle.debts ?? [] {
@@ -740,7 +789,12 @@ extension ExpenseDTO {
             recurringRuleID: e.recurringRule?.id,
             receiptImageData: includeAttachment ? e.receiptImageData : nil,
             isPrivate: e.isPrivate,
-            reviewedAt: e.reviewedAt
+            reviewedAt: e.reviewedAt,
+            tax: e.tax,
+            discount: e.discount,
+            lineItems: e.items.isEmpty ? nil : e.items.map {
+                LineItemDTO(id: $0.id, name: $0.name, price: $0.price, createdAt: $0.createdAt)
+            }
         )
     }
 }
@@ -773,8 +827,19 @@ extension RecurringRuleDTO {
             merchant: r.merchant, hasSpecificTime: r.hasSpecificTime,
             confirmationRequired: r.confirmationRequired, isVariable: r.isVariable,
             isBill: r.isBill, dueDayOfMonth: r.dueDayOfMonth,
-            reminderDaysBefore: r.reminderDaysBefore, lastPaidDate: r.lastPaidDate
+            reminderDaysBefore: r.reminderDaysBefore, lastPaidDate: r.lastPaidDate,
+            isEMI: r.isEMI, installmentTotal: r.installmentTotal
         )
+    }
+}
+
+extension BalanceAdjustmentDTO {
+    @MainActor
+    static func from(_ a: BalanceAdjustment) -> BalanceAdjustmentDTO? {
+        guard let accountID = a.account?.id else { return nil }
+        return BalanceAdjustmentDTO(id: a.id, accountID: accountID, delta: a.delta,
+                                    resultingBalance: a.resultingBalance, date: a.date, note: a.note,
+                                    source: a.source.rawValue, createdAt: a.createdAt)
     }
 }
 

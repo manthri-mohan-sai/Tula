@@ -50,6 +50,7 @@ extension BackupBundle {
                 entry.accountID.map(scope.vaultAccountIDs.contains) ?? false
             }
         }
+        copy.balanceAdjustments = balanceAdjustments?.filter { !scope.vaultAccountIDs.contains($0.accountID) }
         copy.budgets = budgets?.filter { budget in
             !(budget.isVault ?? false) && !(budget.categoryID.map { scope.privateCategoryIDs.contains($0) } ?? false)
         }
