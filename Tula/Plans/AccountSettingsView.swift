@@ -156,14 +156,14 @@ struct AccountSettingsView: View {
         if services.isOnlineServicesAvailable {
             Section {
                 if account.isSignedIn {
-                    if account.isLinkedWithApple { linkedRow("Apple", systemImage: "apple.logo") }
-                    if account.isLinkedWithGoogle { linkedRow("Google", systemImage: "g.circle.fill") }
-                    if !account.isLinkedWithApple {
-                        appleButton(.continue)
+                    loginRow("Apple", providerID: "apple.com", linked: account.isLinkedWithApple, action: startAppleLink) {
+                        Image(systemName: "apple.logo").font(.title3)
                     }
-                    if !account.isLinkedWithGoogle, GoogleSignInFlow.isAvailable {
-                        GoogleSignInButton(title: "Link Google", action: startGoogleSignIn)
-                            .standaloneListRow()
+                    if GoogleSignInFlow.isAvailable || account.isLinkedWithGoogle {
+                        loginRow("Google", providerID: "google.com", linked: account.isLinkedWithGoogle, action: startGoogleSignIn) {
+                            Text("G").font(.system(size: 19, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.26, green: 0.52, blue: 0.96))
+                        }
                     }
                     Button("Sign out", role: .destructive) { showingSignOutConfirm = true }
                 } else {
@@ -174,7 +174,7 @@ struct AccountSettingsView: View {
                     }
                 }
             } header: {
-                Text("Sign in")
+                Text(account.isSignedIn ? "Logins" : "Sign in")
             } footer: {
                 Text(account.isSignedIn
                      ? "Your plan and backups follow this account on any iPhone or Android phone. Link both logins to reach it either way."
@@ -183,17 +183,49 @@ struct AccountSettingsView: View {
         }
     }
 
-    private func linkedRow(_ provider: String, systemImage: String) -> some View {
-        HStack {
-            Image(systemName: systemImage)
+    /// One login in the signed-in card: its address when linked, "Link" when not.
+    private func loginRow<Icon: View>(_ provider: String, providerID: String, linked: Bool,
+                                      action: @escaping () -> Void,
+                                      @ViewBuilder icon: () -> Icon) -> some View {
+        HStack(spacing: 12) {
+            icon()
+                .frame(width: 28)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Signed in with \(provider)")
-                if let email = account.email {
-                    Text(email)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                Text(provider)
+                Text(linked ? (account.providerEmails[providerID] ?? "Linked") : "Not linked")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            if linked {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Linked")
+            } else {
+                Button("Link", action: action)
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(Color.tulaBrandFallback)
+                    .accessibilityLabel("Link \(provider)")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func startAppleLink() {
+        Task {
+            do {
+                let flow = AppleSignInFlow()
+                guard let result = try await flow.run() else { return }
+                run("Linking…") {
+                    _ = try await services.signInWithApple(idToken: result.idToken, rawNonce: result.rawNonce,
+                                                           fullName: result.fullName)
                 }
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }

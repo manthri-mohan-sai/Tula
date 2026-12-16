@@ -31,6 +31,8 @@ nonisolated struct AccountSummary: Equatable, Sendable {
     var isEmailVerified: Bool = false
     /// Firebase provider ids, e.g. "apple.com".
     var providerIDs: [String]
+    /// Each linked login's own address (the Apple relay vs the Gmail address).
+    var providerEmails: [String: String] = [:]
 
     static let signedOut = AccountSummary(uid: nil, isAnonymous: true, email: nil, providerIDs: [])
 
@@ -150,7 +152,11 @@ final class FirebaseTulaBackend: TulaBackend {
             isAnonymous: user.isAnonymous,
             email: user.email,
             isEmailVerified: user.isEmailVerified,
-            providerIDs: user.providerData.map(\.providerID)
+            providerIDs: user.providerData.map(\.providerID),
+            providerEmails: Dictionary(
+                user.providerData.compactMap { info in info.email.map { (info.providerID, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
         )
     }
 
