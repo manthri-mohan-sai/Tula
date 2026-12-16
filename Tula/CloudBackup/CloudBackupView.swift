@@ -27,6 +27,8 @@ struct CloudBackupView: View {
     @State private var restoreSuccess = false
     @State private var showingPaywall = false
     @State private var showingAccount = false
+    @State private var showingIntro = false
+    @FocusState private var passphraseFocused: Bool
 
     private static let minPassphrase = 6
 
@@ -78,7 +80,19 @@ struct CloudBackupView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .task { await reload() }
+        .task {
+            await reload()
+            if center.availability == .ready, !center.hasPassphrase { showingIntro = true }
+        }
+        .fullScreenCover(isPresented: $showingIntro) {
+            CloudBackupIntroView(onContinue: {
+                showingIntro = false
+                passphraseFocused = true
+            }, onCancel: {
+                showingIntro = false
+                dismiss()
+            })
+        }
         .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
         .sheet(isPresented: $showingAccount, onDismiss: { Task { await reload() } }) {
             NavigationStack { AccountSettingsView() }
@@ -122,8 +136,12 @@ struct CloudBackupView: View {
 
     private var passphraseSection: some View {
         Section {
+            // .newPassword lets iOS offer to save it in the Passwords app.
             SecureField("Passphrase", text: $newPassphrase)
+                .textContentType(.newPassword)
+                .focused($passphraseFocused)
             SecureField("Confirm passphrase", text: $confirmPassphrase)
+                .textContentType(.newPassword)
             Button("Save passphrase") {
                 center.setPassphrase(newPassphrase)
                 newPassphrase = ""
@@ -133,7 +151,7 @@ struct CloudBackupView: View {
         } header: {
             Text("Backup passphrase")
         } footer: {
-            Text("At least \(Self.minPassphrase) characters. Write it down: you'll need it to restore on a new phone, and if it's lost, so are the backups.")
+            Text("At least \(Self.minPassphrase) characters. You'll need it to restore on a new phone. Tula can't read or reset it, so keep it in your Passwords app or somewhere safe.")
         }
     }
 
