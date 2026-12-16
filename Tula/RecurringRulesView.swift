@@ -37,8 +37,12 @@ struct RecurringRulesView: View {
         self.showOnlyOverdue = showOnlyOverdue
     }
 
-    private var activeRules: [RecurringRule] { allRules.filter { !$0.isPaused } }
-    private var pausedRules: [RecurringRule] { allRules.filter { $0.isPaused } }
+    private var activeRules: [RecurringRule] { allRules.filter { !$0.isPaused && !$0.hasEnded() } }
+    private var pausedRules: [RecurringRule] { allRules.filter { $0.isPaused && !$0.hasEnded() } }
+    /// Past their end date or fully paid EMIs: kept for history, last in the list.
+    private var endedRules: [RecurringRule] {
+        allRules.filter { $0.hasEnded() }.sorted { ($0.endDate ?? .distantPast) > ($1.endDate ?? .distantPast) }
+    }
 
     private var monthlySubtitle: String {
         let total = monthlyTotal(for: activeRules)
@@ -67,6 +71,7 @@ struct RecurringRulesView: View {
                     ruleList(sections:
                         (activeRules.isEmpty ? [] : [("Active", activeRules)])
                         + (pausedRules.isEmpty ? [] : [("Paused", pausedRules)])
+                        + (endedRules.isEmpty ? [] : [("Ended", endedRules)])
                     )
                 }
             }
@@ -124,7 +129,7 @@ struct RecurringRulesView: View {
                         }
                         .buttonStyle(.plain)
                         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            if !rule.isPaused {
+                            if !rule.isPaused && !rule.hasEnded() {
                                 Button {
                                     markPaid(rule)
                                 } label: {
@@ -142,7 +147,7 @@ struct RecurringRulesView: View {
                             }
                             .tint(.red)
 
-                            if !rule.isPaused {
+                            if !rule.isPaused && !rule.hasEnded() {
                                 Button {
                                     skipNextOccurrence(rule)
                                 } label: {
@@ -152,7 +157,11 @@ struct RecurringRulesView: View {
                             }
                         }
                         .contextMenu {
-                            if !rule.isPaused {
+                            if rule.hasEnded() {
+                                Button { editingRule = rule } label: {
+                                    Label("Extend End Date", systemImage: "calendar.badge.plus")
+                                }
+                            } else if !rule.isPaused {
                                 Button { markPaid(rule) } label: {
                                     Label("Mark Paid", systemImage: "checkmark.circle.fill")
                                 }
@@ -489,6 +498,14 @@ private struct RuleRow: View {
     }
 
     private var subtitle: String {
+        if rule.hasEnded() {
+            if rule.isEMI, rule.installmentTotal > 0, rule.installmentsPaid >= rule.installmentTotal {
+                return "Paid off · \(rule.installmentTotal) installments"
+            }
+            if let end = rule.endDate {
+                return "Ended \(end.formatted(.dateTime.day().month(.abbreviated).year())) · \(rule.cadenceLabel)"
+            }
+        }
         if rule.isPaused {
             // Show resume date when set — gives the user context about
             // when the rule will start producing transactions again.
@@ -536,7 +553,7 @@ private struct RuleRow: View {
 
     /// Urgency color for bill countdown — green (>3d), amber (1-3d), red (overdue).
     private var billUrgencyColor: Color? {
-        guard rule.isBill, !rule.isPaused else { return nil }
+        guard rule.isBill, !rule.isPaused, !rule.hasEnded() else { return nil }
         switch BillReminderEngine.countdownColor(for: rule) {
         case .normal: return .green
         case .warning: return .orange
@@ -597,7 +614,7 @@ private struct RuleRow: View {
             }
         }
         .padding(.vertical, Spacing.xs)
-        .opacity(rule.isPaused ? 0.6 : 1)
+        .opacity(rule.isPaused || rule.hasEnded() ? 0.6 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(rule.name), \(rule.isVariable ? "variable amount" : Currency.format(rule.amount, code: currencyCode)), \(rule.cadenceLabel)")
     }
@@ -1368,4 +1385,12 @@ struct RecurringRuleFormView: View {
     }
 }
 
-
+extension RecurringRule {
+    /// Past its end date, or an EMI with every installment paid. Ended rules
+    /// generate nothing, drop out of the monthly total and sit under "Ended".
+    func hasEnded(asOf now: Date = .now, calendar: Calendar = .current) -> Bool {
+        if isEMI, installmentTotal > 0, installmentsPaid >= installmentTotal { return true }
+        guard let endDate else { return false }
+        return endDate < calendar.startOfDay(for: now)
+    }
+}
