@@ -20,12 +20,14 @@ struct CloudBackupIntroView: View {
         VStack(spacing: 0) {
             hero
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("Your backups, your key")
-                        .font(.largeTitle.bold())
-                    Text("Cloud backup locks your data with a passphrase only you know.")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2, content: {
+                        Text("Your backups, your key")
+                            .font(.title.bold())
+                        Text("Cloud backup locks your data with a passphrase only you know.")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    })
                     VStack(alignment: .leading, spacing: 18) {
                         point("lock.iphone",
                               "Locked on this iPhone",
@@ -37,10 +39,10 @@ struct CloudBackupIntroView: View {
                               "You need it to restore",
                               "On a new phone, the passphrase is the only way back in. If it's lost, Tula can't reset it and the backups can't be opened.")
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 5)
+                    .padding(.bottom, 20)
                 }
                 .padding(.horizontal, 28)
-                .padding(.top, 28)
             }
             VStack(spacing: 12) {
                 Text("Save it in your Passwords app or write it down and keep it somewhere safe.")
@@ -62,6 +64,7 @@ struct CloudBackupIntroView: View {
             .padding(.horizontal, 28)
             .padding(.bottom, 12)
         }
+        .padding(.top, 0)
         .background(Color(.systemBackground))
         .onAppear {
             withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.7)) { appeared = true }
@@ -78,10 +81,11 @@ struct CloudBackupIntroView: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .scaleEffect(appeared ? 1 : 0.8)
                 .opacity(appeared ? 1 : 0)
+                .padding(.top, 20)
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 260)
+        .frame(height: 220)
         .ignoresSafeArea(edges: .top)
     }
 
