@@ -35,7 +35,7 @@ nonisolated struct CloudBackupFile: Identifiable, Hashable, Sendable {
 }
 
 nonisolated enum CloudBackupError: LocalizedError, Sendable {
-    case unavailable, notSignedIn, notAllowed, noPassphrase, notFound, notSetUp
+    case unavailable, notSignedIn, notAllowed, noPassphrase, notFound, notSetUp, wrongPassphrase, syncKeyUpdate
     case failed(String)
 
     var errorDescription: String? {
@@ -44,6 +44,8 @@ nonisolated enum CloudBackupError: LocalizedError, Sendable {
         case .notSignedIn: return "Sign in with Apple or Google to use cloud backup."
         case .notAllowed: return "Cloud backup isn't included in your plan."
         case .noPassphrase: return "Set a backup passphrase first."
+        case .wrongPassphrase: return "The current passphrase isn't right."
+        case .syncKeyUpdate: return "Couldn't update sync with the new passphrase. Check your connection and try again."
         case .notFound: return "That backup no longer exists."
         case .notSetUp: return "Cloud backup isn't set up on Tula's servers yet. Try again later."
         case .failed(let message): return message
@@ -102,6 +104,19 @@ final class CloudBackupCenter {
     func setPassphrase(_ passphrase: String) {
         keychain.set(Data(passphrase.utf8), for: Keys.passphrase)
         hasPassphrase = true
+    }
+
+    /// Replaces the backup passphrase and re-locks sync's key with it, sync
+    /// first so a failure leaves both on the old one. Backups already in the
+    /// cloud keep the passphrase they were made with.
+    func changePassphrase(current: String, to new: String) async throws {
+        guard current == passphrase else { throw CloudBackupError.wrongPassphrase }
+        do {
+            try await CloudSyncCenter.shared.changePassphrase(to: new)
+        } catch {
+            throw CloudBackupError.syncKeyUpdate
+        }
+        setPassphrase(new)
     }
 
     /// The backup passphrase, which also locks sync's key (contract v2.8).

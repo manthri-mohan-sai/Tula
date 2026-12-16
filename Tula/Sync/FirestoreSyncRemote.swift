@@ -22,6 +22,13 @@ nonisolated struct RemoteSyncRecord: Sendable {
     var serverTime: Int64 = 0
 }
 
+/// A live listener; `remove()` stops it.
+final class SyncListener {
+    private let stop: () -> Void
+    init(_ stop: @escaping () -> Void) { self.stop = stop }
+    func remove() { stop() }
+}
+
 enum FirestoreSyncRemote {
     static var isAvailable: Bool {
         #if canImport(FirebaseFirestore)
@@ -33,6 +40,35 @@ enum FirestoreSyncRemote {
 
     #if canImport(FirebaseFirestore)
     private static var db: Firestore { Firestore.firestore() }
+    @MainActor private static var serviceCache: (at: Date, enabled: Bool)?
+
+    /// `config/sync.enabled` (contract v2.9), cached for five minutes. A
+    /// missing doc, or a failed read, counts as on.
+    @MainActor static func isServiceEnabled() async -> Bool {
+        if let cache = serviceCache, Date().timeIntervalSince(cache.at) < 300 { return cache.enabled }
+        let enabled: Bool
+        do {
+            let snap = try await db.collection("config").document("sync").getDocument()
+            enabled = snap.data()?["enabled"] as? Bool ?? true
+        } catch {
+            enabled = serviceCache?.enabled ?? true
+        }
+        serviceCache = (Date(), enabled)
+        return enabled
+    }
+
+    /// Calls `onWrite(device, serverTimeMs)` whenever the newest record changes.
+    static func watchNewest(uid: String, onWrite: @escaping @Sendable (String, Int64) -> Void) -> SyncListener {
+        let registration = user(uid).collection("records")
+            .order(by: "s", descending: true)
+            .limit(to: 1)
+            .addSnapshotListener { snap, error in
+                guard error == nil, let d = snap?.documents.first, !d.metadata.hasPendingWrites,
+                      let s = d.data()["s"] as? Timestamp else { return }
+                onWrite(d.data()["dev"] as? String ?? "", s.seconds * 1000 + Int64(s.nanoseconds / 1_000_000))
+            }
+        return SyncListener { registration.remove() }
+    }
     private static func user(_ uid: String) -> DocumentReference { db.collection("users").document(uid) }
 
     static func getKey(uid: String) async throws -> WrappedSyncKey? {
@@ -112,6 +148,8 @@ enum FirestoreSyncRemote {
         }
     }
     #else
+    @MainActor static func isServiceEnabled() async -> Bool { true }
+    static func watchNewest(uid: String, onWrite: @escaping @Sendable (String, Int64) -> Void) -> SyncListener { SyncListener {} }
     static func getKey(uid: String) async throws -> WrappedSyncKey? { throw CloudBackupError.unavailable }
     static func putKey(uid: String, key: WrappedSyncKey) async throws { throw CloudBackupError.unavailable }
     static func push(uid: String, records: [RemoteSyncRecord]) async throws { throw CloudBackupError.unavailable }

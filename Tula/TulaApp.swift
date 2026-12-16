@@ -265,6 +265,7 @@ struct TulaApp: App {
                 privacy.scenePhaseChanged(to: .inactive)
             } else if newPhase == .background {
                 privacy.scenePhaseChanged(to: .background)
+                CloudSyncCenter.shared.detachListener()
                 // Leaving mid-prompt: ask again when Tula is back, or the
                 // held splash would wait with no prompt.
                 if !launchAnimationDone { launchUnlockAttempted = false }
@@ -318,7 +319,10 @@ struct TulaApp: App {
         let container = sharedContainer
         Task { await MonthlyReportCenter.shared.runIfNeeded(container: container) }
         Task { await CloudBackupCenter.shared.runIfDue(container: container) }
-        Task { await CloudSyncCenter.shared.sync(container: container) }
+        Task {
+            await CloudSyncCenter.shared.sync(container: container)
+            CloudSyncCenter.shared.attachListener()
+        }
         Task.detached {
             let ctx = ModelContext(container)
             let upcomingRecurrings = buildUpcomingRecurrings(in: ctx)

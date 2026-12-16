@@ -9,6 +9,10 @@
 //  pulled and applied in dependency order. Newest modifiedAt wins; ties keep
 //  the local copy. Record format: docs/DATA_MODEL.md (the backup DTOs).
 //
+//  Sync belongs to the account it was turned on for: signing out or into
+//  another account pauses it, signing back in resumes it. Losing Pro pauses
+//  it, getting Pro back resumes it. Nothing is deleted either way.
+//
 
 import Foundation
 import SwiftData
@@ -18,6 +22,11 @@ nonisolated enum EnableSyncResult: Equatable, Sendable {
     /// Another device already syncs this account: turning on replaces this phone's data.
     case needsReplaceConfirmation
     case failed(String)
+}
+
+/// Why a turned-on sync isn't running right now.
+nonisolated enum SyncPause: Equatable, Sendable {
+    case none, plan, otherAccount, signedOut, service
 }
 
 @MainActor
@@ -31,14 +40,21 @@ final class CloudSyncCenter {
     private(set) var lastSyncedAt: Date?
     private(set) var needsPassphrase = false
     private(set) var lastError: String?
+    /// Records the last sync couldn't decrypt (wrong key or damaged).
+    private(set) var unreadable = 0
+    private(set) var serviceOff = false
 
     private let keychain = KeychainStore(service: "com.app.Tula.sync")
     private let defaults = UserDefaults.standard
     private var ledger: SyncLedger
     private var pendingSync: Task<Void, Never>?
+    private var container: ModelContainer?
+    private var listener: SyncListener?
 
     private enum Keys {
         static let enabled = "sync.enabled"
+        /// The account sync was turned on for; another account never gets this phone's data.
+        static let uid = "sync.uid"
         static let lastSynced = "sync.lastSyncedAt"
         static let lastPulled = "sync.lastPulled"
         static let deviceID = "sync.deviceID"
@@ -64,6 +80,17 @@ final class CloudSyncCenter {
         return account.isSignedIn ? account.uid : nil
     }
 
+    private var boundUID: String? { defaults.string(forKey: Keys.uid) }
+
+    var pause: SyncPause {
+        guard isEnabled else { return .none }
+        guard let uid else { return .signedOut }
+        if boundUID != uid { return .otherAccount }
+        if EntitlementsStore.shared.access(.cloudSync) != .granted { return .plan }
+        if serviceOff { return .service }
+        return .none
+    }
+
     private var deviceID: String {
         if let id = defaults.string(forKey: Keys.deviceID) { return id }
         let id = UUID().uuidString.lowercased()
@@ -86,32 +113,57 @@ final class CloudSyncCenter {
 
     func enable(passphrase: String, replaceLocal: Bool = false, container: ModelContainer) async -> EnableSyncResult {
         guard let uid, canUse else { return .failed("Sync across devices needs Pro and a signed-in account.") }
+        self.container = container
         do {
+            guard await FirestoreSyncRemote.isServiceEnabled() else { return .failed(Self.serviceOffMessage) }
             await AppServices.shared.refreshEntitlements(force: true)
             let existing = try await FirestoreSyncRemote.getKey(uid: uid)
-            if existing != nil && !replaceLocal { return .needsReplaceConfirmation }
-            resetState()
+            let resuming = boundUID == uid
+            if existing != nil && !replaceLocal && !resuming { return .needsReplaceConfirmation }
             let context = syncContext(container)
-            if let existing {
+            if let existing, resuming {
+                storeDataKey(id: existing.keyId, key: try SyncCrypto.unwrap(existing, passphrase: passphrase))
+            } else if let existing {
+                resetState()
                 storeDataKey(id: existing.keyId, key: try SyncCrypto.unwrap(existing, passphrase: passphrase))
                 try wipeLocal(in: context)
             } else {
+                resetState()
                 let key = SyncCrypto.newDataKey()
                 let wrapped = try SyncCrypto.wrap(key, passphrase: passphrase)
                 try await FirestoreSyncRemote.putKey(uid: uid, key: wrapped)
                 storeDataKey(id: wrapped.keyId, key: key)
                 seedLedger(from: context)
             }
-            markHistoryCaughtUp(context)
+            if !resuming { markHistoryCaughtUp(context) }
             isEnabled = true
             defaults.set(true, forKey: Keys.enabled)
+            defaults.set(uid, forKey: Keys.uid)
             needsPassphrase = false
             lastError = nil
         } catch {
             return .failed(error.localizedDescription)
         }
         await sync(container: container)
+        attachListener()
         return .enabled
+    }
+
+    /// Re-locks the data key with `newPassphrase`, keeping its id, so every
+    /// device keeps syncing. No-op when sync is off on this phone.
+    func changePassphrase(to newPassphrase: String) async throws {
+        guard isEnabled, let uid, uid == boundUID, let (keyID, key) = dataKey else { return }
+        try await FirestoreSyncRemote.putKey(uid: uid, key: SyncCrypto.wrap(key, passphrase: newPassphrase, keyId: keyID))
+    }
+
+    /// Plan or account changed: resume a paused sync as soon as it may run.
+    func accountOrPlanChanged() {
+        guard isEnabled, let container else { return }
+        if pause == .none {
+            Task { await sync(container: container); attachListener() }
+        } else {
+            detachListener()
+        }
     }
 
     /// After the key changed on another device.
@@ -131,8 +183,11 @@ final class CloudSyncCenter {
 
     /// Stops syncing on this phone; data here and in the cloud stays.
     func disable() {
+        detachListener()
         isEnabled = false
         defaults.set(false, forKey: Keys.enabled)
+        defaults.removeObject(forKey: Keys.uid)
+        unreadable = 0
         resetState()
         needsPassphrase = false
         lastError = nil
@@ -150,6 +205,7 @@ final class CloudSyncCenter {
     /// Local edits: sync a little after the burst settles.
     func scheduleSoon(container: ModelContainer) {
         guard isEnabled else { return }
+        self.container = container
         pendingSync?.cancel()
         pendingSync = Task {
             try? await Task.sleep(for: .seconds(20))
@@ -161,7 +217,12 @@ final class CloudSyncCenter {
     // MARK: Sync
 
     func sync(container: ModelContainer) async {
-        guard isEnabled, canUse, !isSyncing, let uid else { return }
+        self.container = container
+        if isEnabled {
+            let serviceOn = await FirestoreSyncRemote.isServiceEnabled()
+            serviceOff = !serviceOn
+        }
+        guard isEnabled, pause == .none, FirestoreSyncRemote.isAvailable, !isSyncing, let uid else { return }
         isSyncing = true
         lastError = nil
         defer { isSyncing = false }
@@ -174,13 +235,48 @@ final class CloudSyncCenter {
             let context = syncContext(container)
             try ingestHistory(context)
             try await push(uid: uid, keyID: keyID, key: key, context: context)
-            try await pull(uid: uid, keyID: keyID, key: key, context: context)
+            unreadable = try await pull(uid: uid, keyID: keyID, key: key, context: context)
+            pruneHistory(context)
             let now = Date()
             lastSyncedAt = now
             defaults.set(now, forKey: Keys.lastSynced)
         } catch {
+            // A refused write after a plan change: the lease is gone. Refresh
+            // the plan; the section shows the pause instead of an error.
+            if (error as NSError).domain == "FIRFirestoreErrorDomain", (error as NSError).code == 7 {
+                await AppServices.shared.refreshEntitlements(force: true)
+                if pause != .none { return }
+            }
             lastError = error.localizedDescription
         }
+    }
+
+    // MARK: Live updates
+
+    /// While Tula is open: a one-document listener on the newest record, so
+    /// another device's write triggers a pull within seconds. Costs one read
+    /// per remote change and holds a single snapshot in memory.
+    func attachListener() {
+        guard listener == nil, isEnabled, pause == .none, let uid, container != nil else { return }
+        let me = deviceID
+        listener = FirestoreSyncRemote.watchNewest(uid: uid) { [weak self] device, serverTime in
+            Task { @MainActor in
+                guard let self, device != me,
+                      serverTime > Int64(self.defaults.integer(forKey: Keys.lastPulled)),
+                      let container = self.container else { return }
+                self.pendingSync?.cancel()
+                self.pendingSync = Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    await self.sync(container: container)
+                }
+            }
+        }
+    }
+
+    func detachListener() {
+        listener?.remove()
+        listener = nil
     }
 
     private func syncContext(_ container: ModelContainer) -> ModelContext {
@@ -278,6 +374,14 @@ final class CloudSyncCenter {
         ledger.save()
     }
 
+    /// History is only needed until it's in the ledger; drop what's been read.
+    private func pruneHistory(_ context: ModelContext) {
+        guard let token = loadToken() else { return }
+        var descriptor = HistoryDescriptor<DefaultHistoryTransaction>()
+        descriptor.predicate = #Predicate { $0.token <= token }
+        try? context.deleteHistory(descriptor)
+    }
+
     private func markHistoryCaughtUp(_ context: ModelContext) {
         let all = (try? context.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>())) ?? []
         if let last = all.last { saveToken(last.token) }
@@ -311,15 +415,18 @@ final class CloudSyncCenter {
 
     // MARK: Pull
 
-    private func pull(uid: String, keyID: String, key: Data, context: ModelContext) async throws {
+    /// Applies remote changes; returns how many couldn't be decrypted.
+    private func pull(uid: String, keyID: String, key: Data, context: ModelContext) async throws -> Int {
         var cursor = Int64(defaults.integer(forKey: Keys.lastPulled))
         let remote = try await FirestoreSyncRemote.pull(uid: uid, since: cursor)
         var staged: [(type: String, id: String, record: Data?, modifiedAt: Int64)] = []
+        var unreadable = 0
         for r in remote {
             cursor = max(cursor, r.serverTime)
-            guard r.device != deviceID, r.keyId == keyID,
+            guard r.device != deviceID else { continue }
+            guard r.keyId == keyID,
                   let body = SyncCrypto.openRecord(r.body, dataKey: key, uid: uid, id: r.id),
-                  let (type, record) = SyncRecordCodec.parseEnvelope(body) else { continue }
+                  let (type, record) = SyncRecordCodec.parseEnvelope(body) else { unreadable += 1; continue }
             if let mine = ledger.entries[r.id]?.modifiedAt, mine >= r.modifiedAt { continue }
             staged.append((type, r.id, r.deleted ? nil : record, r.modifiedAt))
         }
@@ -343,6 +450,7 @@ final class CloudSyncCenter {
             ledger.save()
         }
         defaults.set(Int(cursor), forKey: Keys.lastPulled)
+        return unreadable
     }
 
     /// Joining another device's account: remove this phone's records outright,
@@ -361,6 +469,8 @@ final class CloudSyncCenter {
         try context.delete(model: Account.self)
         try context.save()
     }
+
+    static let serviceOffMessage = "Sync is switched off on Tula's servers for now. Your data is safe; try again later."
 
     nonisolated static func millis(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 }

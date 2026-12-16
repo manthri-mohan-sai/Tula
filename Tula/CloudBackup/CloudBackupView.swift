@@ -33,6 +33,7 @@ struct CloudBackupView: View {
     @State private var showingSyncPassphrase = false
     @State private var syncPassphrase = ""
     @State private var showingProPaywall = false
+    @State private var showingChangePassphrase = false
     @FocusState private var passphraseFocused: Bool
 
     private static let minPassphrase = 6
@@ -53,9 +54,11 @@ struct CloudBackupView: View {
                 if center.availability == .needsPlan {
                     if EntitlementsStore.shared.current.plan == .free {
                         Section {
-                            Button("See Plus") { showingPaywall = true }
+                            Button(center.automatic ? "Daily backups paused · See Plus" : "See Plus") { showingPaywall = true }
                         } footer: {
-                            Text("New backups need Plus or Pro. Backups you already have can always be restored.")
+                            Text(center.automatic
+                                 ? "They pick up again when Plus or Pro is back. Backups you already have can always be restored."
+                                 : "New backups need Plus or Pro. Backups you already have can always be restored.")
                         }
                     } else {
                         Section {
@@ -123,7 +126,7 @@ struct CloudBackupView: View {
             Button("Replace and Sync", role: .destructive) { enableSync(replace: true) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Another device already syncs this account. Turning sync on replaces everything on this iPhone with the synced data. Make a backup first if this iPhone has anything you want to keep.")
+            Text("Another device already syncs this account. Turning sync on replaces everything on this iPhone with the synced data, including private expenses and the vault (this iPhone's own lock protects them). Make a backup first if this iPhone has anything you want to keep.")
         }
         .alert("Enter your backup passphrase", isPresented: $showingSyncPassphrase) {
             SecureField("Passphrase", text: $syncPassphrase)
@@ -131,6 +134,14 @@ struct CloudBackupView: View {
             Button("Cancel", role: .cancel) { syncPassphrase = "" }
         } message: {
             Text("The passphrase was changed on another device. Enter the new one to keep syncing.")
+        }
+        .sheet(isPresented: $showingChangePassphrase) {
+            ChangePassphraseSheet(minLength: Self.minPassphrase) { current, new in
+                run("Changing passphrase…") {
+                    try await center.changePassphrase(current: current, to: new)
+                    message = "Passphrase changed. Backups made before today still open with the old one."
+                }
+            }
         }
         .alert("Backup restored", isPresented: $restoreSuccess) {
             Button("OK") { dismiss() }
@@ -184,6 +195,11 @@ struct CloudBackupView: View {
             } label: {
                 Label("Back up now", systemImage: "icloud.and.arrow.up")
             }
+            Button {
+                showingChangePassphrase = true
+            } label: {
+                Label("Change passphrase", systemImage: "key")
+            }
         } header: {
             Text("Backups")
         } footer: {
@@ -203,30 +219,50 @@ struct CloudBackupView: View {
             } else {
                 Toggle("Sync this iPhone", isOn: Binding(get: { sync.isEnabled }, set: { $0 ? enableSync(replace: false) : sync.disable() }))
                 if sync.isEnabled {
-                    if sync.needsPassphrase {
-                        Button("Enter passphrase to keep syncing") { showingSyncPassphrase = true }
-                    } else {
-                        Button {
-                            Task { await sync.sync(container: context.container) }
-                        } label: {
-                            LabeledContent(sync.isSyncing ? "Syncing…" : "Sync now") {
-                                if let error = sync.lastError {
-                                    Text(error).font(.caption).foregroundStyle(.red)
-                                } else if let last = sync.lastSyncedAt {
-                                    Text(last.formatted(.relative(presentation: .named)))
-                                }
-                            }
+                    switch sync.pause {
+                    case .plan:
+                        Button { showingProPaywall = true } label: {
+                            LabeledContent("Paused · part of Pro") { Text("See Pro") }
                         }
-                        .disabled(sync.isSyncing)
+                    case .signedOut, .otherAccount:
+                        LabeledContent("Paused") { Text("Sign in with the account sync was turned on for").font(.caption) }
+                    case .service:
+                        LabeledContent("Paused by Tula") { Text("Your data is safe").font(.caption) }
+                    case .none:
+                        syncStatusRow
                     }
                 }
             }
         } header: {
             Text("Sync across devices · Beta")
         } footer: {
-            Text(sync.canUse || sync.isEnabled
-                 ? "Keeps Tula in step on your iPhone and Android phones. Uses your backup passphrase; only your devices can read the data."
+            Text(sync.pause == .plan
+                 ? "Your data stays here and in the cloud. Sync picks up again when Pro is back."
+                 : sync.canUse || sync.isEnabled
+                 ? "Keeps Tula in step on your iPhone and Android phones, private items included. Uses your backup passphrase; only your devices can read the data."
                  : "Part of Pro. Keeps Tula in step on your iPhone and Android phones, encrypted end to end.")
+        }
+    }
+
+    @ViewBuilder
+    private var syncStatusRow: some View {
+        if sync.needsPassphrase {
+            Button("Enter passphrase to keep syncing") { showingSyncPassphrase = true }
+        } else {
+            Button {
+                Task { await sync.sync(container: context.container) }
+            } label: {
+                LabeledContent(sync.isSyncing ? "Syncing…" : "Sync now") {
+                    if let error = sync.lastError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    } else if let last = sync.lastSyncedAt {
+                        Text(sync.unreadable > 0
+                             ? "\(last.formatted(.relative(presentation: .named))) · \(sync.unreadable) couldn't be read"
+                             : last.formatted(.relative(presentation: .named)))
+                    }
+                }
+            }
+            .disabled(sync.isSyncing)
         }
     }
 
@@ -346,6 +382,47 @@ struct CloudBackupView: View {
                 try await work()
             } catch {
                 message = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Current, new and confirm. Checking the current one happens in
+/// `CloudBackupCenter.changePassphrase`.
+private struct ChangePassphraseSheet: View {
+    let minLength: Int
+    let onChange: (String, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var new = ""
+    @State private var confirm = ""
+
+    private var valid: Bool { !current.isEmpty && new.count >= minLength && new == confirm && new != current }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("Current passphrase", text: $current).textContentType(.password)
+                }
+                Section {
+                    SecureField("New passphrase", text: $new).textContentType(.newPassword)
+                    SecureField("Confirm new passphrase", text: $confirm).textContentType(.newPassword)
+                } footer: {
+                    Text("New backups and sync use the new passphrase on every device. Backups made before now still need the old one, so keep it until they've been replaced.")
+                }
+            }
+            .navigationTitle("Change Passphrase")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Change") {
+                        onChange(current, new)
+                        dismiss()
+                    }
+                    .disabled(!valid)
+                }
             }
         }
     }

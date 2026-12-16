@@ -115,6 +115,8 @@ final class AppServices {
         if pendingGrantEnding == nil {
             pendingGrantEnding = trial.pendingSheet(hasStorePlan: hasStorePlan)
         }
+        // Sign-in, sign-out and plan changes all land here.
+        CloudSyncCenter.shared.accountOrPlanChanged()
     }
 
     func dismissGrantEnding() {
