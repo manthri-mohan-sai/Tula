@@ -18,10 +18,19 @@ import Foundation
 import SwiftData
 
 nonisolated enum EnableSyncResult: Equatable, Sendable {
-    case enabled
-    /// Another device already syncs this account: turning on replaces this phone's data.
-    case needsReplaceConfirmation
+    /// `merged` is set when this phone's data was merged in.
+    case enabled(merged: SyncMergeSummary?)
+    /// Another device already syncs this account: ask whether to merge or replace.
+    case needsJoinChoice
     case failed(String)
+}
+
+/// Joining an account another device already syncs.
+nonisolated enum SyncJoinMode: Sendable {
+    /// Keep this phone's data and fold in what's the same (recommended).
+    case merge
+    /// Take the synced data; this phone's data goes.
+    case replace
 }
 
 /// Why a turned-on sync isn't running right now.
@@ -111,22 +120,28 @@ final class CloudSyncCenter {
 
     // MARK: On / off
 
-    func enable(passphrase: String, replaceLocal: Bool = false, container: ModelContainer) async -> EnableSyncResult {
+    func enable(passphrase: String, join: SyncJoinMode? = nil, container: ModelContainer) async -> EnableSyncResult {
         guard let uid, canUse else { return .failed("Sync across devices needs Pro and a signed-in account.") }
         self.container = container
+        var merged: SyncMergeSummary?
         do {
             guard await FirestoreSyncRemote.isServiceEnabled() else { return .failed(Self.serviceOffMessage) }
             await AppServices.shared.refreshEntitlements(force: true)
             let existing = try await FirestoreSyncRemote.getKey(uid: uid)
             let resuming = boundUID == uid
-            if existing != nil && !replaceLocal && !resuming { return .needsReplaceConfirmation }
+            if existing != nil && join == nil && !resuming { return .needsJoinChoice }
             let context = syncContext(container)
             if let existing, resuming {
                 storeDataKey(id: existing.keyId, key: try SyncCrypto.unwrap(existing, passphrase: passphrase))
             } else if let existing {
                 resetState()
-                storeDataKey(id: existing.keyId, key: try SyncCrypto.unwrap(existing, passphrase: passphrase))
-                try wipeLocal(in: context)
+                let key = try SyncCrypto.unwrap(existing, passphrase: passphrase)
+                storeDataKey(id: existing.keyId, key: key)
+                if join == .merge {
+                    merged = try await merge(uid: uid, keyID: existing.keyId, key: key, context: context)
+                } else {
+                    try wipeLocal(in: context)
+                }
             } else {
                 resetState()
                 let key = SyncCrypto.newDataKey()
@@ -146,7 +161,7 @@ final class CloudSyncCenter {
         }
         await sync(container: container)
         attachListener()
-        return .enabled
+        return .enabled(merged: merged)
     }
 
     /// Re-locks the data key with `newPassphrase`, keeping its id, so every
@@ -451,6 +466,102 @@ final class CloudSyncCenter {
         }
         defaults.set(Int(cursor), forKey: Keys.lastPulled)
         return unreadable
+    }
+
+    // MARK: Merge
+
+    /// Joins an account another device already syncs without losing this
+    /// phone's data: synced records are applied, local duplicates of them fold
+    /// in (references moved, receipt photo kept), and everything else here is
+    /// left in the ledger for the next push. See SyncMergePlanner.
+    private func merge(uid: String, keyID: String, key: Data, context: ModelContext) async throws -> SyncMergeSummary {
+        var cursor: Int64 = 0
+        var unreadable = 0
+        var opened: [(record: RemoteSyncRecord, type: String, json: Data?)] = []
+        for r in try await FirestoreSyncRemote.pull(uid: uid, since: 0) {
+            cursor = max(cursor, r.serverTime)
+            guard r.keyId == keyID,
+                  let body = SyncCrypto.openRecord(r.body, dataKey: key, uid: uid, id: r.id),
+                  let (type, record) = SyncRecordCodec.parseEnvelope(body) else { unreadable += 1; continue }
+            opened.append((r, type, r.deleted ? nil : record))
+        }
+        let remoteLive = opened.compactMap { o in
+            o.json.flatMap(Self.object).map { SyncMergeRecord(type: o.type, id: o.record.id, json: $0) }
+        }
+        let mine = try localRecords(context)
+        let plan = SyncMergePlanner.plan(local: mine, remote: remoteLive)
+
+        let rank = { (type: String) in SyncMergePlanner.order.firstIndex(of: type) ?? 99 }
+        for o in opened.sorted(by: { rank($0.type) < rank($1.type) }) {
+            if let json = o.json {
+                try SyncRecordCodec.apply(type: o.type, json: json, in: context)
+            } else {
+                try SyncRecordCodec.delete(type: o.type, id: o.record.id, in: context)
+            }
+        }
+        try context.save()
+        for r in plan.enriched + plan.rewrites {
+            try SyncRecordCodec.apply(type: r.type, json: JSONSerialization.data(withJSONObject: r.json), in: context)
+        }
+        // Children were moved above, so the duplicate parents can go.
+        for d in plan.duplicates {
+            if d.type == "expense" { adoptReceipt(from: d.localID, to: d.remoteID, in: context) }
+            try SyncRecordCodec.delete(type: d.type, id: d.localID, in: context)
+        }
+        try context.save()
+
+        // Everything here is pending, then synced records that weren't changed
+        // above are marked in sync so they aren't uploaded back.
+        seedLedger(from: context)
+        let enrichedIDs = Set(plan.enriched.map { $0.id.lowercased() })
+        for o in opened where !enrichedIDs.contains(o.record.id.lowercased()) {
+            ledger.markSynced(id: o.record.id.lowercased(), at: o.record.modifiedAt)
+        }
+        ledger.save()
+        defaults.set(Int(cursor), forKey: Keys.lastPulled)
+        self.unreadable = unreadable
+        return SyncMergeSummary(matched: plan.duplicates.count, uploaded: mine.count - plan.duplicates.count,
+                                downloaded: remoteLive.count)
+    }
+
+    /// Every record here in the shared data model.
+    private func localRecords(_ context: ModelContext) throws -> [SyncMergeRecord] {
+        var out: [SyncMergeRecord] = []
+        func add<T: PersistentModel>(_ type: T.Type, _ name: String, _ id: (T) -> UUID) throws {
+            for m in try context.fetch(FetchDescriptor<T>()) {
+                let key = id(m).uuidString.lowercased()
+                if let data = try SyncRecordCodec.encode(type: name, id: key, in: context), let json = Self.object(data) {
+                    out.append(SyncMergeRecord(type: name, id: key, json: json))
+                }
+            }
+        }
+        try add(Account.self, "account") { $0.id }
+        try add(Category.self, "category") { $0.id }
+        try add(RecurringRule.self, "recurringRule") { $0.id }
+        try add(MerchantRule.self, "merchantRule") { $0.id }
+        try add(Budget.self, "budget") { $0.id }
+        try add(Expense.self, "expense") { $0.id }
+        try add(Transfer.self, "transfer") { $0.id }
+        try add(BalanceAdjustment.self, "balanceAdjustment") { $0.id }
+        try add(Debt.self, "debt") { $0.id }
+        return out
+    }
+
+    /// Receipt photos never sync: a duplicate hands its photo to the synced expense.
+    private func adoptReceipt(from localID: String, to remoteID: String, in context: ModelContext) {
+        guard let fromID = UUID(uuidString: localID), let toID = UUID(uuidString: remoteID) else { return }
+        func expense(_ id: UUID) -> Expense? {
+            var d = FetchDescriptor<Expense>(predicate: #Predicate { $0.id == id })
+            d.fetchLimit = 1
+            return try? context.fetch(d).first
+        }
+        guard let from = expense(fromID), let photo = from.receiptImageData,
+              let to = expense(toID), to.receiptImageData == nil else { return }
+        to.receiptImageData = photo
+    }
+
+    nonisolated private static func object(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     /// Joining another device's account: remove this phone's records outright,

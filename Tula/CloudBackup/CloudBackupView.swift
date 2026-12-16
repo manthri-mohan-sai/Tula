@@ -122,11 +122,12 @@ struct CloudBackupView: View {
             Text("It's removed from the cloud for good.")
         }
         .paywallSheet(isPresented: $showingProPaywall, highlight: .pro)
-        .alert("Use your synced data?", isPresented: $confirmReplace) {
-            Button("Replace and Sync", role: .destructive) { enableSync(replace: true) }
+        .alert("This account already syncs", isPresented: $confirmReplace) {
+            Button("Merge and Sync") { enableSync(join: .merge) }
+            Button("Replace This iPhone's Data", role: .destructive) { enableSync(join: .replace) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Another device already syncs this account. Turning sync on replaces everything on this iPhone with the synced data, including private expenses and the vault (this iPhone's own lock protects them). Make a backup first if this iPhone has anything you want to keep.")
+            Text("Merge keeps this iPhone's data and joins it with your synced data. Accounts, categories and spends that are the same on both are matched, not doubled. Replace drops this iPhone's data and uses the synced data only. Private expenses and the vault come across either way; this iPhone's own lock protects them.")
         }
         .alert("Enter your backup passphrase", isPresented: $showingSyncPassphrase) {
             SecureField("Passphrase", text: $syncPassphrase)
@@ -217,7 +218,7 @@ struct CloudBackupView: View {
             if !sync.canUse && !sync.isEnabled {
                 Button("See Pro") { showingProPaywall = true }
             } else {
-                Toggle("Sync this iPhone", isOn: Binding(get: { sync.isEnabled }, set: { $0 ? enableSync(replace: false) : sync.disable() }))
+                Toggle("Sync this iPhone", isOn: Binding(get: { sync.isEnabled }, set: { $0 ? enableSync(join: nil) : sync.disable() }))
                 if sync.isEnabled {
                     switch sync.pause {
                     case .plan:
@@ -266,18 +267,24 @@ struct CloudBackupView: View {
         }
     }
 
-    private func enableSync(replace: Bool) {
+    private func enableSync(join: SyncJoinMode?) {
         guard let passphrase = center.storedPassphrase else {
             message = "Set a backup passphrase first: sync uses the same one."
             return
         }
-        run("Turning on sync…") {
-            switch await sync.enable(passphrase: passphrase, replaceLocal: replace, container: context.container) {
-            case .enabled: message = "Sync is on. Changes stay encrypted on every device."
-            case .needsReplaceConfirmation: confirmReplace = true
+        run(join == .merge ? "Merging…" : "Turning on sync…") {
+            switch await sync.enable(passphrase: passphrase, join: join, container: context.container) {
+            case .enabled(let merged): message = Self.enabledMessage(merged)
+            case .needsJoinChoice: confirmReplace = true
             case .failed(let reason): message = reason
             }
         }
+    }
+
+    private static func enabledMessage(_ m: SyncMergeSummary?) -> String {
+        guard let m else { return "Sync is on. Changes stay encrypted on every device." }
+        if m.matched == 0 { return "Sync is on. \(m.uploaded) items from this iPhone are joining your synced data." }
+        return "Sync is on. \(m.matched) items were already synced and merged; \(m.uploaded) new ones from this iPhone are joining."
     }
 
     private func unlockSync() {
