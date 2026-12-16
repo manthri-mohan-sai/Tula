@@ -318,6 +318,7 @@ struct TulaApp: App {
         let container = sharedContainer
         Task { await MonthlyReportCenter.shared.runIfNeeded(container: container) }
         Task { await CloudBackupCenter.shared.runIfDue(container: container) }
+        Task { await CloudSyncCenter.shared.sync(container: container) }
         Task.detached {
             let ctx = ModelContext(container)
             let upcomingRecurrings = buildUpcomingRecurrings(in: ctx)
@@ -538,6 +539,11 @@ struct RootTabView: View {
         // Expense sheet directly. `tula://voice` keeps the user on Home
         // and posts a notification that the QuickLogBar listens to —
         // starting voice capture without manual tap.
+        // Local saves schedule an encrypted sync shortly after; sync's own saves don't.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { note in
+            guard (note.object as? ModelContext)?.author != CloudSyncCenter.author else { return }
+            CloudSyncCenter.shared.scheduleSoon(container: modelContext.container)
+        }
         .onOpenURL { url in
             if GoogleSignInFlow.handle(url) { return }
             if !launchAnimationDone { launchAnimationDone = true }

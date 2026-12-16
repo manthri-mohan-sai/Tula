@@ -130,6 +130,7 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
                 task.setTaskCompleted(success: false)
                 return
             }
+            await CloudSyncCenter.shared.sync(container: container)
             await CloudBackupCenter.shared.runIfDue(container: container)
             task.setTaskCompleted(success: true)
         }

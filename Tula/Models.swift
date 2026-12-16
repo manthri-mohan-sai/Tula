@@ -12,7 +12,8 @@ import SwiftData
 /// useful in v2 if/when we support multi-currency.
 @Model
 final class Account {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""                  // User-visible: "HDFC Bank", "Cash", "ICICI CC"
     var kind: AccountKind = AccountKind.bank
     var currencyCode: String = "INR"
@@ -151,7 +152,8 @@ enum AccountKind: String, Codable, CaseIterable {
 
 @Model
 final class Category {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var iconKey: String = "questionmark.circle"
     var colorHex: String = "#888888"
@@ -178,7 +180,8 @@ final class Category {
 /// A consumption event. Reduces net worth. Counted in "spent this month".
 @Model
 final class Expense {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var amount: Double = 0
     var date: Date = Date()
     var merchant: String? = nil
@@ -320,7 +323,8 @@ enum ExpenseSource: String, Codable {
 /// (Bank → CC), bank-to-bank transfer.
 @Model
 final class Transfer {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var amount: Double = 0
     var date: Date = Date()
     var note: String? = nil
@@ -382,7 +386,8 @@ enum DebtEntryKind: String, Codable {
 /// (`DebtEntry.accountFlow`) but never touch spend totals or budgets.
 @Model
 final class Debt {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     /// As the user wrote it — "Kaavuri Gopi".
     var person: String = ""
     /// `DebtMath.personKey(person)`: one ledger per person and direction.
@@ -534,7 +539,8 @@ nonisolated enum DebtMath {
 /// individually deletable.
 @Model
 final class BalanceAdjustment {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
 
     /// Signed correction applied to the account balance: target − previous.
     /// Positive raised the balance, negative lowered it.
@@ -573,7 +579,8 @@ enum AdjustmentSource: String, Codable, CaseIterable {
 /// e.g. "Netflix ₹649 on HDFC CC on the 12th every month."
 @Model
 final class RecurringRule {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var name: String = ""
     var amount: Double = 0
     var kind: RecurringKind = RecurringKind.expense
@@ -863,7 +870,8 @@ enum CustomIntervalUnit: String, Codable, CaseIterable, Identifiable {
 /// and grows as the user logs new merchants.
 @Model
 final class MerchantRule {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var pattern: String = ""           // Lowercased substring. "swiggy", "zomato"
     var category: Category?
     var account: Account?              // Optional default account for this merchant

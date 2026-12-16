@@ -28,6 +28,11 @@ struct CloudBackupView: View {
     @State private var showingPaywall = false
     @State private var showingAccount = false
     @State private var showingIntro = false
+    @State private var sync = CloudSyncCenter.shared
+    @State private var confirmReplace = false
+    @State private var showingSyncPassphrase = false
+    @State private var syncPassphrase = ""
+    @State private var showingProPaywall = false
     @FocusState private var passphraseFocused: Bool
 
     private static let minPassphrase = 6
@@ -64,6 +69,7 @@ struct CloudBackupView: View {
                 } else {
                     settingsSection
                 }
+                if center.hasPassphrase { syncSection }
                 if !backups.isEmpty { restoreSection }
             }
             if let message {
@@ -111,6 +117,20 @@ struct CloudBackupView: View {
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("It's removed from the cloud for good.")
+        }
+        .paywallSheet(isPresented: $showingProPaywall, highlight: .pro)
+        .alert("Use your synced data?", isPresented: $confirmReplace) {
+            Button("Replace and Sync", role: .destructive) { enableSync(replace: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Another device already syncs this account. Turning sync on replaces everything on this iPhone with the synced data. Make a backup first if this iPhone has anything you want to keep.")
+        }
+        .alert("Enter your backup passphrase", isPresented: $showingSyncPassphrase) {
+            SecureField("Passphrase", text: $syncPassphrase)
+            Button("Unlock") { unlockSync() }
+            Button("Cancel", role: .cancel) { syncPassphrase = "" }
+        } message: {
+            Text("The passphrase was changed on another device. Enter the new one to keep syncing.")
         }
         .alert("Backup restored", isPresented: $restoreSuccess) {
             Button("OK") { dismiss() }
@@ -171,6 +191,67 @@ struct CloudBackupView: View {
                 Text("Last backup \(last.formatted(.relative(presentation: .named))). The newest 7 are kept.")
             } else {
                 Text("No cloud backup yet. The newest 7 are kept. Receipt photos make backups bigger.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var syncSection: some View {
+        Section {
+            if !sync.canUse && !sync.isEnabled {
+                Button("See Pro") { showingProPaywall = true }
+            } else {
+                Toggle("Sync this iPhone", isOn: Binding(get: { sync.isEnabled }, set: { $0 ? enableSync(replace: false) : sync.disable() }))
+                if sync.isEnabled {
+                    if sync.needsPassphrase {
+                        Button("Enter passphrase to keep syncing") { showingSyncPassphrase = true }
+                    } else {
+                        Button {
+                            Task { await sync.sync(container: context.container) }
+                        } label: {
+                            LabeledContent(sync.isSyncing ? "Syncing…" : "Sync now") {
+                                if let error = sync.lastError {
+                                    Text(error).font(.caption).foregroundStyle(.red)
+                                } else if let last = sync.lastSyncedAt {
+                                    Text(last.formatted(.relative(presentation: .named)))
+                                }
+                            }
+                        }
+                        .disabled(sync.isSyncing)
+                    }
+                }
+            }
+        } header: {
+            Text("Sync across devices · Beta")
+        } footer: {
+            Text(sync.canUse || sync.isEnabled
+                 ? "Keeps Tula in step on your iPhone and Android phones. Uses your backup passphrase; only your devices can read the data."
+                 : "Part of Pro. Keeps Tula in step on your iPhone and Android phones, encrypted end to end.")
+        }
+    }
+
+    private func enableSync(replace: Bool) {
+        guard let passphrase = center.storedPassphrase else {
+            message = "Set a backup passphrase first: sync uses the same one."
+            return
+        }
+        run("Turning on sync…") {
+            switch await sync.enable(passphrase: passphrase, replaceLocal: replace, container: context.container) {
+            case .enabled: message = "Sync is on. Changes stay encrypted on every device."
+            case .needsReplaceConfirmation: confirmReplace = true
+            case .failed(let reason): message = reason
+            }
+        }
+    }
+
+    private func unlockSync() {
+        let typed = syncPassphrase
+        syncPassphrase = ""
+        run("Unlocking sync…") {
+            if await sync.unlock(passphrase: typed, container: context.container) {
+                center.setPassphrase(typed)
+            } else {
+                message = sync.lastError ?? "That passphrase doesn't match."
             }
         }
     }

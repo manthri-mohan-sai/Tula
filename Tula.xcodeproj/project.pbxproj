@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4A1C0E3130DF110000A1B2C1 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */; };
 		47379214307CFD19002030D7 /* TulaWatch Watch App.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 47379213307CFD19002030D7 /* TulaWatch Watch App.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4737942B307D0043002030D7 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAC2FC7308C00E58C93 /* WidgetKit.framework */; };
 		4737942C307D0043002030D7 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAE2FC7308C00E58C93 /* SwiftUI.framework */; };
@@ -314,6 +315,7 @@
 				4788593230CC2C4300CEB4FE /* FirebaseAuth in Frameworks */,
 				4A1C0E2D30DF110000A1B2C1 /* GoogleSignIn in Frameworks */,
 				4A1C0E2F30DF110000A1B2C1 /* FirebaseStorage in Frameworks */,
+				4A1C0E3130DF110000A1B2C1 /* FirebaseFirestore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -494,6 +496,7 @@
 				4788593830CC2C7600CEB4FE /* RevenueCatUI */,
 				4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */,
 				4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */,
+				4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */,
 			);
 			productName = Tula;
 			productReference = 47FE5AB82FC5D3B200E58C93 /* Tula.app */;
@@ -1304,6 +1307,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
+		};
 		4788592F30CC2C4300CEB4FE /* FirebaseAppCheck */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;

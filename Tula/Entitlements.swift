@@ -59,6 +59,8 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     /// New cloud backups (contract v2.7). Restoring and deleting existing
     /// ones stay open on every plan.
     case cloudBackup
+    /// Encrypted sync across devices (contract v2.8, beta).
+    case cloudSync
 
     /// Cheapest plan that unlocks the feature — drives upsell copy.
     var minimumPlan: PlanTier {
@@ -66,7 +68,7 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
         case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud, .receiptItems, .tulaAi,
              .lendBorrow, .cloudBackup:
             return .plus
-        case .aiReview, .privateExpenses, .privateVault:
+        case .aiReview, .privateExpenses, .privateVault, .cloudSync:
             return .pro
         }
     }
@@ -331,7 +333,7 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
         case .free: return []
         case .plus: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi, .cloudBackup]
         case .pro: return [.byok, .pdfExport, .scanCloud, .receiptItems, .tulaAi, .cloudBackup,
-                           .aiReview, .privateExpenses, .privateVault]
+                           .aiReview, .privateExpenses, .privateVault, .cloudSync]
         }
     }
 

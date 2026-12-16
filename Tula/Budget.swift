@@ -13,7 +13,8 @@ import SwiftData
 /// all categories. Used for "₹50,000/month total" style caps.
 @Model
 final class Budget {
-    var id: UUID = UUID()
+    /// Kept in history after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
     var amount: Double = 0
 
     /// Stored as String for SwiftData compatibility — use `period` for typed access.

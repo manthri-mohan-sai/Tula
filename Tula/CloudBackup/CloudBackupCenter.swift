@@ -104,6 +104,9 @@ final class CloudBackupCenter {
         hasPassphrase = true
     }
 
+    /// The backup passphrase, which also locks sync's key (contract v2.8).
+    var storedPassphrase: String? { passphrase }
+
     private var passphrase: String? {
         keychain.data(for: Keys.passphrase).flatMap { String(data: $0, encoding: .utf8) }
     }
