@@ -18,8 +18,10 @@ struct CloudBackupIntroView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            hero
+            // The hero scrolls with the text and runs under the status bar, so
+            // no gap opens between them while scrolling.
             ScrollView {
+                hero
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2, content: {
                         Text("Your backups, your key")
@@ -43,7 +45,10 @@ struct CloudBackupIntroView: View {
                     .padding(.bottom, 20)
                 }
                 .padding(.horizontal, 28)
+                .padding(.top, 24)
             }
+            .ignoresSafeArea(edges: .top)
+            .scrollBounceBehavior(.basedOnSize)
             VStack(spacing: 12) {
                 Text("Save it in your Passwords app or write it down and keep it somewhere safe.")
                     .font(.footnote)
@@ -85,8 +90,7 @@ struct CloudBackupIntroView: View {
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 220)
-        .ignoresSafeArea(edges: .top)
+        .frame(height: 280)
     }
 
     private func point(_ symbol: String, _ title: String, _ detail: String) -> some View {
