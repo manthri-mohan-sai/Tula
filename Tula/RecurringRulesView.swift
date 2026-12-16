@@ -68,8 +68,11 @@ struct RecurringRulesView: View {
                 } else if allRules.isEmpty {
                     ScrollView { emptyState.padding(.horizontal, Spacing.md).padding(.vertical, Spacing.sm) }
                 } else {
+                    let groups = MonthGroups(activeRules)
                     ruleList(sections:
-                        (activeRules.isEmpty ? [] : [("Active", activeRules)])
+                        (groups.due.isEmpty ? [] : [("Due this month", groups.due)])
+                        + (groups.paid.isEmpty ? [] : [("Paid this month", groups.paid)])
+                        + (groups.later.isEmpty ? [] : [("Later", groups.later)])
                         + (pausedRules.isEmpty ? [] : [("Paused", pausedRules)])
                         + (endedRules.isEmpty ? [] : [("Ended", endedRules)])
                     )
@@ -1392,5 +1395,36 @@ extension RecurringRule {
         if isEMI, installmentTotal > 0, installmentsPaid >= installmentTotal { return true }
         guard let endDate else { return false }
         return endDate < calendar.startOfDay(for: now)
+    }
+}
+
+/// Splits active rules by this calendar month: still due (overdue first),
+/// already logged with the next one after this month, or not due this month.
+private struct MonthGroups {
+    var due: [RecurringRule] = []
+    var paid: [RecurringRule] = []
+    var later: [RecurringRule] = []
+
+    init(_ rules: [RecurringRule], now: Date = .now, calendar: Calendar = .current) {
+        guard let month = calendar.dateInterval(of: .month, for: now) else {
+            due = rules
+            return
+        }
+        var dueWithDate: [(RecurringRule, Date)] = []
+        for rule in rules {
+            let next = RecurringEngine.nextDueDate(for: rule)
+            let loggedThisMonth = [rule.lastGeneratedDate, rule.lastPaidDate]
+                .compactMap { $0 }
+                .contains { month.contains($0) }
+            if let next, next < month.end {
+                dueWithDate.append((rule, next))
+            } else if loggedThisMonth {
+                paid.append(rule)
+            } else {
+                later.append(rule)
+            }
+        }
+        due = dueWithDate.sorted { $0.1 < $1.1 }.map(\.0)
+        later.sort { (RecurringEngine.nextDueDate(for: $0) ?? .distantFuture) < (RecurringEngine.nextDueDate(for: $1) ?? .distantFuture) }
     }
 }
