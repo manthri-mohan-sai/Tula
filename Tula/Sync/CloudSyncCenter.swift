@@ -16,6 +16,7 @@
 
 import Foundation
 import SwiftData
+import os
 
 nonisolated enum EnableSyncResult: Equatable, Sendable {
     /// `merged` is set when this phone's data was merged in.
@@ -257,6 +258,7 @@ final class CloudSyncCenter {
         isSyncing = true
         lastError = nil
         defer { isSyncing = false }
+        var step = "key"
         do {
             guard let (keyID, key) = dataKey,
                   let serverKey = try await FirestoreSyncRemote.getKey(uid: uid), serverKey.keyId == keyID else {
@@ -264,7 +266,9 @@ final class CloudSyncCenter {
                 return
             }
             let context = syncContext(container)
+            step = "reading changes"
             try ingestHistory(context)
+            step = "receipt photos"
             // Photos first: each uploaded one marks its expense changed, so this push carries the ref.
             let changedExpenses = ledger.pending.filter { $0.1.type == "expense" }.map { ($0.0, $0.1.deleted) }
             let touched = await ReceiptSyncCenter.shared.syncPending(uid: uid, key: key, context: context, changed: changedExpenses)
@@ -273,7 +277,9 @@ final class CloudSyncCenter {
                 for id in touched { ledger.touch(id: id, type: "expense", at: now, deleted: false) }
                 ledger.save()
             }
+            step = "uploading"
             try await push(uid: uid, keyID: keyID, key: key, context: context)
+            step = "downloading"
             unreadable = try await pull(uid: uid, keyID: keyID, key: key, context: context)
             pruneHistory(context)
             let now = Date()
@@ -286,7 +292,8 @@ final class CloudSyncCenter {
                 await AppServices.shared.refreshEntitlements(force: true)
                 if pause != .none { return }
             }
-            lastError = error.localizedDescription
+            Self.log.error("Sync failed while \(step, privacy: .public): \(String(describing: error), privacy: .public)")
+            lastError = "Couldn't finish syncing (\(step)). Tula will try again."
         }
     }
 
@@ -625,6 +632,8 @@ final class CloudSyncCenter {
     }
 
     static let serviceOffMessage = "Sync is switched off on Tula's servers for now. Your data is safe; try again later."
+
+    private static let log = Logger(subsystem: "com.app.tula", category: "sync")
 
     nonisolated static func millis(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 }
