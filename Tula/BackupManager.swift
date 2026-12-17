@@ -397,8 +397,13 @@ enum BackupManager {
     /// existing data is wiped and replaced. (Merge restore is interesting
     /// but error-prone for v1; explicit replace is safer.)
     @MainActor
+    /// Daily auto-backups are plain JSON (no passphrase); exported backups are encrypted.
+    static func isPlainBackup(_ data: Data) -> Bool {
+        data.prefix(64).first { !($0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09) } == UInt8(ascii: "{")
+    }
+
     static func importBackup(_ data: Data, into context: ModelContext, passphrase: String) throws {
-        let jsonData = try decrypt(data, passphrase: passphrase)
+        let jsonData = isPlainBackup(data) ? data : try decrypt(data, passphrase: passphrase)
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

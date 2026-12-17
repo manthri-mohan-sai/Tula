@@ -33,6 +33,8 @@ struct BackupRestoreView: View {
     /// about to restore from.
     @State private var importedFileName: String?
     @State private var showingPassphrasePrompt = false
+    /// An auto-backup: plain JSON, restored without a passphrase.
+    @State private var importIsPlain = false
     @State private var restorePassphrase: String = ""
     @State private var restoreError: String?
     @State private var showingRestoreConfirm = false
@@ -104,8 +106,10 @@ struct BackupRestoreView: View {
                 handleFileImport(result)
             }
             .alert("Restore Backup", isPresented: $showingPassphrasePrompt) {
-                SecureField("Passphrase", text: $restorePassphrase)
-                    .textContentType(.password)
+                if !importIsPlain {
+                    SecureField("Passphrase", text: $restorePassphrase)
+                        .textContentType(.password)
+                }
                 Button("Restore", role: .destructive) { attemptRestore() }
                 Button("Cancel", role: .cancel) {
                     restorePassphrase = ""
@@ -113,7 +117,9 @@ struct BackupRestoreView: View {
                     importedFileName = nil
                 }
             } message: {
-                if let name = importedFileName {
+                if importIsPlain {
+                    Text("Restoring from \(importedFileName ?? "this auto-backup"). This will replace all current data.")
+                } else if let name = importedFileName {
                     Text("Restoring from \(name). This will replace all current data. Type the passphrase used when creating the backup.")
                 } else {
                     Text("This will replace all current data with the backup. Type the passphrase used when creating the backup.")
@@ -293,6 +299,7 @@ struct BackupRestoreView: View {
             let bytes = try Data(contentsOf: url)
             importedFileData = bytes
             importedFileName = url.lastPathComponent
+            importIsPlain = BackupManager.isPlainBackup(bytes)
             restorePassphrase = ""
             restoreError = nil
             showingPassphrasePrompt = true
