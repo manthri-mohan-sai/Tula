@@ -596,17 +596,22 @@ final class CloudSyncCenter {
     /// Joining another device's account: remove this phone's records outright,
     /// written as "sync" so nothing is pushed as a delete.
     private func wipeLocal(in context: ModelContext) throws {
-        try context.delete(model: DebtEntry.self)
-        try context.delete(model: LineItem.self)
-        try context.delete(model: Debt.self)
-        try context.delete(model: Expense.self)
-        try context.delete(model: Transfer.self)
-        try context.delete(model: BalanceAdjustment.self)
-        try context.delete(model: Budget.self)
-        try context.delete(model: RecurringRule.self)
-        try context.delete(model: MerchantRule.self)
-        try context.delete(model: Category.self)
-        try context.delete(model: Account.self)
+        // Row by row, not `delete(model:)`: a batch delete can't nullify the
+        // inverse relationships (DebtEntry.account and friends) and fails.
+        func purge<T: PersistentModel>(_ type: T.Type) throws {
+            for model in try context.fetch(FetchDescriptor<T>()) { context.delete(model) }
+        }
+        try purge(DebtEntry.self)
+        try purge(LineItem.self)
+        try purge(Debt.self)
+        try purge(Expense.self)
+        try purge(Transfer.self)
+        try purge(BalanceAdjustment.self)
+        try purge(Budget.self)
+        try purge(RecurringRule.self)
+        try purge(MerchantRule.self)
+        try purge(Category.self)
+        try purge(Account.self)
         try context.save()
     }
 
