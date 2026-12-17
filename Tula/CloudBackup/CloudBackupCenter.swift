@@ -140,8 +140,11 @@ final class CloudBackupCenter {
         guard EntitlementsStore.shared.access(.cloudBackup) == .granted else { throw CloudBackupError.notAllowed }
         guard let passphrase else { throw CloudBackupError.noPassphrase }
 
+        // Photos sync on their own while sync runs; backups then skip them
+        // (each of the 7 backups would store every photo again).
+        let photosSync = CloudSyncCenter.shared.isEnabled && CloudSyncCenter.shared.pause == .none
         let data = try BackupManager.exportBackup(from: ModelContext(container), passphrase: passphrase,
-                                                  includeAttachments: includeReceipts)
+                                                  includeAttachments: includeReceipts && !photosSync)
         let now = Date()
         let name = CloudBackupFile.name(for: now)
         try await upload(data, uid: uid, name: name)

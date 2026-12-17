@@ -23,9 +23,13 @@ struct ReceiptGalleryView: View {
     /// cell's `.task(id:)` so a JPEG is decoded once, off the main thread,
     /// rather than on every body pass / search keystroke.
     @State private var thumbnails: [UUID: UIImage] = [:]
+    /// Photos synced from another device and not downloaded yet; opening the
+    /// expense downloads them.
+    @State private var cloudOnly: [Expense] = []
+    private let receiptSync = ReceiptSyncCenter.shared
 
     private var receipts: [Expense] {
-        let shown = PrivacySession.shared.visible(allReceipts)
+        let shown = PrivacySession.shared.visible(allReceipts + cloudOnly.filter { $0.receiptImageData == nil })
         let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         guard !trimmed.isEmpty else { return shown }
         return shown.filter { expense in
@@ -116,6 +120,10 @@ struct ReceiptGalleryView: View {
         .sheet(item: $editingExpense) { expense in
             AddExpenseView(existingExpense: expense)
         }
+        .task(id: receiptSync.revision) {
+            let ids = receiptSync.cloudOnlyIDs()
+            cloudOnly = ids.isEmpty ? [] : ((try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate { ids.contains($0.id) }))) ?? [])
+        }
     }
 
     private func receiptThumbnail(_ expense: Expense) -> some View {
@@ -138,7 +146,7 @@ struct ReceiptGalleryView: View {
                         .fill(Color.tulaCardSurface)
                         .frame(height: 150)
                         .overlay {
-                            Image(systemName: "doc.text.image")
+                            Image(systemName: expense.receiptImageData == nil ? "icloud.and.arrow.down" : "doc.text.image")
                                 .font(.title2)
                                 .foregroundStyle(.secondary)
                         }

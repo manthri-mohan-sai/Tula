@@ -359,6 +359,8 @@ nonisolated func cleanupOldReceipts(in context: ModelContext) {
     for expense in stale {
         expense.receiptImageData = nil
     }
+    // Synced photos stay in the cloud: this only frees space here.
+    ReceiptSyncCenter.markPurged(stale.map(\.id))
     context.safeSave()
 }
 

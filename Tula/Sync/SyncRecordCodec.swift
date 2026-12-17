@@ -47,7 +47,11 @@ enum SyncRecordCodec {
         switch type {
         case "account": return try one(Account.self, uuid, context).map { try encoder.encode(AccountDTO.from($0)) }
         case "category": return try one(Category.self, uuid, context).map { try encoder.encode(CategoryDTO.from($0)) }
-        case "expense": return try one(Expense.self, uuid, context).map { try encoder.encode(ExpenseDTO.from($0, includeAttachment: false)) }
+        case "expense": return try one(Expense.self, uuid, context).map {
+            var dto = ExpenseDTO.from($0, includeAttachment: false)
+            dto.receipt = ReceiptSyncCenter.shared.ref(for: id)
+            return try encoder.encode(dto)
+        }
         case "transfer": return try one(Transfer.self, uuid, context).map { try encoder.encode(TransferDTO.from($0)) }
         case "balanceAdjustment": return try one(BalanceAdjustment.self, uuid, context).flatMap(BalanceAdjustmentDTO.from).map { try encoder.encode($0) }
         case "recurringRule": return try one(RecurringRule.self, uuid, context).map { try encoder.encode(RecurringRuleDTO.from($0)) }
@@ -105,7 +109,8 @@ enum SyncRecordCodec {
             m.reviewedAt = d.reviewedAt
             m.tax = d.tax
             m.discount = d.discount
-            // Receipt photos never sync; the record's items replace what's here.
+            // The photo syncs on its own (contract v3.0): track its ref; the record's items replace what's here.
+            ReceiptSyncCenter.shared.applyRemote(id: d.id, ref: d.receipt, expense: m)
             for item in m.items { context.delete(item) }
             for itemDTO in d.lineItems ?? [] {
                 let item = LineItem(name: itemDTO.name, price: itemDTO.price)

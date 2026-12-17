@@ -71,6 +71,17 @@ nonisolated enum SyncCrypto {
 
     private static func aad(_ uid: String, _ id: String) -> Data { Data("\(uid)/\(id.lowercased())".utf8) }
 
+    /// A receipt photo for `sync-receipts/{uid}/{id}`: raw `[nonce][ct‖tag]`,
+    /// associated data `"{uid}/receipt/{id}"` (contract v3.0).
+    static func sealReceipt(_ jpeg: Data, dataKey: Data, uid: String, id: String) throws -> Data {
+        try seal(jpeg, key: SymmetricKey(data: dataKey), aad: Data("\(uid)/receipt/\(id.lowercased())".utf8))
+    }
+
+    static func openReceipt(_ sealed: Data, dataKey: Data, uid: String, id: String) -> Data? {
+        guard sealed.count > 28, let box = try? AES.GCM.SealedBox(combined: sealed) else { return nil }
+        return try? AES.GCM.open(box, using: SymmetricKey(data: dataKey), authenticating: Data("\(uid)/receipt/\(id.lowercased())".utf8))
+    }
+
     /// `[12B nonce][ciphertext‖tag]` (CryptoKit's `combined`).
     private static func seal(_ plain: Data, key: SymmetricKey, aad: Data) throws -> Data {
         guard let combined = try AES.GCM.seal(plain, using: key, authenticating: aad).combined else {

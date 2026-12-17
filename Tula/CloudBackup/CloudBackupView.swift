@@ -73,6 +73,7 @@ struct CloudBackupView: View {
                     settingsSection
                 }
                 if center.hasPassphrase { syncSection }
+                if center.hasPassphrase && sync.isEnabled { ReceiptCloudSection { showingProPaywall = true } }
                 if !backups.isEmpty { restoreSection }
             }
             if let message {
@@ -191,6 +192,9 @@ struct CloudBackupView: View {
         Section {
             Toggle("Back up daily", isOn: $center.automatic)
             Toggle("Include receipt photos", isOn: $center.includeReceipts)
+            if sync.isEnabled && sync.pause == .none {
+                Text("Skipped while sync is on: your photos sync on their own.").font(.caption).foregroundStyle(.secondary)
+            }
             Button {
                 backUpNow()
             } label: {

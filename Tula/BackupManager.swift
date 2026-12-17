@@ -79,6 +79,8 @@ struct ExpenseDTO: Codable {
     var tax: Double? = nil
     var discount: Double? = nil
     var lineItems: [LineItemDTO]? = nil
+    /// Sync only: the photo synced through Cloud Storage (contract v3.0). Backups carry the bytes instead.
+    var receipt: ReceiptRefDTO? = nil
 }
 
 struct LineItemDTO: Codable {

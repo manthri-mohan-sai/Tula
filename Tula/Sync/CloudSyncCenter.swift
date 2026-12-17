@@ -91,6 +91,22 @@ final class CloudSyncCenter {
 
     private var boundUID: String? { defaults.string(forKey: Keys.uid) }
 
+    /// The bound account and data key, for receipt downloads, ZIPs and removing
+    /// cloud copies; these work after Pro ends too.
+    var receiptAccess: (uid: String, key: Data)? {
+        guard isEnabled, let uid, uid == boundUID, let (_, key) = dataKey else { return nil }
+        return (uid, key)
+    }
+
+    /// Marks expenses changed so their records push again (receipt refs).
+    func markChanged(expenseIDs: [String]) {
+        guard !expenseIDs.isEmpty else { return }
+        let now = Self.millis(Date())
+        for id in expenseIDs { ledger.touch(id: id.lowercased(), type: "expense", at: now, deleted: false) }
+        ledger.save()
+        if let container { scheduleSoon(container: container) }
+    }
+
     var pause: SyncPause {
         guard isEnabled else { return .none }
         guard let uid else { return .signedOut }
@@ -249,6 +265,14 @@ final class CloudSyncCenter {
             }
             let context = syncContext(container)
             try ingestHistory(context)
+            // Photos first: each uploaded one marks its expense changed, so this push carries the ref.
+            let changedExpenses = ledger.pending.filter { $0.1.type == "expense" }.map { ($0.0, $0.1.deleted) }
+            let touched = await ReceiptSyncCenter.shared.syncPending(uid: uid, key: key, context: context, changed: changedExpenses)
+            if !touched.isEmpty {
+                let now = Self.millis(Date())
+                for id in touched { ledger.touch(id: id, type: "expense", at: now, deleted: false) }
+                ledger.save()
+            }
             try await push(uid: uid, keyID: keyID, key: key, context: context)
             unreadable = try await pull(uid: uid, keyID: keyID, key: key, context: context)
             pruneHistory(context)
@@ -555,7 +579,7 @@ final class CloudSyncCenter {
             d.fetchLimit = 1
             return try? context.fetch(d).first
         }
-        guard let from = expense(fromID), let photo = from.receiptImageData,
+        guard !ReceiptSyncCenter.shared.hasCloudPhoto(toID), let from = expense(fromID), let photo = from.receiptImageData,
               let to = expense(toID), to.receiptImageData == nil else { return }
         to.receiptImageData = photo
     }

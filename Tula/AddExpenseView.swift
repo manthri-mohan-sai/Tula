@@ -121,6 +121,10 @@ struct AddExpenseView: View {
     /// Kept separate so the user can replace/remove the photo before
     /// committing the expense — no premature compression cycles.
     @State private var receiptImage: UIImage? = nil
+    /// The stored photo as loaded (or downloaded from sync). Saving leaves the
+    /// stored bytes alone while this is still the photo shown, so an edit
+    /// doesn't re-encode it and upload it to the cloud again.
+    @State private var originalReceiptImage: UIImage? = nil
     /// True while Vision OCR is running. Drives a small inline spinner
     /// next to the thumbnail so the user sees "Tula is reading this."
     @State private var receiptOCRInFlight: Bool = false
@@ -224,6 +228,7 @@ struct AddExpenseView: View {
             // here is fine because it happens once on view init.
             if let data = e.receiptImageData, let image = UIImage(data: data) {
                 _receiptImage = State(initialValue: image)
+                _originalReceiptImage = State(initialValue: image)
             } else {
                 _receiptImage = State(initialValue: nil)
             }
@@ -394,6 +399,15 @@ struct AddExpenseView: View {
                     PrivateAIGuard.end()
                     aiGuardHeld = false
                 }
+            }
+            .task {
+                // A photo synced from another device downloads when the expense is opened.
+                guard let existingExpense, ReceiptSyncCenter.shared.needsDownload(existingExpense) else { return }
+                let shown = receiptImage
+                guard await ReceiptSyncCenter.shared.ensureLocal(existingExpense, context: context),
+                      receiptImage === shown, let data = existingExpense.receiptImageData, let image = UIImage(data: data) else { return }
+                receiptImage = image
+                originalReceiptImage = image
             }
             .onAppear {
                 if isPrivateForm && !aiGuardHeld {
@@ -2793,7 +2807,9 @@ struct AddExpenseView: View {
             // If the user attached a new photo, compress and store it.
             // If the user deleted the receipt (trash button sets
             // receiptImage = nil), clear the stored blob.
-            if receiptImage != nil {
+            if let receiptImage, receiptImage === originalReceiptImage {
+                // Unchanged photo: keep the stored bytes.
+            } else if receiptImage != nil {
                 existingExpense.receiptImageData = receiptData
                 recordReceiptFingerprint(for: existingExpense)
             } else {
