@@ -7,7 +7,12 @@
 		<string>com.app.Tula.widgetRefresh</string>
 		<string>com.app.Tula.monthlyReport</string>
 		<string>com.app.Tula.cloudBackup</string>
+		<string>com.app.tula-native.receiptZip</string>
 	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

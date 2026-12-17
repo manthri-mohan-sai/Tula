@@ -279,20 +279,29 @@ final class ReceiptSyncCenter {
         return Set(zipCandidates(context: context).map { cal.component(.year, from: $0.date) }).sorted(by: >)
     }
 
-    /// Writes every receipt dated in `year` (all when nil) to a ZIP in the
-    /// temporary folder, downloading what isn't here. Deletes nothing.
-    func saveZip(year: Int?, context: ModelContext) async throws -> ReceiptZipResult {
+    /// Files › On My iPhone › Tula › Receipts.
+    static var zipFolder: URL { URL.documentsDirectory.appending(path: "Receipts", directoryHint: .isDirectory) }
+
+    /// Writes every receipt dated in `year` (all when nil) to a ZIP in
+    /// `zipFolder`, downloading what isn't here. Deletes nothing.
+    func saveZip(year: Int?, context: ModelContext, progress: (Int, Int) -> Void = { _, _ in }) async throws -> ReceiptZipResult {
         let cal = Calendar.current
         let chosen = zipCandidates(context: context).filter { year == nil || cal.component(.year, from: $0.date) == year }
-        let name = year.map { "Tula receipts \($0).zip" } ?? "Tula receipts.zip"
-        let url = FileManager.default.temporaryDirectory.appending(path: name)
+        let stamp = Date.now.formatted(.iso8601.year().month().day())
+        let name = year.map { "Tula receipts \($0) (saved \(stamp)).zip" } ?? "Tula receipts (saved \(stamp)).zip"
+        try FileManager.default.createDirectory(at: Self.zipFolder, withIntermediateDirectories: true)
+        let url = Self.zipFolder.appending(path: name)
         let zip = try ZipWriter(url: url)
+        var finished = false
+        defer { if !finished { try? FileManager.default.removeItem(at: url) } }   // no half-written ZIPs
         var used = Set<String>()
         var missing: [String] = []
         var cloudIDs: [String] = []
         var cloudBytes: Int64 = 0
         var saved = 0
-        for expense in chosen {
+        for (index, expense) in chosen.enumerated() {
+            try Task.checkCancellation()
+            progress(index, chosen.count)
             let label = Self.entryName(expense)
             if needsDownload(expense) { await ensureLocal(expense, context: context) }
             guard let data = expense.receiptImageData else { missing.append(label); continue }
@@ -305,6 +314,8 @@ final class ReceiptSyncCenter {
             }
         }
         try zip.finish()
+        finished = true
+        progress(chosen.count, chosen.count)
         return ReceiptZipResult(url: url, saved: saved, missing: missing, cloudIDs: cloudIDs, cloudBytes: cloudBytes)
     }
 

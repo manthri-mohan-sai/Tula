@@ -14,11 +14,13 @@ struct ReceiptCloudSection: View {
     @Environment(\.modelContext) private var context
     @State private var receipts = ReceiptSyncCenter.shared
     @State private var sync = CloudSyncCenter.shared
+    @State private var job = ReceiptZipJob.shared
+    @State private var savedFolderShown = false
+    @Environment(\.openURL) private var openURL
     @State private var years: [Int] = []
     @State private var choosingYear = false
     @State private var busy: String?
     @State private var result: ReceiptZipResult?
-    @State private var exporting = false
     @State private var askDelete = false
     @State private var confirmDeleteNow = false
     @State private var message: String?
@@ -44,18 +46,44 @@ struct ReceiptCloudSection: View {
                 .accessibilityElement(children: .combine)
                 warning(usage)
             }
-            Button {
-                years = receipts.years(context: context)
-                if years.isEmpty { message = "No receipt photos to save yet." } else { choosingYear = true }
-            } label: {
-                Label(busy ?? "Save Receipts as ZIP", systemImage: "archivebox")
+            if job.isRunning {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(job.total > 0 ? "Saving receipts · \(job.done) of \(job.total)" : "Saving receipts…")
+                            .font(.subheadline)
+                        ProgressView(value: job.total > 0 ? Double(job.done) / Double(job.total) : 0)
+                    }
+                    Button("Cancel", role: .cancel) { job.cancel() }
+                        .buttonStyle(.borderless)
+                }
+            } else {
+                Button {
+                    years = receipts.years(context: context)
+                    if years.isEmpty { message = "No receipt photos to save yet." } else { choosingYear = true }
+                } label: {
+                    Label(busy ?? "Save Receipts as ZIP", systemImage: "archivebox")
+                }
+                .disabled(busy != nil)
+                if let paused = job.pausedYear {
+                    Button {
+                        job.start(year: paused, container: context.container)
+                    } label: {
+                        Label("Saving paused · Continue", systemImage: "arrow.clockwise")
+                    }
+                }
             }
-            .disabled(busy != nil)
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if savedFolderShown {
+                Button {
+                    if let url = URL(string: "shareddocuments://" + ReceiptSyncCenter.zipFolder.path) { openURL(url) }
+                } label: {
+                    Label("Show in Files", systemImage: "folder")
+                }
+            }
         } header: {
             Text("Receipt photos")
         } footer: {
-            Text("Photos sync encrypted with your passphrase, up to \(Self.size(receipts.usage?.capBytes ?? ReceiptUsage.defaultCap)). Saving a ZIP downloads and decrypts them on this iPhone; nothing is deleted unless you choose to.")
+            Text("Photos sync encrypted with your passphrase, up to \(Self.size(receipts.usage?.capBytes ?? ReceiptUsage.defaultCap)). Saving a ZIP downloads and decrypts them on this iPhone into Files › On My iPhone › Tula › Receipts, and keeps going if you leave Tula. Nothing is deleted unless you choose to.")
         }
         .task { await receipts.loadUsage() }
         .confirmationDialog("Which receipts?", isPresented: $choosingYear, titleVisibility: .visible) {
@@ -63,15 +91,18 @@ struct ReceiptCloudSection: View {
             ForEach(years, id: \.self) { y in Button(String(y)) { save(year: y) } }
             Button("Cancel", role: .cancel) {}
         }
-        .fileMover(isPresented: $exporting, file: result?.url) { outcome in
-            guard case .success = outcome, let result else { self.result = nil; return }
-            if result.cloudIDs.isEmpty {
-                message = "Saved \(result.saved) receipts." + missingText(result)
-                self.result = nil
+        .onChange(of: job.result != nil, initial: true) { _, ready in
+            guard ready, let saved = job.result else { return }
+            job.consumeResult()
+            savedFolderShown = true
+            if saved.cloudIDs.isEmpty {
+                message = "Saved \(saved.saved) receipts to Files › On My iPhone › Tula › Receipts." + missingText(saved)
             } else {
+                result = saved
                 askDelete = true
             }
         }
+        .onChange(of: job.lastError) { _, error in if let error { message = error } }
         .alert(deleteTitle, isPresented: $askDelete, presenting: result) { r in
             if let removalDate {
                 Button("Delete Now", role: .destructive) { confirmDeleteNow = true }
@@ -130,7 +161,7 @@ struct ReceiptCloudSection: View {
         if let removalDate {
             return "Your cloud copies will be removed on \(removalDate.formatted(date: .abbreviated, time: .omitted))." + missingText(r)
         }
-        var text = "Saved \(r.saved) receipts. They'll stay on this iPhone and in your ZIP. Your other devices keep receipts they've already opened."
+        var text = "Saved \(r.saved) receipts to Files › Tula › Receipts. They'll stay on this iPhone and in your ZIP. Your other devices keep receipts they've already opened."
         if let usage = receipts.usage, usage.fraction >= Self.warnAt {
             text += " Frees \(Self.size(r.cloudBytes)) of \(Self.size(usage.capBytes))."
         }
@@ -144,17 +175,9 @@ struct ReceiptCloudSection: View {
     }
 
     private func save(year: Int?) {
-        busy = "Saving receipts…"
         message = nil
-        Task {
-            defer { busy = nil }
-            do {
-                result = try await receipts.saveZip(year: year, context: context)
-                exporting = true
-            } catch {
-                message = error.localizedDescription
-            }
-        }
+        savedFolderShown = false
+        job.start(year: year, container: context.container)
     }
 
     private func deleteCloudCopies(_ r: ReceiptZipResult) {
