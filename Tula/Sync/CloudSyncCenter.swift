@@ -348,15 +348,15 @@ final class CloudSyncCenter {
     /// (type, lowercase id, deleted) for a history change; children map to their parent.
     private func describe(_ change: HistoryChange, in context: ModelContext) -> (String, String, Bool)? {
         switch change {
-        case .delete(let d as DefaultHistoryDelete<Account>): return d.tombstone[\.id].map { ("account", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<Category>): return d.tombstone[\.id].map { ("category", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<Expense>): return d.tombstone[\.id].map { ("expense", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<Transfer>): return d.tombstone[\.id].map { ("transfer", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<BalanceAdjustment>): return d.tombstone[\.id].map { ("balanceAdjustment", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<RecurringRule>): return d.tombstone[\.id].map { ("recurringRule", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<MerchantRule>): return d.tombstone[\.id].map { ("merchantRule", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<Budget>): return d.tombstone[\.id].map { ("budget", $0.uuidString.lowercased(), true) }
-        case .delete(let d as DefaultHistoryDelete<Debt>): return d.tombstone[\.id].map { ("debt", $0.uuidString.lowercased(), true) }
+        case .delete(let d as DefaultHistoryDelete<Account>): return Self.deleted("account", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<Category>): return Self.deleted("category", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<Expense>): return Self.deleted("expense", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<Transfer>): return Self.deleted("transfer", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<BalanceAdjustment>): return Self.deleted("balanceAdjustment", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<RecurringRule>): return Self.deleted("recurringRule", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<MerchantRule>): return Self.deleted("merchantRule", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<Budget>): return Self.deleted("budget", d.tombstone[\.id])
+        case .delete(let d as DefaultHistoryDelete<Debt>): return Self.deleted("debt", d.tombstone[\.id])
         case .delete:
             return nil   // line items and debt entries: their parent's update carries the change
         case .insert(let i):
@@ -366,6 +366,11 @@ final class CloudSyncCenter {
         @unknown default:
             return nil
         }
+    }
+
+    /// A tombstone's preserved id comes back type-erased (`any Sendable`).
+    private static func deleted(_ type: String, _ value: Any?) -> (String, String, Bool)? {
+        (value as? UUID).map { (type, $0.uuidString.lowercased(), true) }
     }
 
     /// Fetches by identifier rather than `model(for:)`, which hands back a
