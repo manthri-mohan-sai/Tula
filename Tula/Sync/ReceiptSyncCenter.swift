@@ -86,6 +86,22 @@ final class ReceiptSyncCenter {
     private let defaults = UserDefaults.standard
 
     private static let purgedKey = "receipts.purged"
+    private static let enabledKey = "receipts.syncEnabled"
+
+    /// This iPhone's "Sync receipt photos" switch. Off: nothing uploads or
+    /// downloads on its own; photos already in the cloud stay there.
+    private(set) var isEnabled = UserDefaults.standard.object(forKey: "receipts.syncEnabled") as? Bool ?? true
+
+    /// Back on: every photo here is looked at again on the next sync, so
+    /// changes made while it was off are caught up.
+    func setEnabled(_ on: Bool, context: ModelContext) {
+        isEnabled = on
+        defaults.set(on, forKey: Self.enabledKey)
+        revision += 1
+        guard on else { return }
+        let withPhoto = (try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate { $0.receiptImageData != nil }))) ?? []
+        CloudSyncCenter.shared.markChanged(expenseIDs: withPhoto.map { $0.id.uuidString.lowercased() } + Array(rows.keys))
+    }
     private static let lastBytesKey = "receipts.lastBytes"
 
     private init() {
@@ -134,7 +150,12 @@ final class ReceiptSyncCenter {
 
     func cloudOnlyIDs() -> [UUID] {
         _ = revision
-        return rows.compactMap { key, row in
+        return isEnabled ? cloudPhotoIDs() : []
+    }
+
+    /// Photos in the cloud and not on this iPhone, whatever the switch says (ZIPs still include them).
+    private func cloudPhotoIDs() -> [UUID] {
+        rows.compactMap { key, row in
             row.cloudSha != nil && row.inCloud && !row.removePending && row.localSha == nil ? UUID(uuidString: key) : nil
         }
     }
@@ -152,6 +173,7 @@ final class ReceiptSyncCenter {
     /// Uploads and deletes what changed in `changed` (expense id, deleted).
     /// Returns expense ids whose records must be pushed again.
     func syncPending(uid: String, key: Data, context: ModelContext, changed: [(String, Bool)]) async -> Set<String> {
+        guard isEnabled else { return [] }
         var touch = Set<String>()
         var work = changed
         let usage = await refreshUsage(uid: uid)
@@ -339,7 +361,7 @@ final class ReceiptSyncCenter {
 
     private func zipCandidates(context: ModelContext) -> [Expense] {
         let withPhoto = (try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate { $0.receiptImageData != nil }))) ?? []
-        let cloudIDs = cloudOnlyIDs()
+        let cloudIDs = cloudPhotoIDs()
         let cloudOnly = cloudIDs.isEmpty ? [] : ((try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate { cloudIDs.contains($0.id) }))) ?? [])
         var seen = Set<UUID>()
         return (withPhoto + cloudOnly).filter { seen.insert($0.id).inserted }.sorted { $0.date < $1.date }

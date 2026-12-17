@@ -192,7 +192,7 @@ struct CloudBackupView: View {
         Section {
             Toggle("Back up daily", isOn: $center.automatic)
             Toggle("Include receipt photos", isOn: $center.includeReceipts)
-            if sync.isEnabled && sync.pause == .none {
+            if sync.isEnabled && sync.pause == .none && ReceiptSyncCenter.shared.isEnabled {
                 Text("Skipped while sync is on: your photos sync on their own.").font(.caption).foregroundStyle(.secondary)
             }
             Button {

@@ -402,7 +402,8 @@ struct AddExpenseView: View {
             }
             .task {
                 // A photo synced from another device downloads when the expense is opened.
-                guard let existingExpense, ReceiptSyncCenter.shared.needsDownload(existingExpense) else { return }
+                guard let existingExpense, ReceiptSyncCenter.shared.isEnabled,
+                      ReceiptSyncCenter.shared.needsDownload(existingExpense) else { return }
                 let shown = receiptImage
                 guard await ReceiptSyncCenter.shared.ensureLocal(existingExpense, context: context),
                       receiptImage === shown, let data = existingExpense.receiptImageData, let image = UIImage(data: data) else { return }

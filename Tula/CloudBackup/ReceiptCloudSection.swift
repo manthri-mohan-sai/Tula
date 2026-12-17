@@ -35,6 +35,11 @@ struct ReceiptCloudSection: View {
 
     var body: some View {
         Section {
+            Toggle("Sync receipt photos", isOn: Binding(
+                get: { receipts.isEnabled },
+                set: { receipts.setEnabled($0, context: context) }
+            ))
+            .tint(Color.tulaBrandFallback)
             if let usage = receipts.usage {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Receipt photos in the cloud").font(.subheadline.weight(.semibold))
@@ -83,7 +88,7 @@ struct ReceiptCloudSection: View {
         } header: {
             Text("Receipt photos")
         } footer: {
-            Text("Photos sync encrypted with your passphrase, up to \(Self.size(receipts.usage?.capBytes ?? ReceiptUsage.defaultCap)). Saving a ZIP downloads and decrypts them on this iPhone into Files › On My iPhone › Tula › Receipts, and keeps going if you leave Tula. Nothing is deleted unless you choose to.")
+            Text(receipts.isEnabled ? "Photos sync encrypted with your passphrase, up to \(Self.size(receipts.usage?.capBytes ?? ReceiptUsage.defaultCap)). Saving a ZIP downloads and decrypts them on this iPhone into Files › On My iPhone › Tula › Receipts, and keeps going if you leave Tula. Nothing is deleted unless you choose to." : "Off on this iPhone: photos stay here and are included in backups. Photos already in the cloud stay there, and you can still save them as a ZIP.")
         }
         .task { await receipts.loadUsage() }
         .confirmationDialog("Which receipts?", isPresented: $choosingYear, titleVisibility: .visible) {

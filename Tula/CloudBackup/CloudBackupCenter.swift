@@ -143,6 +143,7 @@ final class CloudBackupCenter {
         // Photos sync on their own while sync runs; backups then skip them
         // (each of the 7 backups would store every photo again).
         let photosSync = CloudSyncCenter.shared.isEnabled && CloudSyncCenter.shared.pause == .none
+            && ReceiptSyncCenter.shared.isEnabled
         let data = try BackupManager.exportBackup(from: ModelContext(container), passphrase: passphrase,
                                                   includeAttachments: includeReceipts && !photosSync)
         let now = Date()
