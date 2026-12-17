@@ -95,6 +95,11 @@ final class ShareSession: ObservableObject {
     /// the smart parser returns a non-nil result during the parsing
     /// phase; stays false on FM-unavailable devices or pure regex paths.
     @Published var usedSmartParser: Bool = false
+    /// Whether the shared image is stored with the expense. Payment
+    /// screenshots (UPI, wallet) start detached: they're read, not kept.
+    @Published var attachPhoto: Bool = true
+    /// The shared image looks like a payment confirmation rather than a bill.
+    @Published var isPaymentScreenshot: Bool = false
     /// Non-nil when the parse result has medium-or-low confidence —
     /// the UI surfaces this as a "please verify" banner so the user
     /// knows to double-check before tapping Add. Set during the
@@ -597,11 +602,15 @@ final class ShareSession: ObservableObject {
             paymentMode: smartResult?.paymentMode ?? regexResult?.paymentMode,
             cardLast4: smartResult?.cardLast4 ?? regexResult?.cardLast4
         )
+        let paymentScreenshot = regexResult?.documentType == .upi
+            || (extractedItems.isEmpty && (smartResult?.paymentMode ?? regexResult?.paymentMode)?.lowercased().contains("upi") == true)
 
         await MainActor.run { [weak self] in
             guard let self else { return }
             // Out-of-range readings (a phone or account number) show as "not read".
             self.amount = AmountLimits.isAcceptable(mergedAmount) ? mergedAmount : 0
+            self.isPaymentScreenshot = paymentScreenshot
+            self.attachPhoto = !paymentScreenshot
             self.merchant = mergedMerchant
             self.date = resolvedDate
             self.note = noteText
@@ -829,8 +838,8 @@ final class ShareSession: ObservableObject {
             account: account
         )
 
-        // If we have an image (or a PDF's first page), compress it and attach.
-        switch content {
+        // If we have an image (or a PDF's first page) the user kept, compress it and attach.
+        switch attachPhoto ? content : .empty {
         case .image(let image), .pdf(preview: .some(let image), _):
             if let data = ReceiptStorage.compress(image) {
                 expense.receiptImageData = data

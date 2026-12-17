@@ -664,7 +664,39 @@ struct ShareRootView: View {
     /// Capped at 200pt height so portrait receipts don't dominate.
     @State private var showingReceiptFullscreen = false
 
+    @ViewBuilder
     private func receiptPreview(_ image: UIImage) -> some View {
+        if session.attachPhoto {
+            attachedPreview(image)
+        } else {
+            // Detached: the photo was only read. One tap keeps it after all.
+            HStack(spacing: 10) {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .opacity(0.6)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Photo won't be saved").font(.subheadline.weight(.medium))
+                    Text(session.isPaymentScreenshot ? "Payment screenshots are read, not kept." : "Only the details are saved.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(session.isPaymentScreenshot ? "Attach" : "Undo") {
+                    withAnimation(.snappy) { session.attachPhoto = true }
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(.secondarySystemBackground)))
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: "Attach photo") { session.attachPhoto = true }
+        }
+    }
+
+    private func attachedPreview(_ image: UIImage) -> some View {
         VStack(spacing: 6) {
             Button {
                 showingReceiptFullscreen = true
@@ -680,6 +712,19 @@ struct ShareRootView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Receipt photo")
             .accessibilityHint("Double tap to view full screen")
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    withAnimation(.snappy) { session.attachPhoto = false }
+                } label: {
+                    Image(systemName: "trash.circle.fill")
+                        .font(.title2)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.45))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Don't save photo")
+            }
             HStack(spacing: 4) {
                 Image(systemName: "paperclip")
                     .font(.caption2.weight(.semibold))
