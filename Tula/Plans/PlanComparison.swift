@@ -77,7 +77,12 @@ struct PlanComparisonView: View {
                 Row(title: "Typed & spoken", free: .no,
                     plus: .value("\(plus.aiCreditsPerMonth)", detail: "\(plus.aiPerDay)/day"),
                     pro: .value("\(pro.aiCreditsPerMonth)", detail: "\(pro.aiPerDay)/day")),
-                Row(title: "Own AI key", free: .no, plus: .yes, pro: .yes),
+                Row(title: "Own AI key", free: .no, plus: .unlimited, pro: .unlimited),
+            ]),
+            RowGroup(title: "Backup & sync", rows: [
+                Row(title: "Encrypted cloud backup", free: .no, plus: .yes, pro: .yes),
+                Row(title: "Sync iPhone & Android", free: .no, plus: .no, pro: .yes),
+                Row(title: "Receipt photo sync", free: .no, plus: .no, pro: .value("1 GB")),
             ]),
             RowGroup(title: "Privacy", rows: [
                 Row(title: "Private expenses", free: .no, plus: .no, pro: .yes),

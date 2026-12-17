@@ -113,7 +113,7 @@ struct PlansPaywallView: View {
             Text("Spend less time tracking.")
                 .font(.largeTitle.weight(.bold))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Logging, bank alerts and Catch Up stay free forever. Plus and Pro add Tula AI: receipts read for you, entries typed or spoken in plain words.")
+            Text("Logging, bank alerts and Catch Up stay free forever. Plus and Pro add Tula AI and encrypted cloud backup; Pro keeps your iPhone and Android in sync.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -133,8 +133,8 @@ struct PlansPaywallView: View {
     /// Who the selected plan is for, in one line.
     private var planTagline: some View {
         Text(plan == .pro
-             ? "For people who scan most bills and keep some spending private."
-             : "The full picture, with Tula AI for the odd receipt.")
+             ? "For people on more than one phone who scan most bills and keep some spending private."
+             : "The full picture, backed up, with Tula AI for the odd receipt.")
             .font(.subheadline.weight(.medium))
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -151,8 +151,10 @@ struct PlansPaywallView: View {
         case .pro:
             let pro = PlanLimits.pro
             return [
+                Benefit(icon: "arrow.triangle.2.circlepath", title: "Sync across your phones",
+                        detail: "iPhone and Android, end-to-end encrypted, receipt photos included (up to 1 GB)"),
                 Benefit(icon: "doc.text.viewfinder", title: "Up to \(pro.scanPerMonth) receipt scans a month",
-                        detail: "\(pro.scanPerDay) a day, with line items and multi-page bills"),
+                        detail: "\(pro.scanPerDay) a day, with line items"),
                 Benefit(icon: "sparkles", title: "Up to \(pro.aiCreditsPerMonth) AI entries a month",
                         detail: "\"chai 40, auto 120 yesterday\" typed or spoken, \(pro.aiPerDay) a day"),
                 Benefit(icon: "eye.slash.fill", title: "Private expenses and merchants",
@@ -160,7 +162,7 @@ struct PlansPaywallView: View {
                 Benefit(icon: "lock.fill", title: "Private vault",
                         detail: "Its own accounts and budgets, opened only after unlock"),
                 Benefit(icon: "checkmark.seal.fill", title: "Everything in Plus",
-                        detail: "Unlimited budgets, full history, PDF reports, lend & borrow, your own AI key"),
+                        detail: "Encrypted cloud backup, unlimited budgets, full history, PDF reports, lend & borrow, your own AI key"),
             ]
         default:
             let plus = PlanLimits.plus
@@ -171,12 +173,14 @@ struct PlansPaywallView: View {
                         detail: "Every month, not just the last three"),
                 Benefit(icon: "person.2.fill", title: "Lend & borrow",
                         detail: "Who owes what, kept out of your spending"),
+                Benefit(icon: "lock.icloud.fill", title: "Encrypted cloud backup",
+                        detail: "Daily and automatic; only your passphrase opens it, not even Tula"),
                 Benefit(icon: "doc.text.viewfinder", title: "Up to \(plus.scanPerMonth) receipt scans a month",
                         detail: "With line items, \(plus.scanPerDay) a day"),
                 Benefit(icon: "sparkles", title: "Up to \(plus.aiCreditsPerMonth) AI entries a month",
                         detail: "Typed or spoken in plain words, \(plus.aiPerDay) a day"),
-                Benefit(icon: "key.fill", title: "Use your own AI key",
-                        detail: "Never limited with your Gemini or OpenAI key"),
+                Benefit(icon: "key.fill", title: "Unlimited with your own AI key",
+                        detail: "Connect a Gemini or OpenAI key; your provider bills you directly"),
             ]
         }
     }
