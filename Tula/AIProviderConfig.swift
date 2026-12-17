@@ -254,7 +254,7 @@ enum AIProviderStorage {
         get {
             guard let defaults = UserDefaults(suiteName: WidgetStorage.appGroupID),
                   let raw = defaults.string(forKey: key),
-                  let provider = AIProvider(rawValue: raw) else {
+                  let provider = AIProvider(rawValue: raw), provider != .appleFM else {
                 return .gemini
             }
             return provider
@@ -273,10 +273,6 @@ enum AIProviderStorage {
 /// off-by-default "Pro" option. All FM code paths check this flag; when off,
 /// the app uses the deterministic parser (+ cloud when a key is configured).
 enum FMFeature {
-    private static let key = "appleFMEnabled"
-
-    static var enabled: Bool {
-        get { UserDefaults(suiteName: WidgetStorage.appGroupID)?.bool(forKey: key) ?? false }
-        set { UserDefaults(suiteName: WidgetStorage.appGroupID)?.set(newValue, forKey: key) }
-    }
+    /// The opt-in switch was removed (Dec 2026): Apple's on-device model isn't used.
+    static var enabled: Bool { false }
 }

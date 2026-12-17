@@ -29,17 +29,19 @@ struct AISettingsView: View {
                 HStack(alignment: .top, spacing: Spacing.md) {
                     iconTile("iphone", tint: .gray)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("On-device parsing").font(.body.weight(.medium))
-                        Text("Rules and voice · always on, works offline")
+                        Text("On this iPhone").font(.body.weight(.medium))
+                        Text("Understands bank alerts, typed and spoken entries. Works offline, nothing leaves your phone.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    PlanPill(text: "ACTIVE")
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .accessibilityLabel("Always on")
                 }
                 .accessibilityElement(children: .combine)
             } header: {
-                Text("Smart parsing")
+                Text("Always on")
             }
 
             Section {
@@ -82,10 +84,17 @@ struct AISettingsView: View {
                         paywallPlan = .plus
                         showingPaywall = true
                     } label: {
-                        byokLabel(subtitle: "Gemini or OpenAI key · Plus and Pro", locked: true)
+                        byokLabel(subtitle: "Unlimited scans with a Gemini or OpenAI key · Plus and Pro", locked: true)
                     }
                     .buttonStyle(.plain)
                 }
+            } header: {
+                Text("Unlimited")
+            } footer: {
+                Text("Connect your own Google Gemini or OpenAI key for unlimited receipt scans and AI entries. Your provider bills you directly.")
+            }
+
+            Section {
                 NavigationLink {
                     AIDataDisclosureView()
                 } label: {
@@ -95,7 +104,7 @@ struct AISettingsView: View {
                     }
                 }
             } header: {
-                Text("Advanced")
+                Text("Privacy")
             }
         }
         .navigationTitle("AI")
@@ -243,19 +252,17 @@ struct AISettingsView: View {
     // MARK: Helpers
 
     private var byokSubtitle: String {
-        let key = CloudAIConfig.loadGemini().apiKey.isEmpty && CloudAIConfig.load().apiKey.isEmpty
-            ? "not set" : "set"
-        if tulaAIAccess.isGranted {
-            return "Optional · overrides Tula AI · key \(key)"
-        }
-        return "Key \(key) · you pay the provider directly"
+        let selected: ByokProvider = AIProviderStorage.selected == .openAI ? .openAI : .gemini
+        if ByokKeyStore.hasKey(selected) { return "Connected · \(selected.companyName) \(selected.productName)" }
+        if let other = ByokProvider.allCases.first(where: ByokKeyStore.hasKey) { return "Connected · \(other.companyName) \(other.productName)" }
+        return "Not connected"
     }
 
     private func byokLabel(subtitle: String, locked: Bool) -> some View {
         HStack(spacing: Spacing.md) {
             iconTile("key.fill", tint: .orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Use your own key").foregroundStyle(.primary)
+                Text("Your own AI key").foregroundStyle(.primary)
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)

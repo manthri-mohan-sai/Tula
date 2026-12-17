@@ -2,618 +2,499 @@
 //  UseYourOwnKeyView.swift
 //  Tula
 //
-//  Settings › AI › Advanced › "Use your own key" (BYOK, Plus and Pro).
-//  The provider configuration UI moved here unchanged from SettingsView;
-//  saving a key asks for the provider consent before any data is sent.
+//  Settings › AI › Your own AI key (Plus and Pro). Connect a Google Gemini
+//  or OpenAI key for unlimited receipt scans and AI entries, billed by the
+//  provider. The key is checked against the provider when it is added and
+//  stays in this iPhone's Keychain; requests go straight to the provider.
 //
 
 import SwiftUI
 
 struct UseYourOwnKeyView: View {
-    @AppStorage("smartParsingEnabled") private var smartParsingEnabled: Bool = true
-    @AppStorage("appleFMEnabled", store: UserDefaults(suiteName: WidgetStorage.appGroupID))
-    private var appleFMEnabled: Bool = false
     @AppStorage("selectedAIProvider", store: UserDefaults(suiteName: WidgetStorage.appGroupID))
-    private var selectedProviderRaw: String = AIProvider.gemini.rawValue
+    private var providerRaw: String = AIProvider.gemini.rawValue
+    @Environment(\.openURL) private var openURL
 
-    /// Result of the most recent "Test smart parsing" tap in Settings —
-    /// nil while idle, populated after a test parse. Surfaces what
-    /// Foundation Models actually returned (or an error reason).
-    @State private var smartTestResult: String? = nil
-    @State private var smartTestInFlight: Bool = false
-
-    // Cloud AI config editing state
-    @State private var cloudEndpoint: String = ""
-    @State private var cloudAPIKey: String = ""
-    @State private var cloudModel: String = ""
-    @State private var showingCloudConfig: Bool = false
-
-    // Gemini config editing state
-    @State private var geminiEndpoint: String = ""
-    @State private var geminiAPIKey: String = ""
-    @State private var geminiModel: String = ""
-    @State private var showingGeminiConfig: Bool = false
-    @State private var showingAPIKeyTutorial: Bool = false
-    @State private var showGeminiKey: Bool = false
-    @State private var showCloudKey: Bool = false
-
-    @State private var configVersion: Int = 0
-
+    @State private var overridesTulaAI = ByokPreferences.overridesTulaAI
+    @State private var editing: ByokProvider?
     @State private var pendingConsent: AIConsent.Subject?
-    @State private var overridesTulaAI: Bool = ByokPreferences.overridesTulaAI
+    @State private var status: ByokKeyCheck.Outcome?
+    @State private var checking = false
+    @State private var confirmRemove = false
+    @State private var showingGuide = false
+    @State private var model = ""
+    @State private var endpoint = ""
+    /// Re-reads the Keychain and consent (neither is observable) after a change.
+    @State private var version = 0
 
     private var isPro: Bool { EntitlementsStore.shared.access(.tulaAi).isGranted }
+    private var provider: ByokProvider { providerRaw == AIProvider.openAI.rawValue ? .openAI : .gemini }
+    private var config: CloudAIConfig { _ = version; return ByokKeyStore.load(provider) }
+    private var hasKey: Bool { !config.apiKey.isEmpty }
+    private var sharingAllowed: Bool { _ = version; return AIConsent.isGranted(.byok(provider)) }
 
     var body: some View {
         List {
-            smartParsingSection
-            if isPro {
-                Section {
-                    Toggle(isOn: $overridesTulaAI) {
-                        settingsLabel("Use my key instead of Tula AI", icon: "key.horizontal.fill",
-                                      color: Color.tulaBrandFallback)
-                    }
-                    .tint(Color.tulaBrandFallback)
-                    .onChange(of: overridesTulaAI) { _, newValue in
-                        ByokPreferences.overridesTulaAI = newValue
-                    }
-                } footer: {
-                    Text("Off: Tula AI handles parsing and your key is a backup. On: your key goes first and Tula AI is the backup.")
+            hero
+            providerSection
+            keySection
+            if hasKey { sharingSection }
+            if isPro && hasKey { prioritySection }
+            if hasKey { advancedSection }
+        }
+        .navigationTitle("Your Own AI Key")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(provider.rawValue)-\(version)") { await refresh() }
+        .sheet(item: $editing) { p in
+            ByokKeySheet(provider: p) {
+                version += 1
+                if !AIConsent.isGranted(.byok(p)) {
+                    Task { try? await Task.sleep(for: .seconds(0.6)); pendingConsent = .byok(p) }
                 }
-            }
-            Section {
-                ForEach(ByokProvider.allCases, id: \.self) { provider in
-                    HStack {
-                        Text("\(provider.companyName) (\(provider.productName))")
-                        Spacer()
-                        Text(consentLabel(provider))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { pendingConsent = .byok(provider) }
-                }
-            } header: {
-                Text("Data sharing")
-            } footer: {
-                Text("Your key is stored on this device. With your key, requests go straight from your phone to the provider and you pay them directly.")
             }
         }
-        .navigationTitle("Use your own key")
-        .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $pendingConsent) { subject in
             AIConsentSheet(subject: subject) { decision in
                 AIConsent.record(decision, for: subject)
                 pendingConsent = nil
-                configVersion += 1
+                version += 1
             }
         }
-    }
-
-    private func consentLabel(_ provider: ByokProvider) -> String {
-        switch AIConsent.decision(for: .byok(provider)) {
-        case .granted: return "Allowed"
-        case .declined: return "Not allowed"
-        case .none: return "Not asked"
+        .sheet(isPresented: $showingGuide) { GeminiAPIKeyTutorialView() }
+        .confirmationDialog("Remove your \(provider.productName) key?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove Key", role: .destructive) {
+                ByokKeyStore.save(provider, key: "", model: config.model, endpoint: config.endpoint)
+                status = nil
+                version += 1
+            }
+        } message: {
+            Text(isPro ? "Tula AI keeps working within your plan's limits." : "AI scans and entries go back to your plan's limits.")
         }
     }
 
-    /// Presented after the key sheet has closed so the two sheets don't
-    /// collide.
-    private func askConsentIfNeeded(_ provider: ByokProvider) {
-        guard AIConsent.decision(for: .byok(provider)) != .granted else { return }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.6))
-            pendingConsent = .byok(provider)
-        }
-    }
+    // MARK: Sections
 
-    /// Apple Foundation Models integration — opt-out toggle for letting
-    /// Tula's parser fall back to on-device Apple Intelligence for
-    /// inputs the rule-based parser can't categorize. Grayed out on
-    /// devices without Apple Intelligence support, with a status footer
-    /// explaining why.
-    private var smartParsingSection: some View {
+    private var hero: some View {
         Section {
-            Toggle(isOn: $smartParsingEnabled) {
-                settingsLabel("Smart parsing",
-                              icon: "sparkle",
-                              color: Color.tulaBrandFallback)
-            }
-            .tint(Color.tulaBrandFallback)
-
-            if smartParsingEnabled {
-                DisclosureGroup("Configuration") {
-                    providerPickerSection
-                        .id(configVersion)
-                }
-            }
-
-            // Test row: actually fires the selected provider with a
-            // sample sentence so the user gets a definitive yes/no.
-            Button {
-                runSmartParseTest()
-            } label: {
-                HStack {
-                    settingsLabel("Test smart parsing",
-                                  icon: "play.circle.fill",
-                                  color: .indigo)
-                    Spacer()
-                    if smartTestInFlight {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                HStack(spacing: Spacing.md) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(LinearGradient(colors: [Color.tulaBrandFallback, Color.tulaBrandFallback.opacity(0.7)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 48, height: 48)
+                        Image(systemName: "key.horizontal.fill")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Unlimited with your own key").font(.headline)
+                        statusLine
                     }
                 }
-                .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    benefit("infinity", "No scan or entry limits from Tula")
+                    benefit("creditcard", "Your provider bills you directly; Gemini has a free tier")
+                    benefit("lock.fill", "The key stays in this iPhone's Keychain")
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!smartParsingEnabled || smartTestInFlight)
-
-            if let result = smartTestResult {
-                Text(result)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 4)
-                    .textSelection(.enabled)
-            }
-        } header: {
-            Text("Your own key")
-        } footer: {
-            smartParsingFooter
+            .padding(.vertical, Spacing.xs)
         }
     }
 
-    // MARK: - Provider Picker
-
-    private var selectedProvider: AIProvider {
-        get { AIProvider(rawValue: selectedProviderRaw) ?? .gemini }
-        nonmutating set { selectedProviderRaw = newValue.rawValue }
+    @ViewBuilder
+    private var statusLine: some View {
+        if !hasKey {
+            Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
+        } else if checking {
+            Label("Checking…", systemImage: "arrow.triangle.2.circlepath").font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            switch status {
+            case .valid, .none:
+                Label("Connected · \(provider.companyName) \(provider.productName)", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(.green)
+            case .rejected:
+                Label("Key not accepted", systemImage: "exclamationmark.circle.fill")
+                    .font(.subheadline).foregroundStyle(.red)
+            case .offline:
+                Label("Saved · couldn't check offline", systemImage: "wifi.slash")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            case .failed:
+                Label("Couldn't reach \(provider.companyName)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline).foregroundStyle(.orange)
+            }
+        }
     }
 
-    private var providerPickerSection: some View {
-        Group {
-            // Apple Intelligence is an opt-in "Pro" option — its on-device model
-            // isn't accurate enough to be a default. Off by default; when on it
-            // becomes selectable below.
-            Toggle(isOn: $appleFMEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Apple Intelligence (Beta)")
-                        .font(.subheadline.weight(.medium))
-                    Text("On-device & private, but less accurate. Off by default.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
-            .tint(Color.tulaBrandFallback)
-            .onChange(of: appleFMEnabled) { _, isOn in
-                // When turning it off, make sure we're not left selected on FM.
-                if !isOn, selectedProvider == .appleFM {
-                    selectedProviderRaw = AIProvider.gemini.rawValue
-                }
-            }
+    private func benefit(_ icon: String, _ text: String) -> some View {
+        Label {
+            Text(text).font(.subheadline)
+        } icon: {
+            Image(systemName: icon).foregroundStyle(Color.tulaBrandFallback)
+        }
+    }
 
-            let visibleProviders: [AIProvider] = appleFMEnabled ? [.appleFM, .gemini] : [.gemini]
-            ForEach(visibleProviders) { provider in
+    private var providerSection: some View {
+        Section {
+            ForEach(ByokProvider.allCases, id: \.self) { p in
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) {
-                        selectedProviderRaw = provider.rawValue
-                        smartTestResult = nil
-                    }
+                    withAnimation(.snappy) { providerRaw = p == .openAI ? AIProvider.openAI.rawValue : AIProvider.gemini.rawValue }
                 } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: providerIcon(provider))
-                            .font(.subheadline)
-                            .foregroundStyle(provider == selectedProvider ? Color.tulaBrandFallback : .secondary)
-                            .frame(width: 24)
-
+                    HStack(spacing: Spacing.md) {
+                        ProviderMark(provider: p)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(provider.displayName)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                            Text(provider.subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text("\(p.companyName) \(p.productName)").foregroundStyle(.primary)
+                                if p == .gemini {
+                                    Text("Recommended")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Color.tulaBrandFallback.opacity(0.15), in: Capsule())
+                                        .foregroundStyle(Color.tulaBrandFallback)
+                                }
+                            }
+                            Text(p == .gemini ? "Free tier, great with receipts" : "Pay as you go")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-
                         Spacer()
-
-                        if provider == selectedProvider {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.tulaBrandFallback)
-                                .font(.subheadline)
+                        if p == provider {
+                            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.tulaBrandFallback)
+                        } else if ByokKeyStore.hasKey(p) {
+                            Text("Key saved").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(p == provider ? .isSelected : [])
             }
-
-            // Cloud config row — shown when a cloud provider is selected
-            if selectedProvider == .openAI {
-                cloudConfigRow
-            }
-            if selectedProvider == .gemini {
-                geminiConfigRow
-            }
+        } header: {
+            Text("Provider")
         }
     }
 
-    private func providerIcon(_ provider: AIProvider) -> String {
-        if #available(iOS 26.0, *) {
-            return provider.icon
-        }
-        return provider.iconFallback
-    }
-
-    // MARK: - Cloud Config
-
-    private var cloudConfigRow: some View {
-        Group {
-            Button {
-                let config = CloudAIConfig.load()
-                cloudEndpoint = config.endpoint
-                cloudAPIKey = config.apiKey
-                cloudModel = config.model
-                showingCloudConfig = true
-            } label: {
-                HStack {
-                    settingsLabel("Configure",
-                                  icon: "key.fill",
-                                  color: .orange)
-                    Spacer()
-                    if CloudAIConfig.load().apiKey.isEmpty {
-                        Text("Not set")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    } else {
-                        Text("Configured")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $showingCloudConfig) {
-                cloudConfigSheet
-            }
-        }
-    }
-
-    private var cloudConfigSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("https://api.openai.com/v1/chat/completions", text: $cloudEndpoint)
-                        .font(.subheadline)
-                        .textContentType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-
-                    HStack {
-                        if showCloudKey {
-                            TextField("sk-...", text: $cloudAPIKey)
-                                .font(.subheadline)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        } else {
-                            SecureField("sk-...", text: $cloudAPIKey)
-                                .font(.subheadline)
-                                .textContentType(.password)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        }
-                        Button {
-                            showCloudKey.toggle()
-                        } label: {
-                            Image(systemName: showCloudKey ? "eye.slash" : "eye")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(showCloudKey ? "Hide API key" : "Show API key")
-                    }
-
-                    TextField("gpt-4o-mini", text: $cloudModel)
-                        .font(.subheadline)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                } header: {
-                    Text("OpenAI-Compatible API")
-                } footer: {
-                    Text("Works with OpenAI, Azure OpenAI, and any OpenAI-compatible endpoint (Ollama, LM Studio, etc.). Your key is stored locally in the App Group.")
-                }
-            }
-            .navigationTitle("Cloud AI Setup")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showingCloudConfig = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let config = CloudAIConfig(
-                            endpoint: cloudEndpoint.trimmingCharacters(in: .whitespacesAndNewlines),
-                            apiKey: cloudAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                            model: cloudModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "gpt-4o-mini"
-                                : cloudModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                        )
-                        config.save()
-                        askConsentIfNeeded(.openAI)
-                        showingCloudConfig = false
-                        smartTestResult = nil
-                        configVersion += 1
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(cloudAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-
-    // MARK: - Gemini Config
-
-    private var geminiConfigRow: some View {
-        Group {
-            Button {
-                let config = CloudAIConfig.loadGemini()
-                geminiEndpoint = config.endpoint
-                geminiAPIKey = config.apiKey
-                geminiModel = config.model
-                showingGeminiConfig = true
-            } label: {
-                HStack {
-                    settingsLabel("Configure",
-                                  icon: "key.fill",
-                                  color: .blue)
-                    Spacer()
-                    if CloudAIConfig.loadGemini().apiKey.isEmpty {
-                        Text("Not set")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    } else {
-                        Text("Configured")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $showingGeminiConfig) {
-                geminiConfigSheet
-            }
-
-            Button {
-                Haptics.tap()
-                showingAPIKeyTutorial = true
-            } label: {
-                HStack {
-                    settingsLabel("How to get API key",
-                                  icon: "questionmark.circle.fill",
-                                  color: .purple)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $showingAPIKeyTutorial) {
-                GeminiAPIKeyTutorialView()
-            }
-        }
-    }
-
-    private var geminiConfigSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        if showGeminiKey {
-                            TextField("AI...", text: $geminiAPIKey)
-                                .font(.subheadline)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        } else {
-                            SecureField("AI...", text: $geminiAPIKey)
-                                .font(.subheadline)
-                                .textContentType(.password)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        }
-                        Button {
-                            showGeminiKey.toggle()
-                        } label: {
-                            Image(systemName: showGeminiKey ? "eye.slash" : "eye")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(showGeminiKey ? "Hide API key" : "Show API key")
-                    }
-
-                    TextField("gemini-2.5-flash", text: $geminiModel)
-                        .font(.subheadline)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-
-                    TextField("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", text: $geminiEndpoint)
-                        .font(.subheadline)
-                        .textContentType(.URL)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                } header: {
-                    Text("Google Gemini API")
-                } footer: {
-                    Text("Get a free API key at aistudio.google.com/apikey. Gemini 2.5 Flash is recommended for speed and generous free limits.")
-                }
-            }
-            .navigationTitle("Gemini Setup")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showingGeminiConfig = false }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        let config = CloudAIConfig(
-                            endpoint: geminiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? CloudAIConfig.geminiDefault.endpoint
-                                : geminiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines),
-                            apiKey: geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                            model: geminiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "gemini-2.5-flash"
-                                : geminiModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                        )
-                        config.saveAsGemini()
-                        askConsentIfNeeded(.gemini)
-                        showingGeminiConfig = false
-                        smartTestResult = nil
-                        configVersion += 1
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-
-    /// Fires the selected AI provider with a sample expense sentence and
-    /// displays the result inline. Gives the user a deterministic
-    /// way to verify parsing works on their device / with their key.
-    private func runSmartParseTest() {
-        guard SmartExpenseParser.isAvailable else {
-            smartTestResult = "No AI provider configured. Add your Gemini API key."
-            return
-        }
-        smartTestInFlight = true
-        smartTestResult = nil
-        Haptics.tap()
-
-        let sample = "spent 350 on lunch with team at sagar ratna"
-        let categories: [CategoryEntry] = [
-            CategoryEntry(name: "Food", iconKey: "fork.knife"),
-            CategoryEntry(name: "Groceries", iconKey: "basket.fill"),
-            CategoryEntry(name: "Transport", iconKey: "car.fill"),
-            CategoryEntry(name: "Shopping", iconKey: "bag.fill"),
-            CategoryEntry(name: "Entertainment", iconKey: "tv.fill"),
-            CategoryEntry(name: "Bills & Utilities", iconKey: "bolt.fill"),
-            CategoryEntry(name: "Rent", iconKey: "house.fill"),
-            CategoryEntry(name: "Health", iconKey: "cross.case.fill"),
-            CategoryEntry(name: "Education", iconKey: "book.fill"),
-            CategoryEntry(name: "Travel", iconKey: "suitcase.fill"),
-            CategoryEntry(name: "Personal Care", iconKey: "scissors"),
-            CategoryEntry(name: "Other", iconKey: "tag.fill")
-        ]
-        let startedAt = Date()
-
-        Task {
-            let parsed = await SmartExpenseParser.parse(
-                sample,
-                categories: categories
-            )
-            let elapsed = Int(Date().timeIntervalSince(startedAt) * 1000)
-
-            await MainActor.run {
-                smartTestInFlight = false
-                if let parsed {
-                    let amount = String(format: "%.0f", parsed.amount)
-                    let merchant = parsed.merchant ?? "—"
-                    let category = parsed.category ?? "—"
-                    let providerLabel = selectedProvider.displayName
-                    smartTestResult = """
-                    ✓ Provider: \(providerLabel)
-                    Input: "\(sample)"
-                    Amount: ₹\(amount) · Merchant: \(merchant) · Category: \(category)
-                    Round-trip: \(elapsed)ms
-                    """
-                    Haptics.success()
-                } else {
-                    let reason: String
-                    switch selectedProvider {
-                    case .appleFM:
-                        reason = SmartExpenseParser.unavailableReason
-                            ?? "Foundation Models call failed. Check Settings → Apple Intelligence."
-                    case .openAI:
-                        let config = CloudAIConfig.load()
-                        if config.apiKey.isEmpty {
-                            reason = "API key not configured. Tap 'Configure API' above."
-                        } else {
-                            reason = "Cloud AI call failed. Check your endpoint, key, and model."
-                        }
-                    case .gemini:
-                        let config = CloudAIConfig.loadGemini()
-                        if config.apiKey.isEmpty {
-                            reason = "API key not configured. Tap 'Configure API' above."
-                        } else {
-                            reason = "Gemini call failed. Check your API key and model."
-                        }
-                    }
-                    smartTestResult = "✗ \(reason)"
-                    Haptics.warning()
-                }
-            }
-        }
-    }
-
-    /// Footer copy explains current status: on, off, or unavailable
-    /// (with a reason). Honest about limitations — users on iPhone 14
-    /// shouldn't be left wondering why the toggle is gray.
     @ViewBuilder
-    private var smartParsingFooter: some View {
-        if smartParsingEnabled {
-            switch selectedProvider {
-            case .appleFM:
-                if let reason = SmartExpenseParser.unavailableReason {
-                    Text(reason)
-                } else {
-                    Text("Using on-device Apple Intelligence. Inputs never leave your device. Adds ~200-500ms for complex entries only.")
+    private var keySection: some View {
+        Section {
+            if hasKey {
+                LabeledContent("API key") {
+                    Text("•••• \(String(config.apiKey.suffix(4)))").monospaced().foregroundStyle(.secondary)
                 }
-            case .openAI:
-                if CloudAIConfig.load().apiKey.isEmpty {
-                    Text("Cloud AI selected but API key not configured. Tap 'Configure' to set up.")
-                } else {
-                    Text("Using cloud AI (\(CloudAIConfig.load().model)). Expense text is sent to the configured endpoint for parsing.")
+                .accessibilityLabel("API key ending in \(String(config.apiKey.suffix(4)))")
+                Button("Replace Key") { editing = provider }
+                Button {
+                    Task { await check() }
+                } label: {
+                    HStack {
+                        Text("Check Connection")
+                        Spacer()
+                        if checking { ProgressView().controlSize(.small) }
+                    }
                 }
-            case .gemini:
-                if CloudAIConfig.loadGemini().apiKey.isEmpty {
-                    Text("Gemini selected but API key not configured. Tap 'Configure' to set up.")
-                } else {
-                    Text("Using Google Gemini (\(CloudAIConfig.loadGemini().model)). Expense text/image is sent to Google's servers for parsing.")
+                .disabled(checking)
+                Button("Remove Key", role: .destructive) { confirmRemove = true }
+            } else {
+                Button {
+                    editing = provider
+                } label: {
+                    Text("Add Your \(provider.productName) Key")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(Color.onBrand)
+                        .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                Button {
+                    openURL(ByokKeyStore.keyPage(provider))
+                } label: {
+                    Label(provider == .gemini ? "Get a free key from Google AI Studio" : "Get a key from OpenAI", systemImage: "arrow.up.right.square")
+                }
+                if provider == .gemini {
+                    Button { showingGuide = true } label: { Label("Step-by-step guide", systemImage: "list.number") }
                 }
             }
-        } else {
-            Text("Tula works fully without AI - expense entry, voice input, receipt scanning (via OCR), budgets, and insights all work. Enable this for smarter category suggestions and receipt parsing.")
+        } header: {
+            Text("Key")
+        } footer: {
+            if case .rejected = status {
+                Text("\(provider.companyName) didn't accept this key. Copy it again from \(provider == .gemini ? "Google AI Studio" : "your OpenAI account") and replace it.")
+            } else if !hasKey {
+                Text("Takes about a minute. Tula checks the key with \(provider.companyName) before saving it.")
+            }
         }
     }
 
-    private func settingsLabel(_ title: String, icon: String, color: Color) -> some View {
-        HStack(spacing: Spacing.md) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(color)
-                    .frame(width: 28, height: 28)
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
+    private var sharingSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { sharingAllowed },
+                set: { allowed in
+                    if allowed { pendingConsent = .byok(provider) } else {
+                        AIConsent.record(.declined, for: .byok(provider))
+                        version += 1
+                    }
+                }
+            )) {
+                Text("Send entries to \(provider.companyName)")
             }
-            Text(title)
-                .foregroundStyle(.primary)
+            .tint(Color.tulaBrandFallback)
+        } footer: {
+            Text(sharingAllowed
+                 ? "What you type, say or scan goes straight from this iPhone to \(provider.companyName) under your account. Private items are never sent."
+                 : "Off: your key isn't used until you allow it.")
         }
     }
+
+    private var prioritySection: some View {
+        Section {
+            Picker("Use first", selection: $overridesTulaAI) {
+                Text("Tula AI").tag(false)
+                Text("My key").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: overridesTulaAI) { _, on in ByokPreferences.overridesTulaAI = on }
+        } header: {
+            Text("When both are available")
+        } footer: {
+            Text(overridesTulaAI
+                 ? "Your key handles everything; Tula AI steps in if it fails."
+                 : "Tula AI handles everything within your plan; your key takes over at the limit.")
+        }
+    }
+
+    private var advancedSection: some View {
+        Section {
+            DisclosureGroup("Advanced") {
+                LabeledContent("Model") {
+                    TextField(ByokKeyStore.defaults(provider).model, text: $model)
+                        .multilineTextAlignment(.trailing)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .onSubmit(saveAdvanced)
+                }
+                if provider == .openAI {
+                    LabeledContent("Endpoint") {
+                        TextField("api.openai.com", text: $endpoint)
+                            .multilineTextAlignment(.trailing)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            .onSubmit(saveAdvanced)
+                    }
+                }
+                Button("Use Recommended Settings") {
+                    model = ""
+                    endpoint = ""
+                    saveAdvanced()
+                }
+            }
+        } footer: {
+            Text(provider == .openAI
+                 ? "Leave these as they are unless you use a specific model or an OpenAI-compatible service."
+                 : "Leave this as it is unless you want a specific Gemini model.")
+        }
+    }
+
+    // MARK: Actions
+
+    private func refresh() async {
+        let c = config
+        model = c.model == ByokKeyStore.defaults(provider).model ? "" : c.model
+        endpoint = c.endpoint == ByokKeyStore.defaults(provider).endpoint ? "" : c.endpoint
+        status = nil
+        if hasKey { await check() }
+    }
+
+    private func check() async {
+        checking = true
+        let c = config
+        status = await ByokKeyCheck.verify(key: c.apiKey, endpoint: c.endpoint)
+        checking = false
+    }
+
+    private func saveAdvanced() {
+        let defaults = ByokKeyStore.defaults(provider)
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let e = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        ByokKeyStore.save(provider, key: config.apiKey,
+                          model: m.isEmpty ? defaults.model : m,
+                          endpoint: e.isEmpty ? defaults.endpoint : ByokKeyStore.normalizedEndpoint(e))
+        version += 1
+    }
+}
+
+/// A coloured initial for each provider; brand logos aren't bundled.
+private struct ProviderMark: View {
+    let provider: ByokProvider
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(provider == .gemini ? Color.blue : Color(white: 0.15))
+                .frame(width: 32, height: 32)
+            Image(systemName: provider == .gemini ? "sparkle" : "circle.hexagongrid.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Add key
+
+private struct ByokKeySheet: View {
+    let provider: ByokProvider
+    let onSaved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var key = ""
+    @State private var reveal = false
+    @State private var verifying = false
+    @State private var problem: String?
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Group {
+                            if reveal { TextField(placeholder, text: $key) } else { SecureField(placeholder, text: $key) }
+                        }
+                        .font(.body.monospaced())
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .focused($focused)
+                        Button { reveal.toggle() } label: {
+                            Image(systemName: reveal ? "eye.slash" : "eye").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(reveal ? "Hide key" : "Show key")
+                    }
+                    PasteButton(payloadType: String.self) { items in
+                        if let first = items.first { key = first.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    }
+                    .labelStyle(.titleAndIcon)
+                } header: {
+                    Text("\(provider.companyName) \(provider.productName) API key")
+                } footer: {
+                    if let problem {
+                        Text(problem).foregroundStyle(.red)
+                    } else {
+                        Text("Stored only in this iPhone's Keychain. Tula never sees it.")
+                    }
+                }
+                Section {
+                    Button {
+                        openURL(ByokKeyStore.keyPage(provider))
+                    } label: {
+                        Label(provider == .gemini ? "Get a free key from Google AI Studio" : "Get a key from OpenAI", systemImage: "arrow.up.right.square")
+                    }
+                }
+            }
+            .navigationTitle("Add Key")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if verifying {
+                        ProgressView()
+                    } else {
+                        Button("Connect", action: connect).fontWeight(.semibold).disabled(trimmed.isEmpty)
+                    }
+                }
+            }
+            .onAppear { focused = true }
+            .interactiveDismissDisabled(verifying)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var placeholder: String { provider == .gemini ? "AIza…" : "sk-…" }
+
+    private func connect() {
+        problem = nil
+        verifying = true
+        let current = ByokKeyStore.load(provider)
+        Task {
+            let outcome = await ByokKeyCheck.verify(key: trimmed, endpoint: current.endpoint)
+            verifying = false
+            switch outcome {
+            case .rejected:
+                problem = "\(provider.companyName) didn't accept this key. Check that you copied all of it."
+                Haptics.warning()
+            case .valid, .offline, .failed:
+                // Offline or a provider hiccup: keep the key; the screen shows its state.
+                ByokKeyStore.save(provider, key: trimmed, model: current.model, endpoint: current.endpoint)
+                Haptics.success()
+                onSaved()
+                dismiss()
+            }
+        }
+    }
+}
+
+// MARK: - Storage and checks
+
+enum ByokKeyStore {
+    static func defaults(_ provider: ByokProvider) -> CloudAIConfig {
+        provider == .gemini ? .geminiDefault : .default
+    }
+
+    static func load(_ provider: ByokProvider) -> CloudAIConfig {
+        provider == .gemini ? CloudAIConfig.loadGemini() : CloudAIConfig.load()
+    }
+
+    static func hasKey(_ provider: ByokProvider) -> Bool { !load(provider).apiKey.isEmpty }
+
+    static func save(_ provider: ByokProvider, key: String, model: String, endpoint: String) {
+        let config = CloudAIConfig(endpoint: endpoint, apiKey: key, model: model)
+        if provider == .gemini { config.saveAsGemini() } else { config.save() }
+    }
+
+    static func keyPage(_ provider: ByokProvider) -> URL {
+        URL(string: provider == .gemini ? "https://aistudio.google.com/apikey" : "https://platform.openai.com/api-keys")!
+    }
+
+    /// Accepts a bare host ("api.example.com") or a base URL and returns the
+    /// chat-completions URL Tula calls.
+    static func normalizedEndpoint(_ input: String) -> String {
+        var s = input.hasPrefix("http") ? input : "https://\(input)"
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.hasSuffix("/chat/completions") { return s }
+        if s.hasSuffix("/v1") { return s + "/chat/completions" }
+        return s + "/v1/chat/completions"
+    }
+}
+
+/// Checks a key by listing models: free, quick, and sends none of the user's data.
+nonisolated enum ByokKeyCheck {
+    enum Outcome: Equatable, Sendable { case valid, rejected, offline, failed }
+
+    static func verify(key: String, endpoint: String) async -> Outcome {
+        let base = endpoint.hasSuffix("/chat/completions") ? String(endpoint.dropLast("/chat/completions".count)) : endpoint
+        guard let url = URL(string: base + "/models") else { return .failed }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200..<300, 429: return .valid    // 429: a real key that's just busy
+            case 400, 401, 403: return .rejected
+            default: return .failed
+            }
+        } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .dataNotAllowed].contains(error.code) {
+            return .offline
+        } catch {
+            return .failed
+        }
+    }
+}
+
+extension ByokProvider: Identifiable {
+    nonisolated var id: String { rawValue }
 }
