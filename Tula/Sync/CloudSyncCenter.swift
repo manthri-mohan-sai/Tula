@@ -332,7 +332,14 @@ final class CloudSyncCenter {
         if let token = loadToken() {
             descriptor.predicate = #Predicate { $0.token > token }
         }
-        let transactions = try context.fetchHistory(descriptor)
+        let transactions: [DefaultHistoryTransaction]
+        do {
+            transactions = try context.fetchHistory(descriptor)
+        } catch {
+            // The saved token's transaction is gone (pruned, or cleared by a
+            // restore): everything still in history is newer than it.
+            transactions = try context.fetchHistory(HistoryDescriptor<DefaultHistoryTransaction>())
+        }
         let now = Self.millis(Date())
         for transaction in transactions {
             defer { saveToken(transaction.token) }
@@ -422,7 +429,9 @@ final class CloudSyncCenter {
     private func pruneHistory(_ context: ModelContext) {
         guard let token = loadToken() else { return }
         var descriptor = HistoryDescriptor<DefaultHistoryTransaction>()
-        descriptor.predicate = #Predicate { $0.token <= token }
+        // Strictly before: the saved token's own transaction must stay, or
+        // the next fetch after it fails as expired.
+        descriptor.predicate = #Predicate { $0.token < token }
         try? context.deleteHistory(descriptor)
     }
 
