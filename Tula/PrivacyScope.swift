@@ -38,6 +38,26 @@ nonisolated enum AppLockMode: String, CaseIterable, Codable, Sendable {
 
 /// Privacy preferences, stored in the App Group so the share extension and
 /// widget follow them. Hide numbers lives in `PrivacyDisplay`.
+/// How much a notification may say. Private items stay generic whatever this is.
+nonisolated enum NotificationDetail: String, CaseIterable, Sendable {
+    /// Amounts, merchants and bill names.
+    case show
+    /// Same text, but iOS keeps it off the Lock Screen until Face ID
+    /// ("Show Previews: When Unlocked"). Tula can't set that for the user,
+    /// so Settings checks it and links there.
+    case lockScreen
+    /// Only what kind of thing happened.
+    case hide
+
+    var title: String {
+        switch self {
+        case .show: "Show"
+        case .lockScreen: "Hide on Lock Screen"
+        case .hide: "Always hide"
+        }
+    }
+}
+
 nonisolated enum PrivacySettings {
     nonisolated enum Keys {
         static let lockMode = "privacy.lockMode"
@@ -45,6 +65,7 @@ nonisolated enum PrivacySettings {
         static let shakeToHide = "privacy.shakeToHide"
         static let reportIncludesPrivate = "privacy.reportIncludesPrivate"
         static let migratedLegacyLock = "privacy.migratedLegacyLock"
+        static let notificationDetail = "privacy.notificationDetail"
     }
 
     /// Immediately / 1 min / 5 min / 15 min after backgrounding.
@@ -74,6 +95,11 @@ nonisolated enum PrivacySettings {
     static var reportIncludesPrivate: Bool {
         get { defaults.bool(forKey: Keys.reportIncludesPrivate) }
         set { defaults.set(newValue, forKey: Keys.reportIncludesPrivate) }
+    }
+
+    static var notificationDetail: NotificationDetail {
+        get { NotificationDetail(rawValue: defaults.string(forKey: Keys.notificationDetail) ?? "") ?? .show }
+        set { defaults.set(newValue.rawValue, forKey: Keys.notificationDetail) }
     }
 
     /// Largest allowed option not above `seconds` (legacy 30 min → 15 min).

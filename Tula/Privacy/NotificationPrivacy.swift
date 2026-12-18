@@ -3,8 +3,10 @@
 //  Tula
 //
 //  Every notification that would show an amount, merchant, category or bill
-//  name passes through here. With App lock or Hide numbers on, or when the
-//  item is private, it says only what kind of thing happened.
+//  name passes through here. When the item is private, or Notification
+//  details is set to Always hide, it says only what kind of thing happened.
+//  App lock and Hide numbers don't change notifications; "Hide on Lock
+//  Screen" keeps the full text and leaves hiding it to iOS.
 //
 
 import Foundation
@@ -26,22 +28,21 @@ nonisolated enum NotificationPrivacy {
     }
 
     /// Pure decision: whether the detailed text may be shown.
-    static func mustBeGeneric(containsPrivate: Bool, hideNumbers: Bool, lockOn: Bool) -> Bool {
-        containsPrivate || hideNumbers || lockOn
+    static func mustBeGeneric(containsPrivate: Bool,
+                              detail: NotificationDetail = PrivacySettings.notificationDetail) -> Bool {
+        containsPrivate || detail == .hide
     }
 
     static func resolve(title: String, body: String, kind: Kind, containsPrivate: Bool,
-                        hideNumbers: Bool, lockOn: Bool) -> (title: String, body: String) {
-        mustBeGeneric(containsPrivate: containsPrivate, hideNumbers: hideNumbers, lockOn: lockOn)
+                        detail: NotificationDetail) -> (title: String, body: String) {
+        mustBeGeneric(containsPrivate: containsPrivate, detail: detail)
             ? genericText(for: kind)
             : (title, body)
     }
 
     /// Rewrites `content` in place from the current settings.
     static func apply(to content: UNMutableNotificationContent, kind: Kind, containsPrivate: Bool = false) {
-        guard mustBeGeneric(containsPrivate: containsPrivate,
-                            hideNumbers: PrivacyDisplay.shared.hideNumbers,
-                            lockOn: PrivacySettings.lockMode.isOn) else { return }
+        guard mustBeGeneric(containsPrivate: containsPrivate) else { return }
         let text = genericText(for: kind)
         content.title = text.title
         content.subtitle = ""

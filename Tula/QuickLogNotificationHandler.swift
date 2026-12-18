@@ -122,11 +122,8 @@ enum QuickLogNotificationHandler {
         let content = UNMutableNotificationContent()
         content.title = "Not logged: \"\(text)\""
         content.body = reason.body
-        // The echo can carry an amount or merchant; keep it off a locked
-        // or number-hidden device's lock screen.
-        if NotificationPrivacy.mustBeGeneric(containsPrivate: false,
-                                             hideNumbers: PrivacyDisplay.shared.hideNumbers,
-                                             lockOn: PrivacySettings.lockMode.isOn) {
+        // The echo can carry an amount or merchant.
+        if NotificationPrivacy.mustBeGeneric(containsPrivate: false) {
             content.title = "Not logged"
             content.body = "Tap to log it in Tula."
         }

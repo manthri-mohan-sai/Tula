@@ -429,12 +429,14 @@ struct PrivacyDisplayTests {
     @Test("notifications go generic for private items, Hide numbers or App lock")
     func notifications() {
         let detailed = (title: "Swiggy · ₹450", body: "Food")
-        let shown = NotificationPrivacy.resolve(title: detailed.title, body: detailed.body, kind: .expense,
-                                                containsPrivate: false, hideNumbers: false, lockOn: false)
-        #expect(shown.title == detailed.title)
-        for (isPrivate, hide, lock) in [(true, false, false), (false, true, false), (false, false, true)] {
+        for detail in [NotificationDetail.show, .lockScreen] {
+            let shown = NotificationPrivacy.resolve(title: detailed.title, body: detailed.body, kind: .expense,
+                                                    containsPrivate: false, detail: detail)
+            #expect(shown.title == detailed.title)
+        }
+        for (isPrivate, detail) in [(true, NotificationDetail.show), (true, .lockScreen), (false, .hide)] {
             let generic = NotificationPrivacy.resolve(title: detailed.title, body: detailed.body, kind: .expense,
-                                                      containsPrivate: isPrivate, hideNumbers: hide, lockOn: lock)
+                                                      containsPrivate: isPrivate, detail: detail)
             #expect(generic.body == "New expense added")
             #expect(!generic.title.contains("450"))
         }

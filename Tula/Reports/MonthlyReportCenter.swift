@@ -163,7 +163,7 @@ final class MonthlyReportCenter {
         }
         content.sound = .default
         // The report itself never carries private items, but the total can
-        // still be hidden (Hide numbers, App lock).
+        // still be hidden (Notification details › Always hide).
         NotificationPrivacy.apply(to: content, kind: .report)
 
         let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)

@@ -9,6 +9,7 @@
 
 import SwiftUI
 import SwiftData
+import UserNotifications
 
 struct PrivacySettingsView: View {
     @Environment(\.modelContext) private var context
@@ -25,6 +26,9 @@ struct PrivacySettingsView: View {
     @State private var showingVault = false
     @State private var showingPrivateMerchants = false
     @State private var lockModeError: String?
+    @State private var notificationDetail = PrivacySettings.notificationDetail
+    /// iOS "Show Previews" is When Unlocked; nil until checked.
+    @State private var previewsWhenUnlocked: Bool?
 
     enum PINSetupPurpose: Identifiable {
         case enable(AppLockMode)
@@ -95,7 +99,7 @@ struct PrivacySettingsView: View {
         } header: {
             Text("Hide numbers")
         } footer: {
-            Text("Shows every amount as ₹ •••• — in the app, widgets, Apple Watch and notifications. Tap the eye on Home to switch quickly.")
+            Text("Shows every amount as ₹ •••• — in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
         }
     }
 
@@ -335,10 +339,65 @@ struct PrivacySettingsView: View {
 
     private var notificationsSection: some View {
         Section {
-            EmptyView()
+            Picker(selection: $notificationDetail) {
+                ForEach(NotificationDetail.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: {
+                SettingsRowLabel(title: "Notification details", icon: "bell.badge.fill", color: .red)
+            }
+            if notificationDetail == .lockScreen, previewsWhenUnlocked == false {
+                Button {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    Label("Set Show Previews to When Unlocked", systemImage: "arrow.up.forward.app")
+                }
+            }
+        } header: {
+            Text("Notifications")
         } footer: {
-            Text("While App lock or Hide numbers is on, and for private expenses, notifications say only \u{201C}New expense added\u{201D} or \u{201C}Budget update\u{201D} — no amounts or merchants.")
+            Text(notificationFooter)
         }
+        .onChange(of: notificationDetail) { _, detail in
+            Haptics.selection()
+            PrivacySettings.notificationDetail = detail
+            rescheduleNotifications()
+        }
+        .task(id: notificationDetail) { await checkPreviews() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await checkPreviews() }
+        }
+    }
+
+    private var notificationFooter: String {
+        switch notificationDetail {
+        case .show:
+            "Amounts, merchants and bill names appear in notifications. Private items always stay generic."
+        case .lockScreen:
+            previewsWhenUnlocked == false
+                ? "iOS shows notification text on the Lock Screen right now. In Tula\u{2019}s notification settings, set Show Previews to When Unlocked."
+                : "The Lock Screen shows only \u{201C}Tula\u{201D}; details appear once your iPhone is unlocked. Private items always stay generic."
+        case .hide:
+            "Notifications say only \u{201C}New expense added\u{201D}, \u{201C}Bill reminder\u{201D} and the like — no amounts or merchants."
+        }
+    }
+
+    private func checkPreviews() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        previewsWhenUnlocked = settings.showPreviewsSetting == .whenAuthenticated
+    }
+
+    /// Pending reminders were written with the old setting; write them again.
+    private func rescheduleNotifications() {
+        let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(
+            predicate: #Predicate { $0.isBill == true }
+        ))) ?? []
+        BillReminderEngine.scheduleBillReminders(rules: bills)
+        NotificationManager.refreshDailyReminder(using: context)
+        for debt in (try? context.fetch(FetchDescriptor<Debt>())) ?? [] {
+            DebtReminders.reschedule(for: debt)
+        }
+        MonthlyReportCenter.shared.scheduleNotification()
     }
 
     private func refreshExternalSurfaces() {
