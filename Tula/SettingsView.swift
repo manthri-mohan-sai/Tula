@@ -88,7 +88,7 @@ struct SettingsView: View {
             .sheet(isPresented: $showingAccounts) { AccountsView() }
             .sheet(isPresented: $showingCategories) { CategoriesView() }
             .sheet(isPresented: $showingRecurring) { RecurringRulesView() }
-            .sheet(isPresented: $showingOnboarding) { OnboardingView() }
+            .fullScreenCover(isPresented: $showingOnboarding) { OnboardingView() }
             .sheet(isPresented: $showingReminders) { RemindersView() }
             .sheet(isPresented: $showingBackup) { BackupRestoreView() }
             .sheet(isPresented: $showingExport) { ExportView() }

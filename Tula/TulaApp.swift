@@ -199,9 +199,9 @@ struct TulaApp: App {
                     }
                     // Onboarding is a required flow: an accidental swipe-down
                     // must not mark it complete, so interactive dismissal is
-                    // off and the sheet closes only when the flow sets
+                    // off and the cover closes only when the flow sets
                     // `onboardingComplete` itself.
-                    .sheet(isPresented: Binding(
+                    .fullScreenCover(isPresented: Binding(
                         get: { !onboardingComplete },
                         set: { if !$0 { onboardingComplete = true } }
                     )) {
