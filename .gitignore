@@ -68,7 +68,3 @@ _to_delete/
 # Tula plans: per-developer config (see docs/PLANS_SETUP_IOS.md)
 GoogleService-Info.plist
 Tula/Config/Secrets.xcconfig
-
-# Fontshare fonts (ITF Free Font License): not redistributable, so kept out of this public repo. See FONTS.md.
-Tula/Fonts/Satoshi-*
-Tula/Fonts/GeneralSans-*

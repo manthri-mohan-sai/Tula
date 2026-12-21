@@ -2,13 +2,11 @@ import CoreText
 import SwiftUI
 import UIKit
 
-/// Tula's type: Satoshi for text, Instrument Serif for display (large titles,
-/// onboarding headlines, the greeting).
+/// Tula's type: Manrope for text, Instrument Serif for display (large titles,
+/// onboarding headlines, the greeting). Both ship in the app (OFL).
 ///
-/// Satoshi has no ₹, so every Satoshi font cascades to General Sans for the
-/// glyphs it lacks; both are variable fonts, so any weight is exact. They're
-/// under ITF's Free Font License and kept out of git (see FONTS.md); without
-/// them the bundled Inter is used, so a fresh clone still builds and runs.
+/// Manrope is a variable font, so every weight is exact. Its scale runs light,
+/// so each weight is set a step heavier than its name.
 ///
 /// Text styles keep Apple's default sizes and weights and scale with Dynamic
 /// Type through `UIFontMetrics`.
@@ -16,13 +14,8 @@ nonisolated enum TulaType {
     static let serif = "InstrumentSerif-Regular"
     static let serifItalic = "InstrumentSerif-Italic"
 
-    private static let satoshi = "SatoshiVariable-Bold"
-    private static let rupeeFallback = "GeneralSansVariable-Bold"
-    private static let files = [
-        "InstrumentSerif-Regular", "InstrumentSerif-Italic",
-        "Satoshi-Variable", "GeneralSans-Variable",
-        "Inter-Regular", "Inter-Medium", "Inter-SemiBold", "Inter-Bold",
-    ]
+    private static let manrope = "Manrope-ExtraLight" // the variable font's default instance
+    private static let files = ["InstrumentSerif-Regular", "InstrumentSerif-Italic", "Manrope-Variable"]
     private static let wghtAxis = 0x7767_6874 // 'wght'
 
     /// Registers the bundled fonts for this process. Call once at launch.
@@ -50,12 +43,11 @@ nonisolated enum TulaType {
         }
     }
 
-    /// Satoshi at an exact weight, falling back to General Sans for ₹ and to
-    /// Inter when the Fontshare files aren't bundled.
+    /// Manrope at an exact weight.
     static func uiSans(size: CGFloat, weight: Font.Weight) -> UIFont {
         let key = "\(size)-\(wght(weight))" as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        let font = satoshiFont(size: size, wght: wght(weight)) ?? interFont(size: size, weight: weight)
+        let font = manropeFont(size: size, wght: wght(weight)) ?? .systemFont(ofSize: size, weight: weight.uiWeight)
         cache.setObject(font, forKey: key)
         return font
     }
@@ -69,13 +61,12 @@ nonisolated enum TulaType {
 
     private static func wght(_ weight: Font.Weight) -> CGFloat {
         switch weight {
-        case .ultraLight, .thin, .light: 300
-        case .medium: 500
-        case .semibold: 600
-        case .bold: 700
-        case .heavy: 800
-        case .black: 900
-        default: 400
+        case .ultraLight, .thin, .light: 350
+        case .medium: 550
+        case .semibold: 650
+        case .bold: 750
+        case .heavy, .black: 800
+        default: 450
         }
     }
 
@@ -86,27 +77,12 @@ nonisolated enum TulaType {
         ])
     }
 
-    private static func satoshiFont(size: CGFloat, wght: CGFloat) -> UIFont? {
-        guard UIFont(name: satoshi, size: size) != nil else { return nil }
-        var descriptor = variable(satoshi, wght: wght)
-        if UIFont(name: rupeeFallback, size: size) != nil {
-            // General Sans stops at 700.
-            descriptor = descriptor.addingAttributes([.cascadeList: [variable(rupeeFallback, wght: min(wght, 700))]])
-        }
-        return UIFont(descriptor: descriptor, size: size)
+    private static func manropeFont(size: CGFloat, wght: CGFloat) -> UIFont? {
+        guard UIFont(name: manrope, size: size) != nil else { return nil }
+        return UIFont(descriptor: variable(manrope, wght: wght), size: size)
     }
 
-    private static func interFont(size: CGFloat, weight: Font.Weight) -> UIFont {
-        let name = switch weight {
-        case .bold, .heavy, .black: "Inter-Bold"
-        case .semibold: "Inter-SemiBold"
-        case .medium: "Inter-Medium"
-        default: "Inter-Regular"
-        }
-        return UIFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: weight.uiWeight)
-    }
-
-    /// Navigation titles: large titles in the serif, inline ones in Satoshi.
+    /// Navigation titles: large titles in the serif, inline ones in Manrope.
     @MainActor static func applyAppearance() {
         let nav = UINavigationBar.appearance()
         if let serifFont = UIFont(name: serif, size: 36) {
@@ -124,7 +100,7 @@ extension Font {
         return Font(TulaType.scaledSans(size: m.size, weight: weight ?? m.weight, relativeTo: style))
     }
 
-    /// Satoshi at a design size, scaling like `style`.
+    /// Manrope at a design size, scaling like `style`.
     static func tulaSans(size: CGFloat, weight: Weight = .regular, relativeTo style: TextStyle = .body) -> Font {
         Font(TulaType.scaledSans(size: size, weight: weight, relativeTo: style))
     }
@@ -135,7 +111,7 @@ extension Font {
     }
 
     /// `Font.system(size:weight:design:)` in Tula's type: rounded and default
-    /// become Satoshi, serif the display serif, monospaced stays the system's.
+    /// become Manrope, serif the display serif, monospaced stays the system's.
     static func tulaSystem(size: CGFloat, weight: Weight = .regular, design: Design = .default) -> Font {
         switch design {
         case .serif: .custom(TulaType.serif, fixedSize: size)
