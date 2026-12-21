@@ -168,7 +168,7 @@ struct ImportView: View {
             VStack(alignment: .leading, spacing: Spacing.xl) {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Map your columns")
-                        .font(.tula(.title3).weight(.bold))
+                        .font(.tula(.title3, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
                     Text("Tell us which columns contain which data. Date and Amount are required.")
                         .font(.tula(.subheadline))
@@ -216,14 +216,14 @@ struct ImportView: View {
         ViewThatFits(in: .horizontal) {
             HStack {
                 Label(label, systemImage: icon)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .layoutPriority(1)
                 Spacer(minLength: Spacing.md)
                 picker()
             }
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Label(label, systemImage: icon)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                 HStack {
                     Spacer(minLength: 0)
                     picker()
@@ -307,7 +307,7 @@ struct ImportView: View {
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
             Text("\(count)")
-                .font(.tula(.subheadline).weight(.bold))
+                .font(.tula(.subheadline, weight: .bold))
                 .foregroundStyle(.primary)
             Text(label)
                 .font(.tula(.caption))
@@ -324,7 +324,7 @@ struct ImportView: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.merchant ?? "Unknown")
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(row.isDuplicate ? .secondary : .primary)
                 HStack(spacing: 6) {
                     if let cat = row.categoryName {
@@ -340,7 +340,7 @@ struct ImportView: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text(Currency.format(row.amount, code: currencyCode, showDecimals: true))
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(row.isDuplicate ? .secondary : .primary)
                 if row.isDuplicate {
@@ -349,7 +349,7 @@ struct ImportView: View {
                             .font(.tula(.caption2))
                             .foregroundStyle(.orange)
                         Text("Duplicate")
-                            .font(.tula(.caption2).weight(.semibold))
+                            .font(.tula(.caption2, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -397,7 +397,7 @@ struct ImportView: View {
 
                 VStack(spacing: Spacing.xs) {
                     Text("Import Complete")
-                        .font(.tula(.title2).weight(.bold))
+                        .font(.tula(.title2, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
 
                     if let result = importResult {

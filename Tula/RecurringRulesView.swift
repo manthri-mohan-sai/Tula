@@ -462,7 +462,7 @@ struct RecurringRulesView: View {
             }
             VStack(spacing: 4) {
                 Text("No recurring rules yet")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Text("Add subscriptions, rent, or recurring bills\nso they auto-log each month")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
@@ -571,7 +571,7 @@ private struct RuleRow: View {
                     .fill(color.opacity(0.18))
                     .frame(width: 40, height: 40)
                 Image(systemName: icon)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(color)
             }
             .overlay(alignment: .topTrailing) {
@@ -585,7 +585,7 @@ private struct RuleRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(rule.name)
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(subtitle)
                     .font(.tula(.caption))
@@ -597,11 +597,11 @@ private struct RuleRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if rule.isVariable {
                     Text("Varies")
-                        .font(.tula(.caption).weight(.medium))
+                        .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                 } else {
                     Text(Currency.format(rule.amount, code: currencyCode))
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(rule.isPaused ? .tertiary : .primary)
                 }
@@ -1150,7 +1150,7 @@ struct RecurringRuleFormView: View {
                         toggleWeekday(day)
                     } label: {
                         Text(weekdayInitial(day))
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                             .foregroundStyle(isSelected ? .white : .primary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)

@@ -175,7 +175,7 @@ struct AccountDetailView: View {
                     showingEditAccount = true
                 } label: {
                     Image(systemName: "pencil")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Edit account")
@@ -227,12 +227,12 @@ struct AccountDetailView: View {
                         .fill(color.opacity(0.15))
                         .frame(width: 52, height: 52)
                     Image(systemName: account.iconKey)
-                        .font(.tula(.title3).weight(.medium))
+                        .font(.tula(.title3, weight: .medium))
                         .foregroundStyle(color)
                 }
 
                 Text(account.kind.displayName.uppercased())
-                    .font(.tula(.caption2).weight(.semibold))
+                    .font(.tula(.caption2, weight: .semibold))
                     .tracking(0.6)
                     .foregroundStyle(.secondary)
             }
@@ -247,7 +247,7 @@ struct AccountDetailView: View {
                     .animation(.snappy(duration: 0.35), value: account.displayAmount)
 
                 Text(balanceLabel)
-                    .font(.tula(.footnote).weight(.medium))
+                    .font(.tula(.footnote, weight: .medium))
                     .foregroundStyle(.secondary)
             }
 
@@ -336,7 +336,7 @@ struct AccountDetailView: View {
                             .fill(color.opacity(0.85))
                     )
                 Text(title)
-                    .font(.tula(.caption).weight(.medium))
+                    .font(.tula(.caption, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
@@ -387,7 +387,7 @@ struct AccountDetailView: View {
                         }
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
-                            .font(.tula(.caption).weight(.semibold))
+                            .font(.tula(.caption, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
@@ -404,7 +404,7 @@ struct AccountDetailView: View {
                     ForEach(Array(groupedTimeline.enumerated()), id: \.offset) { _, group in
                         VStack(alignment: .leading, spacing: Spacing.sm) {
                             Text(group.label)
-                                .font(.tula(.footnote).weight(.semibold))
+                                .font(.tula(.footnote, weight: .semibold))
                                 .foregroundStyle(.secondary)
 
                             Card(padding: 0, cornerRadius: CornerRadius.medium) {
@@ -649,13 +649,13 @@ struct TransferRow: View {
                     .fill(color.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: icon)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(color)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .lineLimit(1)
                 if let note = transfer.note, !note.isEmpty {
                     Text(note)
@@ -669,7 +669,7 @@ struct TransferRow: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text("\(amountPrefix)\(Currency.format(transfer.amount, code: currencyCode))")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
                 Text(relativeDateString(for: transfer.date))
@@ -704,13 +704,13 @@ struct AdjustmentRow: View {
                     .fill(Color.secondary.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: "slider.horizontal.3")
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Balance updated to \(Currency.format(adjustment.resultingBalance, code: currencyCode))")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .lineLimit(1)
                 Text(adjustment.source == .billPayment ? "After bill payment" : "Manual adjustment")
                     .font(.tula(.caption))
@@ -722,7 +722,7 @@ struct AdjustmentRow: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text("\(deltaPrefix)\(Currency.format(abs(adjustment.delta), code: currencyCode))")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(deltaColor)
                 Text(relativeDateString(for: adjustment.date))

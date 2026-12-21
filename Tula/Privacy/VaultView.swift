@@ -110,7 +110,7 @@ struct VaultView: View {
                         .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                     Text(Currency.format(monthTotal, code: currencyCode))
-                        .font(.tula(.title2).weight(.bold))
+                        .font(.tula(.title2, weight: .bold))
                         .monospacedDigit()
                 }
                 Spacer()

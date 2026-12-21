@@ -124,7 +124,7 @@ struct MonthlyRecapView: View {
     private var header: some View {
         HStack {
             Text(ReportFormat.monthName(report.month).uppercased())
-                .font(.tula(.caption).weight(.bold))
+                .font(.tula(.caption, weight: .bold))
                 .tracking(1.5)
                 .foregroundStyle(RecapStyle.amber)
             Spacer()
@@ -132,7 +132,7 @@ struct MonthlyRecapView: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.tula(.body).weight(.semibold))
+                    .font(.tula(.body, weight: .semibold))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -227,7 +227,7 @@ private struct RecapEyebrow: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.tula(.caption).weight(.bold))
+            .font(.tula(.caption, weight: .bold))
             .tracking(1.2)
             .foregroundStyle(color)
     }
@@ -275,7 +275,7 @@ private struct RecapBarView: View {
     private func row(_ value: Int, _ label: String, _ color: Color, emphasised: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.tula(.footnote).weight(emphasised ? .semibold : .regular))
+                .font(.tula(.footnote, weight: emphasised ? .semibold : .regular))
                 .foregroundStyle(emphasised ? RecapStyle.cream : RecapStyle.soft)
             GeometryReader { proxy in
                 Capsule()
@@ -344,7 +344,7 @@ private struct RecapVerdictPage: View {
             RecapHeadline(ReportFormat.text(report.verdict?.headline ?? report.homeTitle, currency: report.currency))
             if let sub = report.verdict?.sub {
                 Text(sub)
-                    .font(.tula(.body).weight(.semibold))
+                    .font(.tula(.body, weight: .semibold))
                     .foregroundStyle(toneColor)
                     .padding(.top, Spacing.md)
                     .recapReveal(delay: 0.5)
@@ -390,7 +390,7 @@ private struct RecapVerdictPage: View {
             let height = max(88, proxy.size.height * CGFloat(amount) / CGFloat(max(top, 1)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(.tula(.footnote).weight(.semibold))
+                    .font(.tula(.footnote, weight: .semibold))
                 Text(money(amount))
                     .font(.tulaSystem(.title2, design: .rounded, weight: .bold))
                     .minimumScaleFactor(0.6)
@@ -514,12 +514,12 @@ private struct RecapCategoriesPage: View {
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Text(verbatim: large ? "\(share)% of spending" : "\(share)%")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if showsChange, change != 0, let raw = block.changePct {
                     Text(verbatim: "\(raw < 0 ? "↓" : "↑") \(change)%")
-                        .font(.tula(.caption2).weight(.bold))
+                        .font(.tula(.caption2, weight: .bold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .overlay(Capsule().strokeBorder(text, lineWidth: 1.5))
@@ -648,7 +648,7 @@ private struct RecapWinsPage: View {
 
     private func heroCaption(_ hero: RecapHighlight) -> some View {
         Text(hero.caption)
-            .font(.tula(.title3).weight(.bold))
+            .font(.tula(.title3, weight: .bold))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -660,7 +660,7 @@ private struct RecapWinsPage: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(tile.label)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
             if let pips = tile.pips {
                 HStack(spacing: 4) {
                     ForEach(0..<pips.total, id: \.self) { position in
@@ -684,7 +684,7 @@ private struct RecapWinsPage: View {
     private func textRow(_ title: String, _ detail: String, delay: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
             Text(detail)
                 .font(.tula(.footnote))
                 .foregroundStyle(RecapStyle.soft)
@@ -700,7 +700,7 @@ private struct RecapWinsPage: View {
         HStack(spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Set aside")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Text("Not counted as spending")
                     .font(.tula(.footnote))
                     .foregroundStyle(RecapStyle.soft)
@@ -757,7 +757,7 @@ private struct RecapWatchPage: View {
             ForEach(Array(items.dropFirst().prefix(2).enumerated()), id: \.offset) { index, item in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(ReportFormat.text(item.title, currency: report.currency))
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                     Text(ReportFormat.text(item.detail, currency: report.currency))
                         .font(.tula(.footnote))
                         .foregroundStyle(RecapStyle.soft)
@@ -813,7 +813,7 @@ private struct RecapNextStepPage: View {
                 onFullReport()
             } label: {
                 Text("See the full report")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
             }

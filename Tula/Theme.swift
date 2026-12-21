@@ -275,7 +275,7 @@ struct SectionHeader<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .textCase(.uppercase)
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
@@ -314,9 +314,9 @@ struct SeeAllLink: View {
         } label: {
             HStack(spacing: 2) {
                 Text("See all")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption2).weight(.bold))
+                    .font(.tula(.caption2, weight: .bold))
                     .accessibilityHidden(true)
             }
             .foregroundStyle(.tint)

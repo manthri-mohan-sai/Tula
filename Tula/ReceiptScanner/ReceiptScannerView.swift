@@ -134,7 +134,7 @@ struct ReceiptScannerView: View {
                 model.stop()
                 onFinish([])
             }
-            .font(.tula(.body).weight(.medium))
+            .font(.tula(.body, weight: .medium))
             Spacer()
             Button {
                 Haptics.selection()
@@ -149,7 +149,7 @@ struct ReceiptScannerView: View {
                 model.toggleAutoCapture()
             } label: {
                 Text(model.isAutoCapture ? "Auto" : "Manual")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .padding(.horizontal, Spacing.md)
                     .padding(.vertical, Spacing.sm)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -162,7 +162,7 @@ struct ReceiptScannerView: View {
 
     private var guidancePill: some View {
         Text(model.phase == .preparing ? "Starting camera…" : model.guidance.message)
-            .font(.tula(.subheadline).weight(.medium))
+            .font(.tula(.subheadline, weight: .medium))
             .foregroundStyle(.white)
             .padding(.horizontal, Spacing.lg)
             .padding(.vertical, Spacing.sm)
@@ -202,7 +202,7 @@ struct ReceiptScannerView: View {
             Image(systemName: "camera.fill")
                 .font(.tula(.largeTitle))
                 .foregroundStyle(.secondary)
-            Text(title).font(.tula(.title3).weight(.semibold))
+            Text(title).font(.tula(.title3, weight: .semibold))
             Text(message)
                 .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)

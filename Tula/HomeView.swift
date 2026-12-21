@@ -1082,13 +1082,13 @@ struct HomeView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "wifi.slash")
-                        .font(.tula(.caption).weight(.semibold))
+                        .font(.tula(.caption, weight: .semibold))
                         .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                         .accessibilityHidden(true)
                     Text("Offline")
-                        .font(.tula(.caption).weight(.semibold))
+                        .font(.tula(.caption, weight: .semibold))
                     Image(systemName: "info.circle.fill")
-                        .font(.tula(.footnote).weight(.medium))
+                        .font(.tula(.footnote, weight: .medium))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
@@ -1130,7 +1130,7 @@ struct HomeView: View {
             // Falls back to `sparkles` if running on a pre-26 build —
             // shouldn't happen given our deployment target, but defensive.
             Image(systemName: SFSymbols.appleIntelligence)
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .accessibilityHidden(true)
@@ -1140,7 +1140,7 @@ struct HomeView: View {
                     ? "Smart parsing…"
                     : "Smart parsing \(smartParseInFlight) entries…"
             )
-            .font(.tula(.subheadline).weight(.medium))
+            .font(.tula(.subheadline, weight: .medium))
             .foregroundStyle(.primary)
 
             Spacer()
@@ -1235,7 +1235,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
                         Text(Date.now, format: .dateTime.month(.wide).year())
-                            .font(.tula(.caption).weight(.medium))
+                            .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.secondary)
                         Spacer()
                         if loggingStreakDays >= 2 {
@@ -1350,11 +1350,11 @@ struct HomeView: View {
     private func heroInsightLine(_ insight: HeroInsight) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: insight.symbol)
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(insight.tint)
                 .frame(width: 14)
             Text(insight.text)
-                .font(.tula(.caption).weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1369,9 +1369,9 @@ struct HomeView: View {
     private var streakPill: some View {
         HStack(spacing: 2) {
             Image(systemName: "flame.fill")
-                .font(.tula(.caption2).weight(.bold))
+                .font(.tula(.caption2, weight: .bold))
             Text("\(loggingStreakDays)")
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .monospacedDigit()
         }
         .padding(.horizontal, Spacing.sm)
@@ -1407,8 +1407,8 @@ struct HomeView: View {
         let color: Color = isUp ? .red : .green
         let label = formatDeltaPercent(change)
         return HStack(spacing: 3) {
-            Image(systemName: symbol).font(.tula(.caption2).weight(.bold))
-            Text(label).font(.tula(.caption).weight(.semibold))
+            Image(systemName: symbol).font(.tula(.caption2, weight: .bold))
+            Text(label).font(.tula(.caption, weight: .semibold))
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, 3)
@@ -1423,7 +1423,7 @@ struct HomeView: View {
     private var todayInline: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("Today")
-                .font(.tula(.caption2).weight(.bold))
+                .font(.tula(.caption2, weight: .bold))
                 .textCase(.uppercase)
                 .tracking(0.5)
                 .foregroundStyle(Color.tulaBrandFallback)
@@ -1432,14 +1432,14 @@ struct HomeView: View {
                 .background(Capsule().fill(Color.tulaBrandFallback.opacity(0.14)))
 
             Text(Currency.format(totalToday, code: currencyCode))
-                .font(.tula(.subheadline).weight(.bold))
+                .font(.tula(.subheadline, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText(value: totalToday))
                 .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: totalToday)
 
             Text("· ^[\(shownHome.todayVisibleCount) transaction](inflect: true)")
-                .font(.tula(.caption).weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(.secondary)
                 .contentTransition(
                     .numericText(value: Double(shownHome.todayVisibleCount))
@@ -2019,10 +2019,10 @@ struct HomeView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.up")
-                    .font(.tula(.caption2).weight(.bold))
+                    .font(.tula(.caption2, weight: .bold))
                     .accessibilityHidden(true)
                 Text("Show less")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, Spacing.md)
@@ -2057,7 +2057,7 @@ struct HomeView: View {
     private func stackCountBadge(count: Int, isOverdue: Bool) -> some View {
         let fill: Color = isOverdue ? .red : Color.tulaBrandFallback
         return Text("\(count)")
-            .font(.tula(.caption2).weight(.bold).monospacedDigit())
+            .font(.tula(.caption2, weight: .bold).monospacedDigit())
             // White clears 4.5:1 on system red; on the brand fill use the
             // theme-aware foreground (white in light, near-black in dark).
             .foregroundStyle(isOverdue ? Color.white : Color.onBrand)
@@ -2257,14 +2257,14 @@ struct HomeView: View {
                         .fill(color.opacity(0.15))
                         .frame(width: 38, height: 38)
                     Image(systemName: icon)
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(color)
                 }
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(expandedInsight ? 2 : 1)
                     Text(detail)
@@ -2289,7 +2289,7 @@ struct HomeView: View {
                 // Insights: show chevron (tap affordance) + dismiss button
                 // so the card clearly looks interactive, not just dismissable.
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 if let onDismiss {
@@ -2302,12 +2302,12 @@ struct HomeView: View {
                     Image(systemName: "chevron.left")
                     Image(systemName: "chevron.right")
                 }
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             } else {
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
@@ -2326,7 +2326,7 @@ struct HomeView: View {
     private func contextDismissButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(Color.secondary.opacity(0.1)))
@@ -3158,11 +3158,11 @@ struct HomeView: View {
     private var firstExpensePrompt: some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.up")
-                .font(.tula(.caption).weight(.bold))
+                .font(.tula(.caption, weight: .bold))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             Text("Type something like \"350 lunch\" above")
-                .font(.tula(.caption).weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -3181,7 +3181,7 @@ struct HomeView: View {
             }
             .accessibilityHidden(true)
             VStack(spacing: Spacing.xs) {
-                Text("Nothing logged yet").font(.tula(.subheadline).weight(.semibold))
+                Text("Nothing logged yet").font(.tula(.subheadline, weight: .semibold))
                 Text("Use the + button or Quick Log above")
                     .font(.tula(.caption)).foregroundStyle(.secondary)
             }
@@ -3356,10 +3356,10 @@ private struct SwipeableContextRow<Content: View>: View {
             if alignment == .trailing { Spacer(minLength: 0) }
 
             Image(systemName: icon)
-                .font(.tula(.title3).weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
                 .foregroundStyle(foreground)
             Text(label)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(foreground)
 
             if alignment == .leading { Spacer(minLength: 0) }
@@ -3444,7 +3444,7 @@ private struct LogAmountSheetView: View {
                     .fill(item.iconColor.opacity(0.12))
                     .frame(width: 52, height: 52)
                 Image(systemName: item.iconName)
-                    .font(.tula(.title3).weight(.semibold))
+                    .font(.tula(.title3, weight: .semibold))
                     .foregroundStyle(item.iconColor)
             }
 
@@ -3538,7 +3538,7 @@ private struct LogAmountSheetView: View {
     ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
                 .foregroundStyle(color)
                 .frame(width: 28, height: 28)
                 .background(
@@ -3570,7 +3570,7 @@ private struct LogAmountSheetView: View {
                 dismiss()
             } label: {
                 Text("Log \(item.ruleName)")
-                    .font(.tula(.body).weight(.semibold))
+                    .font(.tula(.body, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
@@ -3665,7 +3665,7 @@ private struct Toast: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .accessibilityHidden(true)
-            Text(message).font(.tula(.subheadline).weight(.medium))
+            Text(message).font(.tula(.subheadline, weight: .medium))
             if onUndo != nil {
                 Text("·")
                     .font(.tula(.subheadline))
@@ -3675,7 +3675,7 @@ private struct Toast: View {
                     onUndo?()
                 } label: {
                     Text("Undo")
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.tulaBrandFallback)
                         // 44pt hit target that doesn't inflate the toast:
                         // pad out, claim the area, then give the space back.
@@ -3975,7 +3975,7 @@ private struct QuickLogBar: View {
                     )
 
                 Image(systemName: trailingIconName)
-                    .font(.tula(.subheadline).weight(.bold))
+                    .font(.tula(.subheadline, weight: .bold))
                     // Brand fill → theme-aware foreground; the grey
                     // "disabled" fill keeps white.
                     .foregroundStyle(trailingDisabled ? Color.white : Color.onBrand)
@@ -4031,7 +4031,7 @@ private struct QuickLogBar: View {
                 HStack(alignment: .top, spacing: Spacing.md) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Currency.format(only.amount, code: currencyCode))
-                            .font(.tula(.title3).weight(.heavy))
+                            .font(.tula(.title3, weight: .heavy))
                             .monospacedDigit()
                         let sub = previewSubtitle(only)
                         if !sub.isEmpty {
@@ -4133,10 +4133,10 @@ private struct QuickLogBar: View {
     {
         let color = muted ? Color.orange : tint
         return HStack(spacing: 5) {
-            Image(systemName: icon).font(.tula(.caption2).weight(.semibold))
-            Text(text).font(.tula(.caption).weight(.semibold)).lineLimit(1)
+            Image(systemName: icon).font(.tula(.caption2, weight: .semibold))
+            Text(text).font(.tula(.caption, weight: .semibold)).lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(.tula(.caption2).weight(.bold))
+                .font(.tula(.caption2, weight: .bold))
                 .opacity(0.6)
                 .accessibilityHidden(true)
         }
@@ -4149,9 +4149,9 @@ private struct QuickLogBar: View {
     private var saveButton: some View {
         Button(action: submit) {
             HStack(spacing: 5) {
-                Text("Save").font(.tula(.subheadline).weight(.bold))
+                Text("Save").font(.tula(.subheadline, weight: .bold))
                 Image(systemName: "arrow.up")
-                    .font(.tula(.caption2).weight(.bold))
+                    .font(.tula(.caption2, weight: .bold))
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Color.onBrand)
@@ -4172,12 +4172,12 @@ private struct QuickLogBar: View {
                     height: 28
                 )
                 Image(systemName: "checklist")
-                    .font(.tula(.caption).weight(.medium))
+                    .font(.tula(.caption, weight: .medium))
                     .foregroundStyle(Color.tulaBrandFallback)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text("^[\(validDrafts.count) expense](inflect: true)")
-                    .font(.tula(.subheadline).weight(.bold))
+                    .font(.tula(.subheadline, weight: .bold))
                 Text(
                     Currency.format(
                         validDrafts.reduce(0) { $0 + $1.amount },
@@ -4261,7 +4261,7 @@ private struct QuickLogBar: View {
         HStack(alignment: .center, spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Currency.format(debt.amount, code: currencyCode))
-                    .font(.tula(.title3).weight(.heavy))
+                    .font(.tula(.title3, weight: .heavy))
                     .monospacedDigit()
                 Text(debt.kind == .principal && !DebtLedger.canAddPrincipal
                      ? "\(debt.summary) · part of Plus"
@@ -4304,7 +4304,7 @@ private struct SpendingCardView: View {
             HStack {
                 if let cat = expense.category {
                     Image(systemName: cat.iconKey)
-                        .font(.tula(.title3).weight(.medium))
+                        .font(.tula(.title3, weight: .medium))
                         .foregroundStyle(foreground)
                         .frame(width: 40, height: 40)
                         .background(
@@ -4318,7 +4318,7 @@ private struct SpendingCardView: View {
                         .dateTime.day().month(.abbreviated).year()
                     )
                 )
-                .font(.tula(.caption).weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(foreground.opacity(0.8))
             }
 
@@ -4334,14 +4334,14 @@ private struct SpendingCardView: View {
 
             if let cat = expense.category {
                 Text(cat.name)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(foreground.opacity(0.8))
             }
 
             HStack {
                 Spacer()
                 Text("तुला")
-                    .font(.tula(.caption).weight(.bold))
+                    .font(.tula(.caption, weight: .bold))
                     .foregroundStyle(foreground.opacity(0.5))
             }
         }
@@ -4413,7 +4413,7 @@ private struct MerchantRuleConfirmSheet: View {
                         .fill(categoryColor.opacity(0.15))
                         .frame(width: 56, height: 56)
                     Image(systemName: "wand.and.stars")
-                        .font(.tula(.title2).weight(.medium))
+                        .font(.tula(.title2, weight: .medium))
                         .foregroundStyle(categoryColor)
                 }
                 .padding(.top, Spacing.xl)
@@ -4440,7 +4440,7 @@ private struct MerchantRuleConfirmSheet: View {
                             .fill(categoryColor.opacity(0.12))
                             .frame(width: 36, height: 36)
                         Image(systemName: categoryIcon)
-                            .font(.tula(.subheadline).weight(.medium))
+                            .font(.tula(.subheadline, weight: .medium))
                             .foregroundStyle(categoryColor)
                     }
                     VStack(alignment: .leading, spacing: 1) {
@@ -4448,7 +4448,7 @@ private struct MerchantRuleConfirmSheet: View {
                             .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                         Text(categoryName)
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                     }
                     Spacer()
                 }
@@ -4466,7 +4466,7 @@ private struct MerchantRuleConfirmSheet: View {
                                 .fill(Color.secondary.opacity(0.12))
                                 .frame(width: 36, height: 36)
                             Image(systemName: accountIcon ?? "creditcard")
-                                .font(.tula(.subheadline).weight(.medium))
+                                .font(.tula(.subheadline, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
                         VStack(alignment: .leading, spacing: 1) {
@@ -4474,7 +4474,7 @@ private struct MerchantRuleConfirmSheet: View {
                                 .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
                             Text(accName)
-                                .font(.tula(.subheadline).weight(.semibold))
+                                .font(.tula(.subheadline, weight: .semibold))
                         }
                         Spacer()
                     }
@@ -4498,7 +4498,7 @@ private struct MerchantRuleConfirmSheet: View {
                     onConfirm()
                 } label: {
                     Text("Create Rule")
-                        .font(.tula(.body).weight(.semibold))
+                        .font(.tula(.body, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(
@@ -4518,7 +4518,7 @@ private struct MerchantRuleConfirmSheet: View {
                     onDismiss()
                 } label: {
                     Text("Not Now")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .foregroundStyle(.secondary)

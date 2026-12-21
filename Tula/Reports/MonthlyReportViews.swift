@@ -69,7 +69,7 @@ struct MonthlyReportHomeCard: View {
         let tone = report.displayTone
         return HStack(alignment: .top, spacing: Spacing.md) {
             Image(systemName: tone.systemImage)
-                .font(.tula(.title3).weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
                 .foregroundStyle(tone.color)
                 .frame(width: 44, height: 44)
                 .background(tone.color.opacity(0.16), in: Circle())
@@ -77,14 +77,14 @@ struct MonthlyReportHomeCard: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(report.homeTitle)
-                    .font(.tula(.subheadline).weight(.bold))
+                    .font(.tula(.subheadline, weight: .bold))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(report.verdict.map { ReportFormat.text($0.sub, currency: report.currency) } ?? "\(ReportFormat.money(report.total, currency: report.currency)) spent")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                 Text("See your \(ReportFormat.shortMonthName(report.month)) report")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(tone.color)
                     .padding(.top, 2)
             }
@@ -95,7 +95,7 @@ struct MonthlyReportHomeCard: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
@@ -212,12 +212,12 @@ struct MonthlyReportDetailView: View {
     private var hero: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Text(ReportFormat.monthName(report.month).uppercased())
-                .font(.tula(.caption).weight(.bold))
+                .font(.tula(.caption, weight: .bold))
                 .tracking(1.2)
                 .foregroundStyle(RecapStyle.amber)
             if let verdict = report.verdict {
                 Text(ReportFormat.text(verdict.headline, currency: report.currency))
-                    .font(.tula(.title2).weight(.bold))
+                    .font(.tula(.title2, weight: .bold))
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
@@ -247,7 +247,7 @@ struct MonthlyReportDetailView: View {
 
     private func heroChip(_ change: Double) -> some View {
         Text(verbatim: "\(change < 0 ? "↓" : "↑")\(Int(abs(change).rounded()))%")
-            .font(.tula(.caption).weight(.bold))
+            .font(.tula(.caption, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(RecapStyle.ink)
             .padding(.horizontal, Spacing.sm)
@@ -333,7 +333,7 @@ struct MonthlyReportDetailView: View {
                 HStack(spacing: Spacing.md) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(biggest.merchant ?? biggest.category ?? "One purchase")
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                         Text([biggest.merchant == nil ? nil : biggest.category, ReportFormat.dayLabel(biggest.date)]
                             .compactMap { $0 }
                             .joined(separator: " · "))
@@ -342,7 +342,7 @@ struct MonthlyReportDetailView: View {
                     }
                     Spacer(minLength: 0)
                     Text(money(biggest.amount))
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
@@ -380,7 +380,7 @@ struct MonthlyReportDetailView: View {
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ReportFormat.text(row.insight.title, currency: report.currency))
-                                    .font(.tula(.subheadline).weight(.semibold))
+                                    .font(.tula(.subheadline, weight: .semibold))
                                 Text(ReportFormat.text(row.insight.detail, currency: report.currency))
                                     .font(.tula(.caption))
                                     .foregroundStyle(.secondary)
@@ -434,7 +434,7 @@ struct MonthlyReportDetailView: View {
                                 .frame(width: 10, height: 10)
                                 .accessibilityHidden(true)
                             Text(line.name)
-                                .font(.tula(.subheadline).weight(.medium))
+                                .font(.tula(.subheadline, weight: .medium))
                                 .lineLimit(1)
                             if let change = line.changePct {
                                 changeChip(change, isLoan: ReportRules.kind(ofCategory: line.name) == .loan)
@@ -444,7 +444,7 @@ struct MonthlyReportDetailView: View {
                                 .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
                             Text(money(line.amount))
-                                .font(.tula(.subheadline).weight(.semibold))
+                                .font(.tula(.subheadline, weight: .semibold))
                                 .monospacedDigit()
                         }
                         .accessibilityElement(children: .combine)
@@ -467,7 +467,7 @@ struct MonthlyReportDetailView: View {
         }
         let arrow = pct == 0 ? "" : (change < 0 ? "↓" : "↑")
         return Text(verbatim: "\(arrow)\(pct)%")
-            .font(.tula(.caption2).weight(.bold))
+            .font(.tula(.caption2, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(color)
             .padding(.horizontal, 6)
@@ -488,7 +488,7 @@ struct MonthlyReportDetailView: View {
                             .foregroundStyle(.green)
                             .accessibilityHidden(true)
                         Text("\(money(setAside.total)) for your future self")
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                     }
                     ForEach(setAside.categories, id: \.name) { line in
                         HStack {
@@ -520,7 +520,7 @@ struct MonthlyReportDetailView: View {
                             .foregroundStyle(Color.tulaBrandFallback)
                             .accessibilityHidden(true)
                         Text(ReportFormat.text(step.title, currency: report.currency))
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     switch step.kind {
@@ -537,7 +537,7 @@ struct MonthlyReportDetailView: View {
                                 Button("Keep it") {
                                     withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { keptBudget = true }
                                 }
-                                .font(.tula(.subheadline).weight(.semibold))
+                                .font(.tula(.subheadline, weight: .semibold))
                                 .foregroundStyle(Color.tulaBrandFallback)
                                 .frame(minHeight: 44)
                             }
@@ -556,7 +556,7 @@ struct MonthlyReportDetailView: View {
             action()
         } label: {
             Text(title)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.onBrand)
                 .padding(.horizontal, Spacing.lg)
                 .frame(minHeight: 44)

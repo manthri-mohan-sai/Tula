@@ -55,7 +55,7 @@ struct OCRDebugView: View {
                         if let docType = documentType {
                             HStack {
                                 Text("Type:")
-                                    .font(.tula(.caption).bold())
+                                    .font(.tula(.caption, weight: .bold))
                                 Text(docType.rawValue)
                                     .font(.tula(.caption))
                                     .padding(.horizontal, 8)
@@ -65,7 +65,7 @@ struct OCRDebugView: View {
                         }
 
                         Text("OCR Text → FM")
-                            .font(.tula(.caption).bold())
+                            .font(.tula(.caption, weight: .bold))
                             .foregroundStyle(.secondary)
 
                         ScrollView {

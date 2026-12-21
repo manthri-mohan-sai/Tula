@@ -113,11 +113,11 @@ struct ExportView: View {
                                 ProgressView().tint(Color.onBrand)
                             } else if pdfLocked {
                                 Label("PDF reports are in Plus", systemImage: "lock.fill")
-                                    .font(.tula(.body).weight(.semibold))
+                                    .font(.tula(.body, weight: .semibold))
                                     .foregroundStyle(Color.onBrand)
                             } else {
                                 Label("Export & Share", systemImage: "square.and.arrow.up")
-                                    .font(.tula(.body).weight(.semibold))
+                                    .font(.tula(.body, weight: .semibold))
                                     .foregroundStyle(Color.onBrand)
                             }
                             Spacer()

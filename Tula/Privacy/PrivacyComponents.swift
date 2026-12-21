@@ -111,21 +111,21 @@ struct PrivateAggregateRow: View {
         } label: {
             HStack(spacing: Spacing.md) {
                 Image(systemName: PrivateAggregate.iconKey)
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(Color(hex: PrivateAggregate.colorHex)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(PrivateAggregate.label)
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                     Text(subtitle)
                         .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(Currency.format(aggregate.total, code: currencyCode))
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
             }
             .padding(Spacing.md)

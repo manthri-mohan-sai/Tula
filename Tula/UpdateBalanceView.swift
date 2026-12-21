@@ -49,7 +49,7 @@ struct UpdateBalanceView: View {
                         Text("Tula shows")
                             .font(.tula(.caption)).foregroundStyle(.secondary)
                         Text(Currency.format(account.displayAmount, code: currencyCode))
-                            .font(.tula(.title3).weight(.semibold))
+                            .font(.tula(.title3, weight: .semibold))
                             .monospacedDigit()
                         Text(account.displayLabel)
                             .font(.tula(.caption2))
@@ -76,7 +76,7 @@ struct UpdateBalanceView: View {
                     if abs(difference) >= 0.01 {
                         HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                             Image(systemName: difference > 0 ? "arrow.up.right" : "arrow.down.right")
-                                .font(.tula(.caption2).weight(.bold))
+                                .font(.tula(.caption2, weight: .bold))
                                 .foregroundStyle(difference > 0 ? .orange : .green)
                                 .accessibilityHidden(true)
                             Text("This sets it to \(balanceDescription(targetValue)) — \(difference > 0 ? "up" : "down") by \(Currency.format(abs(difference), code: currencyCode)).")

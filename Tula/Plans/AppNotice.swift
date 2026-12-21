@@ -50,7 +50,7 @@ struct AppNoticeOverlay: View {
                         .foregroundStyle(Color.tulaBrandFallback)
                         .accessibilityHidden(true)
                     Text(notice.message)
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .multilineTextAlignment(.leading)
                 }
                 .padding(.horizontal, Spacing.lg)

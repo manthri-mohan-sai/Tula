@@ -43,13 +43,13 @@ struct RedeemCodeSheet: View {
         VStack(spacing: Spacing.lg) {
             VStack(spacing: Spacing.sm) {
                 Image(systemName: "gift.fill")
-                    .font(.tula(.title2).weight(.semibold))
+                    .font(.tula(.title2, weight: .semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 Text("Redeem a code")
-                    .font(.tula(.title3).weight(.bold))
+                    .font(.tula(.title3, weight: .bold))
                 Text("Codes from Tula unlock Pro without a card. Nothing renews.")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
@@ -82,7 +82,7 @@ struct RedeemCodeSheet: View {
                     PurchasesService.shared.presentCodeRedemptionSheet()
                 } label: {
                     Label("Is this an App Store code? Redeem it there", systemImage: "apple.logo")
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.tulaBrandFallback)
                 }
                 .buttonStyle(.plain)
@@ -95,7 +95,7 @@ struct RedeemCodeSheet: View {
                             ProgressView().tint(Color.onBrand)
                         } else {
                             Text("Redeem")
-                                .font(.tula(.body).weight(.semibold))
+                                .font(.tula(.body, weight: .semibold))
                                 .foregroundStyle(Color.onBrand)
                         }
                     }
@@ -107,7 +107,7 @@ struct RedeemCodeSheet: View {
                 .disabled(trimmedCode.isEmpty || isSubmitting)
 
                 Button("Cancel") { dismiss() }
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -118,13 +118,13 @@ struct RedeemCodeSheet: View {
     private func successView(until: Date) -> some View {
         VStack(spacing: Spacing.lg) {
             Image(systemName: "gift.fill")
-                .font(.tula(.title2).weight(.semibold))
+                .font(.tula(.title2, weight: .semibold))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .frame(width: 56, height: 56)
                 .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                 .accessibilityHidden(true)
             Text("Tula \(unlockedPlan.displayName) unlocked until \(until.formatted(.dateTime.day().month(.abbreviated)))")
-                .font(.tula(.title3).weight(.bold))
+                .font(.tula(.title3, weight: .bold))
                 .multilineTextAlignment(.center)
             Text("Enjoy Tula AI. When it ends you move back to Free — nothing is lost.")
                 .font(.tula(.subheadline))
@@ -134,7 +134,7 @@ struct RedeemCodeSheet: View {
                 dismiss()
             } label: {
                 Text("Done")
-                    .font(.tula(.body).weight(.semibold))
+                    .font(.tula(.body, weight: .semibold))
                     .foregroundStyle(Color.onBrand)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Color.tulaBrandFallback,

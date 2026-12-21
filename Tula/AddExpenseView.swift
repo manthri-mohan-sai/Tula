@@ -360,7 +360,7 @@ struct AddExpenseView: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
                     .accessibilityLabel("Cancel")
@@ -370,7 +370,7 @@ struct AddExpenseView: View {
                         EntryModePicker(current: .expense) { _ in onSwitchToTransfer(amount) }
                     } else {
                         Text(isEditing ? "Edit Expense" : "Expense")
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                             .foregroundStyle(.primary)
                     }
                 }
@@ -387,7 +387,7 @@ struct AddExpenseView: View {
                         save()
                     } label: {
                         Text("Save")
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                             .foregroundStyle(canSave ? Color.tulaBrandFallback : Color.secondary.opacity(0.5))
                     }
                     .disabled(!canSave || savingInProgress)
@@ -689,7 +689,7 @@ struct AddExpenseView: View {
                     Circle().fill(dot).frame(width: 7, height: 7)
                 }
                 Text(title)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .lineLimit(1)
             }
             .padding(.horizontal, 12)
@@ -742,10 +742,10 @@ struct AddExpenseView: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: 4) {
                 Image(systemName: "sparkles")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                 Text(predictiveHeaderText)
-                    .font(.tula(.caption).weight(.medium))
+                    .font(.tula(.caption, weight: .medium))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 2)
@@ -809,11 +809,11 @@ struct AddExpenseView: View {
             HStack(spacing: 6) {
                 if let category {
                     Image(systemName: category.iconKey)
-                        .font(.tula(.caption).weight(.semibold))
+                        .font(.tula(.caption, weight: .semibold))
                         .foregroundStyle(Color(hex: category.colorHex))
                 }
                 Text(suggestion.displayName)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
@@ -920,7 +920,7 @@ struct AddExpenseView: View {
     private var amountHero: some View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.symbol(for: currencyCode))
-                .font(.tula(.body).weight(.medium))
+                .font(.tula(.body, weight: .medium))
                 .foregroundStyle(.tertiary)
 
             FormattedAmountField(
@@ -964,9 +964,9 @@ struct AddExpenseView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "scissors")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                 Text("Split expense")
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
             }
             .foregroundStyle(Color.tulaBrandFallback)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -999,12 +999,12 @@ struct AddExpenseView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                 Text(title)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption2).weight(.semibold))
+                    .font(.tula(.caption2, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
             .foregroundStyle(Color.tulaBrandFallback)
@@ -1020,7 +1020,7 @@ struct AddExpenseView: View {
             // Header — quiet, like SectionHeader
             HStack(alignment: .firstTextBaseline) {
                 Text("Split expense")
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -1028,7 +1028,7 @@ struct AddExpenseView: View {
                     deactivateSplitMode()
                 } label: {
                     Text("Cancel")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -1067,7 +1067,7 @@ struct AddExpenseView: View {
                                     .foregroundStyle(Color.tulaBrandFallback)
                                     .frame(width: 36, height: 36)
                                 Text("Add split")
-                                    .font(.tula(.subheadline).weight(.medium))
+                                    .font(.tula(.subheadline, weight: .medium))
                                     .foregroundStyle(Color.tulaBrandFallback)
                                 Spacer()
                             }
@@ -1122,7 +1122,7 @@ struct AddExpenseView: View {
                         .fill(catColor.opacity(0.15))
                         .frame(width: 36, height: 36)
                     Image(systemName: row.wrappedValue.category?.iconKey ?? "square.grid.2x2")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(catColor)
                 }
                 .frame(minWidth: 44, minHeight: 44)
@@ -1145,7 +1145,7 @@ struct AddExpenseView: View {
                     }
                 } label: {
                     Text(row.wrappedValue.category?.name ?? "Category")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                         .foregroundStyle(row.wrappedValue.category != nil ? Color.primary : Color.secondary)
                         .lineLimit(1)
                 }
@@ -1164,7 +1164,7 @@ struct AddExpenseView: View {
                     }
                 } label: {
                     Text(row.wrappedValue.account?.name ?? "Account")
-                        .font(.tula(.caption).weight(.medium))
+                        .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
@@ -1237,16 +1237,16 @@ struct AddExpenseView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.tula(.caption2))
                             Text("Balanced")
-                                .font(.tula(.caption).weight(.medium))
+                                .font(.tula(.caption, weight: .medium))
                         }
                         .foregroundStyle(.green)
                     } else if remaining > 0 {
                         Text("\(Currency.format(remaining, code: currencyCode)) remaining")
-                            .font(.tula(.caption).weight(.medium))
+                            .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.secondary)
                     } else {
                         Text("\(Currency.format(-remaining, code: currencyCode)) over")
-                            .font(.tula(.caption).weight(.medium))
+                            .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.red)
                     }
                 }
@@ -1394,11 +1394,11 @@ struct AddExpenseView: View {
                             .fill(Color.secondary.opacity(0.15))
                             .frame(width: 50, height: 50)
                         Image(systemName: categoriesExpanded ? "chevron.up" : "chevron.down")
-                            .font(.tula(.title3).weight(.medium))
+                            .font(.tula(.title3, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     Text(categoriesExpanded ? "Less" : "More")
-                        .font(.tula(.caption2).weight(.semibold))
+                        .font(.tula(.caption2, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -1462,7 +1462,7 @@ struct AddExpenseView: View {
                             showingItemsSheet = true
                         } label: {
                             Text("View all \(parsedItems.items.count) items")
-                                .font(.tula(.footnote).weight(.medium))
+                                .font(.tula(.footnote, weight: .medium))
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                         .buttonStyle(.plain)
@@ -1492,7 +1492,7 @@ struct AddExpenseView: View {
                             .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                         TextField("0", value: $discount, format: .number)
-                            .font(.tula(.subheadline).weight(.medium))
+                            .font(.tula(.subheadline, weight: .medium))
                             .foregroundStyle(.green)
                             .multilineTextAlignment(.trailing)
                             .keyboardType(.decimalPad)
@@ -1513,7 +1513,7 @@ struct AddExpenseView: View {
                             .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                         TextField("0", value: $tax, format: .number)
-                            .font(.tula(.subheadline).weight(.medium))
+                            .font(.tula(.subheadline, weight: .medium))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.trailing)
                             .keyboardType(.decimalPad)
@@ -1637,7 +1637,7 @@ struct AddExpenseView: View {
                     .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Add receipt")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(.primary)
                     Text(EntitlementsStore.shared.access(.scanCloud).isGranted
                          || EntitlementsStore.shared.access(.onDeviceScanFallback).isGranted
@@ -1647,7 +1647,7 @@ struct AddExpenseView: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
             .padding(Spacing.md)
@@ -1694,11 +1694,11 @@ struct AddExpenseView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text("Receipt")
-                            .font(.tula(.subheadline).weight(.medium))
+                            .font(.tula(.subheadline, weight: .medium))
                             .foregroundStyle(.primary)
                         if !ocrExtractedFields.isEmpty {
                             Image(systemName: "sparkles")
-                                .font(.tula(.caption2).weight(.semibold))
+                                .font(.tula(.caption2, weight: .semibold))
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                     }
@@ -1719,7 +1719,7 @@ struct AddExpenseView: View {
                                 Button("Retry") {
                                         runReceiptOCR(on: image, forceCloudAI: true)
                                     }
-                                    .font(.tula(.caption).weight(.semibold))
+                                    .font(.tula(.caption, weight: .semibold))
                                     .foregroundColor(.white)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
@@ -1748,7 +1748,7 @@ struct AddExpenseView: View {
                     runReceiptOCR(on: image)
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(Color.tulaBrandFallback)
                         .frame(width: 32, height: 32)
                 }
@@ -1760,7 +1760,7 @@ struct AddExpenseView: View {
                     showingReceiptSourcePicker = true
                 } label: {
                     Image(systemName: "photo.badge.plus")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(Color.tulaBrandFallback)
                         .frame(width: 32, height: 32)
                 }
@@ -1772,7 +1772,7 @@ struct AddExpenseView: View {
                     ocrExtractedFields.removeAll()
                 } label: {
                     Image(systemName: "trash")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(.red.opacity(0.8))
                         .frame(width: 32, height: 32)
                 }
@@ -1793,7 +1793,7 @@ struct AddExpenseView: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Scan with Plus")
-                                .font(.tula(.subheadline).weight(.semibold))
+                                .font(.tula(.subheadline, weight: .semibold))
                             Text("Photo attached. Plus reads the total, merchant and date for you.")
                                 .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
@@ -2582,7 +2582,7 @@ struct AddExpenseView: View {
         } label: {
             HStack {
                 Image(systemName: "trash")
-                Text("Delete Expense").font(.tula(.subheadline).weight(.semibold))
+                Text("Delete Expense").font(.tula(.subheadline, weight: .semibold))
             }
             .foregroundStyle(.red)
             .frame(maxWidth: .infinity)
@@ -3067,9 +3067,9 @@ struct AccountPill: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: isSelected ? account.iconKey : outlinedIconKey)
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
             Text(account.name)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .lineLimit(1)
         }
         .padding(.horizontal, Spacing.lg)
@@ -3102,9 +3102,9 @@ struct AccountChip: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: isSelected ? account.iconKey : outlinedIconKey)
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
             Text(account.name)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .lineLimit(1)
         }
         .padding(.horizontal, Spacing.lg)
@@ -3134,14 +3134,14 @@ struct CategoryGridItem: View {
                     .fill(isSelected ? color : color.opacity(0.15))
                     .frame(width: 50, height: 50)
                 Image(systemName: category.iconKey)
-                    .font(.tula(.title3).weight(.medium))
+                    .font(.tula(.title3, weight: .medium))
                     .foregroundStyle(isSelected ? .white : color)
                     .symbolEffect(.bounce, value: isSelected)
             }
             .shadow(color: isSelected ? color.opacity(0.4) : .clear, radius: 8, y: 3)
 
             Text(category.name)
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)

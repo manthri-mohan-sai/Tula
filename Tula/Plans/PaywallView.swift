@@ -135,7 +135,7 @@ struct PlansPaywallView: View {
         Text(plan == .pro
              ? "For people on more than one phone who scan most bills and keep some spending private."
              : "The full picture, backed up, with Tula AI for the odd receipt.")
-            .font(.tula(.subheadline).weight(.medium))
+            .font(.tula(.subheadline, weight: .medium))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -195,13 +195,13 @@ struct PlansPaywallView: View {
                                 .fill(Color.tulaBrandFallback.opacity(0.14))
                                 .frame(width: 34, height: 34)
                             Image(systemName: benefit.icon)
-                                .font(.tula(.subheadline).weight(.semibold))
+                                .font(.tula(.subheadline, weight: .semibold))
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                         .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(benefit.title)
-                                .font(.tula(.subheadline).weight(.semibold))
+                                .font(.tula(.subheadline, weight: .semibold))
                             Text(benefit.detail)
                                 .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
@@ -286,10 +286,10 @@ struct PlansPaywallView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Regular price \(package.localizedPrice)")
                 Text(intro.localizedPrice)
-                    .font(.tula(.title3).weight(.bold))
+                    .font(.tula(.title3, weight: .bold))
             } else {
                 Text(package.localizedPrice)
-                    .font(.tula(.title3).weight(.bold))
+                    .font(.tula(.title3, weight: .bold))
             }
             Text(package.kind.term == .yearly ? "/year" : "/month")
                 .font(.tula(.caption2))
@@ -336,7 +336,7 @@ struct PlansPaywallView: View {
                         ProgressView().tint(Color.onBrand)
                     } else {
                         Text(ctaTitle)
-                            .font(.tula(.body).weight(.semibold))
+                            .font(.tula(.body, weight: .semibold))
                             .foregroundStyle(Color.onBrand)
                     }
                 }
@@ -389,10 +389,10 @@ struct PlansPaywallView: View {
             } label: {
                 HStack {
                     Text("Compare all plans")
-                        .font(.tula(.body).weight(.semibold))
+                        .font(.tula(.body, weight: .semibold))
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.tula(.footnote).weight(.semibold))
+                        .font(.tula(.footnote, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .padding(Spacing.lg)
@@ -421,7 +421,7 @@ struct PlansPaywallView: View {
             Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
             Button("Have a code?") { showingRedeem = true }
         }
-        .font(.tula(.footnote).weight(.medium))
+        .font(.tula(.footnote, weight: .medium))
         .foregroundStyle(Color.tulaBrandFallback)
         .frame(maxWidth: .infinity)
     }

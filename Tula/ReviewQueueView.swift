@@ -256,7 +256,7 @@ struct ReviewQueueView: View {
                 .monospacedDigit()
             if let expansion {
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expansion ? 90 : 0))
             }
@@ -336,17 +336,17 @@ struct ReviewQueueView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(items.count) small payments")
-                    .font(.tula(.body).weight(.medium))
+                    .font(.tula(.body, weight: .medium))
                 Text(isOpen ? "Tap to hide" : "Tap to see them")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Text(Currency.format(total, code: currencyCode))
-                .font(.tula(.body).weight(.semibold))
+                .font(.tula(.body, weight: .semibold))
                 .monospacedDigit()
             Image(systemName: "chevron.right")
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(isOpen ? 90 : 0))
         }
@@ -386,7 +386,7 @@ struct ReviewQueueView: View {
             .buttonStyle(.bordered)
             .tint(.green)
         }
-        .font(.tula(.subheadline).weight(.medium))
+        .font(.tula(.subheadline, weight: .medium))
 
         if isOpen {
             ForEach(items) { expense in
@@ -424,7 +424,7 @@ struct ReviewQueueView: View {
                 .font(.system(size: 56, weight: .light))
                 .foregroundStyle(.green.opacity(0.85))
             Text("All caught up")
-                .font(.tula(.title3).weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
             Text("Nothing is waiting for a category.")
                 .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
@@ -512,11 +512,11 @@ struct ReviewQueueView: View {
         if let toast {
             HStack(spacing: 12) {
                 Text(toast.message)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Button("Undo") { undo(toast) }
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -674,11 +674,11 @@ struct CategoryPickerSheet: View {
                     .fill(color.opacity(0.15))
                     .frame(width: 48, height: 48)
                 Image(systemName: cat.iconKey)
-                    .font(.tula(.title3).weight(.medium))
+                    .font(.tula(.title3, weight: .medium))
                     .foregroundStyle(color)
             }
             Text(cat.name)
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }

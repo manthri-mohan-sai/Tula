@@ -29,7 +29,7 @@ struct AISettingsView: View {
                 HStack(alignment: .top, spacing: Spacing.md) {
                     iconTile("iphone", tint: .gray)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("On this iPhone").font(.tula(.body).weight(.medium))
+                        Text("On this iPhone").font(.tula(.body, weight: .medium))
                         Text("Understands bank alerts, typed and spoken entries. Works offline, nothing leaves your phone.")
                             .font(.tula(.caption))
                             .foregroundStyle(.secondary)
@@ -164,7 +164,7 @@ struct AISettingsView: View {
 
     private func usageRow(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.tula(.subheadline).weight(.medium))
+            Text(title).font(.tula(.subheadline, weight: .medium))
             Text(value)
                 .font(.tula(.caption))
                 .foregroundStyle(.secondary)
@@ -184,12 +184,12 @@ struct AISettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("YOU TYPE")
-                        .font(.tula(.caption2).weight(.semibold))
+                        .font(.tula(.caption2, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Text("chai 40 and auto 120 yesterday")
                         .font(.tula(.subheadline).monospaced())
                     Text("TULA AI LOGS")
-                        .font(.tula(.caption2).weight(.semibold))
+                        .font(.tula(.caption2, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.top, Spacing.xs)
                     Text("Chai · Food · ₹40 · Yesterday")
@@ -211,7 +211,7 @@ struct AISettingsView: View {
                     showingPaywall = true
                 } label: {
                     Text("See plans")
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Color.tulaBrandFallback,
@@ -238,7 +238,7 @@ struct AISettingsView: View {
                         paywallPlan = .pro
                         showingPaywall = true
                     }
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                 }
                 Text(footnote)
@@ -281,7 +281,7 @@ struct AISettingsView: View {
                 .fill(tint)
                 .frame(width: 28, height: 28)
             Image(systemName: systemName)
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
                 .foregroundStyle(.white)
         }
         .accessibilityHidden(true)

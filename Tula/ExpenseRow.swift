@@ -156,7 +156,7 @@ struct ExpenseRow: View {
                         .fill(categoryColor.opacity(0.18))
                         .frame(width: iconDiscSize, height: iconDiscSize)
                     Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(categoryColor)
                 }
                 .accessibilityHidden(true)
@@ -164,7 +164,7 @@ struct ExpenseRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     chipLayout {
                         Text(primaryLabel)
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                             .lineLimit(isAccessibilitySize ? 2 : 1)
                         statusChips
                     }
@@ -183,17 +183,17 @@ struct ExpenseRow: View {
 
             VStack(alignment: isAccessibilitySize ? .leading : .trailing, spacing: 2) {
                 Text(Currency.format(expense.amount, code: currencyCode))
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                 if let tax = expense.tax, tax > 0 {
                     Text("+\(Currency.format(tax, code: currencyCode)) tax")
-                        .font(.tula(.caption2).weight(.medium))
+                        .font(.tula(.caption2, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 if let discount = expense.discount, discount > 0 {
                     Text("-\(Currency.format(discount, code: currencyCode)) off")
-                        .font(.tula(.caption2).weight(.medium))
+                        .font(.tula(.caption2, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 Text(relativeDateString(for: expense.date))
@@ -241,13 +241,13 @@ struct ExpenseRow: View {
         // are filtered out of lists otherwise.
         if PrivacySession.shared.isPrivate(expense) {
             Image(systemName: "lock.fill")
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Private")
         }
         if let emi = expense.emiLabel {
             Text(emi)
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .background(Color.tulaBrandFallback.opacity(0.15))
@@ -257,28 +257,28 @@ struct ExpenseRow: View {
                 .accessibilityLabel(emi)
         } else if expense.recurringRule != nil {
             Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Recurring")
         }
         if expense.source == .smartParsed {
             Image(systemName: SFSymbols.appleIntelligence)
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityLabel("Parsed by Apple Intelligence")
         }
         if expense.receiptImageData != nil {
             Image(systemName: "paperclip")
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Receipt attached")
         }
         if hasItemsBreakdown {
             HStack(spacing: 3) {
                 Image(systemName: "list.bullet.rectangle.portrait.fill")
-                    .font(.tula(.caption2).weight(.semibold))
+                    .font(.tula(.caption2, weight: .semibold))
                 Text("\(displayItems.count)")
-                    .font(.tula(.caption2).weight(.semibold))
+                    .font(.tula(.caption2, weight: .semibold))
                     .monospacedDigit()
             }
             .padding(.horizontal, 6)
@@ -303,7 +303,7 @@ struct ExpenseRow: View {
         }
         if needsReview {
             Text("Review")
-                .font(.tula(.caption2).weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .background(Color.orange.opacity(0.18))
@@ -408,7 +408,7 @@ struct ExpenseContextPreview: View {
                         .fill(categoryColor.opacity(0.20))
                         .frame(width: iconDiscSize, height: iconDiscSize)
                     Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
-                        .font(.tula(.title2).weight(.medium))
+                        .font(.tula(.title2, weight: .medium))
                         .foregroundStyle(categoryColor)
                 }
                 .accessibilityHidden(true)

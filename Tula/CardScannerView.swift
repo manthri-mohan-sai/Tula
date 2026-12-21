@@ -100,7 +100,7 @@ struct CardScannerView: View {
                         .frame(minHeight: 44)
                 } else if accumulator.hasAnything && !accumulator.isComplete {
                     Button("Fill without the number") { finish() }
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(.white.opacity(0.85))
                         .frame(minHeight: 44)
                 }
@@ -129,7 +129,7 @@ struct CardScannerView: View {
         HStack(spacing: Spacing.sm) {
             ForEach(chips, id: \.self) { chip in
                 Text(chip)
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(.white.opacity(0.18), in: Capsule())

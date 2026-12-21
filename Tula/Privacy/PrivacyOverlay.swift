@@ -177,7 +177,7 @@ struct PrivacyLockScreen: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             Text("Tula is Locked")
-                .font(.tula(.title3).weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(feedback ?? "Use \(biometricName) to unlock")
                 .font(.tula(.subheadline))
@@ -291,7 +291,7 @@ struct PINEntryView: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.tula(.title3).weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             if let message {
                 Text(message)
@@ -314,7 +314,7 @@ struct PINEntryView: View {
                 onBiometrics: onBiometrics
             )
             Button("Forgot PIN?", action: onForgot)
-                .font(.tula(.footnote).weight(.semibold))
+                .font(.tula(.footnote, weight: .semibold))
             Spacer(minLength: Spacing.lg)
         }
         .padding(.horizontal, Spacing.xl)
@@ -477,7 +477,7 @@ struct PINSetupView: View {
             .padding(.top, Spacing.lg)
             Spacer(minLength: 0)
             Text(stepTitle)
-                .font(.tula(.title3).weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(first == nil ? "4 to 6 digits." : "Enter the same PIN again.")
                 .font(.tula(.subheadline))

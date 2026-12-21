@@ -212,7 +212,7 @@ struct AllExpensesView: View {
                     Image(systemName: filter.hasAnyFilter
                           ? "line.3.horizontal.decrease.circle.fill"
                           : "line.3.horizontal.decrease.circle")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                 }
                 .tint(filter.hasAnyFilter ? Color.tulaBrandFallback : .primary)
                 .accessibilityLabel("Filters")
@@ -235,7 +235,7 @@ struct AllExpensesView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
-                        .font(.tula(.footnote).weight(.semibold))
+                        .font(.tula(.footnote, weight: .semibold))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Sort")
@@ -368,12 +368,12 @@ struct AllExpensesView: View {
     /// Dynamic Type sizes so neither value truncates.
     private func sectionHeader(_ section: DaySection) -> some View {
         let label = Text(section.label)
-            .font(.tula(.caption).weight(.semibold))
+            .font(.tula(.caption, weight: .semibold))
             .foregroundStyle(.secondary)
             .textCase(.uppercase)
             .tracking(0.5)
         let total = Text(Currency.format(section.total, code: currencyCode))
-            .font(.tula(.caption).weight(.semibold))
+            .font(.tula(.caption, weight: .semibold))
             .foregroundStyle(.secondary)
             .monospacedDigit()
         return ViewThatFits(in: .horizontal) {
@@ -437,7 +437,7 @@ struct AllExpensesView: View {
             }
             VStack(spacing: 4) {
                 Text(searchText.isEmpty ? "Nothing here yet" : "No matches")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Text(searchText.isEmpty
                      ? "Logged expenses will appear here"
                      : "Try a different merchant, category, or amount")

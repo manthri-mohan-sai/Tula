@@ -326,7 +326,7 @@ struct CardsView: View {
                     showingPeople = true
                 } label: {
                     Image(systemName: "person.2")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Lend and borrow")
@@ -337,7 +337,7 @@ struct CardsView: View {
                     showingTransfer = true
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Transfer")
@@ -348,7 +348,7 @@ struct CardsView: View {
                     isAddingAccount = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.tula(.body).weight(.semibold))
+                        .font(.tula(.body, weight: .semibold))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Add account")
@@ -508,7 +508,7 @@ struct CardsView: View {
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             Text(account.name)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
@@ -540,7 +540,7 @@ struct CardsView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.tula(.body).weight(.semibold))
+                .font(.tula(.body, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -569,7 +569,7 @@ struct CardsView: View {
                 .font(.tula(.caption))
                 .foregroundStyle(.secondary)
             Text(Currency.format(amount, code: currencyCode))
-                .font(.tula(.body).weight(.semibold))
+                .font(.tula(.body, weight: .semibold))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -649,11 +649,11 @@ struct CardsView: View {
         } label: {
             HStack {
                 Text("See all transactions")
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(Color.tulaBrandFallback)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
@@ -672,7 +672,7 @@ struct CardsView: View {
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text("No activity yet")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Text("Expenses logged to \(account.name) will appear here.")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
@@ -734,7 +734,7 @@ struct CardsView: View {
             }
             VStack(spacing: Spacing.xs) {
                 Text("No accounts yet")
-                    .font(.tula(.headline).weight(.semibold))
+                    .font(.tula(.headline, weight: .semibold))
                 Text("Add an account to see it here — bank, cash, credit card, or anything you spend from.")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
@@ -748,7 +748,7 @@ struct CardsView: View {
                 isAddingAccount = true
             } label: {
                 Label("Add Account", systemImage: "plus")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .padding(.horizontal, Spacing.sm)
                     .padding(.vertical, Spacing.xs)
             }

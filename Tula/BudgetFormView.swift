@@ -132,7 +132,7 @@ struct BudgetFormView: View {
     private var amountSection: some View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.symbol(for: currencyCode))
-                .font(.tula(.title2).weight(.medium))
+                .font(.tula(.title2, weight: .medium))
                 .foregroundStyle(.secondary)
 
             FormattedAmountField(
@@ -166,7 +166,7 @@ struct BudgetFormView: View {
                         .font(.tula(.subheadline))
                         .foregroundStyle(Color.tulaBrandFallback)
                     Text(scope == .overall ? "Overall Budget" : "Category Budget")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                     Spacer()
                     Text("Locked")
                         .font(.tula(.caption))
@@ -209,7 +209,7 @@ struct BudgetFormView: View {
                                     .font(.system(size: 14, weight: .semibold))
                                     .symbolEffect(.bounce, value: isSelected)
                                 Text(cat.name)
-                                    .font(.tula(.subheadline).weight(.medium))
+                                    .font(.tula(.subheadline, weight: .medium))
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 11)
@@ -253,7 +253,7 @@ struct BudgetFormView: View {
         Card(padding: Spacing.lg, cornerRadius: CornerRadius.small) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("All categories count toward this budget", systemImage: "infinity")
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(.secondary)
 
                 if categoryAutoTotal > 0 {
@@ -290,7 +290,7 @@ struct BudgetFormView: View {
             HStack {
                 Spacer()
                 Label("Delete Budget", systemImage: "trash")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Spacer()
             }
             .padding(.vertical, 14)

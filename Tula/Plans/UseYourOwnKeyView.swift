@@ -84,7 +84,7 @@ struct UseYourOwnKeyView: View {
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                             .frame(width: 48, height: 48)
                         Image(systemName: "key.horizontal.fill")
-                            .font(.tula(.title3).weight(.semibold))
+                            .font(.tula(.title3, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                     .accessibilityHidden(true)
@@ -148,7 +148,7 @@ struct UseYourOwnKeyView: View {
                                 Text("\(p.companyName) \(p.productName)").foregroundStyle(.primary)
                                 if p == .gemini {
                                     Text("Recommended")
-                                        .font(.tula(.caption2).weight(.semibold))
+                                        .font(.tula(.caption2, weight: .semibold))
                                         .padding(.horizontal, 6).padding(.vertical, 2)
                                         .background(Color.tulaBrandFallback.opacity(0.15), in: Capsule())
                                         .foregroundStyle(Color.tulaBrandFallback)
@@ -159,7 +159,7 @@ struct UseYourOwnKeyView: View {
                         }
                         Spacer()
                         if p == provider {
-                            Image(systemName: "checkmark").font(.tula(.body).weight(.semibold)).foregroundStyle(Color.tulaBrandFallback)
+                            Image(systemName: "checkmark").font(.tula(.body, weight: .semibold)).foregroundStyle(Color.tulaBrandFallback)
                         } else if ByokKeyStore.hasKey(p) {
                             Text("Key saved").font(.tula(.caption)).foregroundStyle(.secondary)
                         }
@@ -199,7 +199,7 @@ struct UseYourOwnKeyView: View {
                     editing = provider
                 } label: {
                     Text("Add Your \(provider.productName) Key")
-                        .font(.tula(.body).weight(.semibold))
+                        .font(.tula(.body, weight: .semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(Color.onBrand)
                         .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
@@ -335,7 +335,7 @@ private struct ProviderMark: View {
                 .fill(provider == .gemini ? Color.blue : Color(white: 0.15))
                 .frame(width: 32, height: 32)
             Image(systemName: provider == .gemini ? "sparkle" : "circle.hexagongrid.fill")
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(.white)
         }
         .accessibilityHidden(true)

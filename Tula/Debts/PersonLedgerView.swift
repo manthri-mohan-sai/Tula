@@ -149,7 +149,7 @@ struct PersonLedgerView: View {
                     Text("You owe \(Currency.format(-net, code: currencyCode))")
                 }
             }
-            .font(.tula(.title3).weight(.semibold))
+            .font(.tula(.title3, weight: .semibold))
             .foregroundStyle(abs(net) < DebtMath.epsilon ? Color.secondary : (net > 0 ? .green : .orange))
             if owedToYou >= DebtMath.epsilon && youOwe >= DebtMath.epsilon {
                 Text("They owe \(Currency.format(owedToYou, code: currencyCode)) · You owe \(Currency.format(youOwe, code: currencyCode))")
@@ -173,7 +173,7 @@ struct PersonLedgerView: View {
                         .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                     Text(Currency.format(debt.outstanding, code: currencyCode))
-                        .font(.tula(.title2).weight(.bold))
+                        .font(.tula(.title2, weight: .bold))
                         .monospacedDigit()
                 }
                 Spacer()
@@ -203,7 +203,7 @@ struct PersonLedgerView: View {
                 }
                 .buttonStyle(.bordered)
             }
-            .font(.tula(.subheadline).weight(.medium))
+            .font(.tula(.subheadline, weight: .medium))
 
             ForEach(entries, id: \.id) { entry in
                 DebtEntryRow(entry: entry)

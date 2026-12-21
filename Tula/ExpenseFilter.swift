@@ -415,7 +415,7 @@ struct FilterSheet: View {
                         categorySearch = ""
                     }
                 }
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
             }
         } header: {
             Text("Categories")
@@ -511,11 +511,11 @@ private struct FilterChip: View {
         } label: {
             HStack(spacing: 6) {
                 if isSelected {
-                    Image(systemName: "checkmark").font(.tula(.caption2).weight(.bold))
+                    Image(systemName: "checkmark").font(.tula(.caption2, weight: .bold))
                 } else if let icon {
-                    Image(systemName: icon).font(.tula(.caption2).weight(.semibold)).foregroundStyle(color)
+                    Image(systemName: icon).font(.tula(.caption2, weight: .semibold)).foregroundStyle(color)
                 }
-                Text(label).font(.tula(.subheadline).weight(isSelected ? .semibold : .regular)).lineLimit(1)
+                Text(label).font(.tula(.subheadline, weight: isSelected ? .semibold : .regular)).lineLimit(1)
             }
             .foregroundStyle(isSelected ? Color.onBrand : .primary)
             .padding(.horizontal, Spacing.md)
@@ -630,7 +630,7 @@ struct ActiveFilterChipBar: View {
                         filter = .empty
                     } label: {
                         Text("Clear all")
-                            .font(.tula(.caption).weight(.semibold))
+                            .font(.tula(.caption, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
@@ -669,14 +669,14 @@ struct ActiveFilterChipBar: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.tula(.caption2).weight(.semibold))
+                    .font(.tula(.caption2, weight: .semibold))
                     .foregroundStyle(color)
                 Text(label)
-                    .font(.tula(.caption).weight(.medium))
+                    .font(.tula(.caption, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Image(systemName: "xmark")
-                    .font(.tula(.caption2).weight(.heavy))
+                    .font(.tula(.caption2, weight: .heavy))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 2)
             }

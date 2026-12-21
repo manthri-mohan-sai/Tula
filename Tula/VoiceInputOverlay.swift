@@ -264,7 +264,7 @@ struct VoiceInputOverlay: View {
                     .shadow(color: phaseIndicatorColor.opacity(0.8), radius: 6)
 
                 Text(phaseLabel)
-                    .font(.tula(.caption).weight(.bold))
+                    .font(.tula(.caption, weight: .bold))
                     .foregroundStyle(.white.opacity(0.5))
                     .textCase(.uppercase)
                     .tracking(1.0)
@@ -280,7 +280,7 @@ struct VoiceInputOverlay: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.4))
                     .frame(width: 36, height: 36)
                     .background(.white.opacity(0.06), in: Circle())
@@ -327,7 +327,7 @@ struct VoiceInputOverlay: View {
                 if speech.transcript.isEmpty {
                     VStack(spacing: Spacing.sm) {
                         Text("Speak naturally")
-                            .font(.tula(.title2).weight(.bold))
+                            .font(.tula(.title2, weight: .bold))
                             .foregroundStyle(.white.opacity(0.2))
                         Text("\"350 at Swiggy for lunch\"")
                             .font(.tula(.callout))
@@ -367,14 +367,14 @@ struct VoiceInputOverlay: View {
                     if speech.isRecording {
                         PulsingDot()
                         Text("Listening")
-                            .font(.tula(.caption).weight(.medium))
+                            .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.white.opacity(0.3))
                     } else if speech.isCorrecting {
                         ProgressView()
                             .scaleEffect(0.6)
                             .tint(.white.opacity(0.3))
                         Text("Refining...")
-                            .font(.tula(.caption).weight(.medium))
+                            .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.white.opacity(0.3))
                     }
                 }
@@ -405,9 +405,9 @@ struct VoiceInputOverlay: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                     Text("Clear")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                 }
                 .foregroundStyle(.white.opacity(speech.transcript.isEmpty ? 0.15 : 0.6))
                 .frame(maxWidth: .infinity)
@@ -422,11 +422,11 @@ struct VoiceInputOverlay: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
-                        .font(.tula(.subheadline).weight(.bold))
+                        .font(.tula(.subheadline, weight: .bold))
                     Text("Process")
-                        .font(.tula(.headline).weight(.semibold))
+                        .font(.tula(.headline, weight: .semibold))
                     Image(systemName: "arrow.right")
-                        .font(.tula(.caption).weight(.bold))
+                        .font(.tula(.caption, weight: .bold))
                 }
                 .foregroundStyle(hasMeaningfulTranscript ? .white : .white.opacity(0.3))
                 .frame(maxWidth: .infinity)
@@ -462,7 +462,7 @@ struct VoiceInputOverlay: View {
                         Image(systemName: "sparkles")
                             .font(.tula(.caption2))
                         Text(usedProviderLabel)
-                            .font(.tula(.caption2).weight(.medium))
+                            .font(.tula(.caption2, weight: .medium))
                     }
                     .foregroundStyle(.white.opacity(0.2))
                     .padding(.top, Spacing.sm)
@@ -501,7 +501,7 @@ struct VoiceInputOverlay: View {
                     HStack(spacing: 10) {
                         ProcessingDots()
                         Text(processingStep.rawValue)
-                            .font(.tula(.caption).weight(.medium))
+                            .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.white.opacity(0.3))
                             .contentTransition(.numericText())
                             .animation(AppAnimation.snappy, value: processingStep)
@@ -647,7 +647,7 @@ struct VoiceInputOverlay: View {
                     Image(systemName: "sparkles")
                         .font(.tula(.caption2))
                     Text(usedProviderLabel)
-                        .font(.tula(.caption2).weight(.medium))
+                        .font(.tula(.caption2, weight: .medium))
                 }
                 .foregroundStyle(.white.opacity(0.35))
                 .padding(.top, Spacing.sm)
@@ -722,7 +722,7 @@ struct VoiceInputOverlay: View {
             HStack(spacing: 6) {
                 Image(systemName: "rectangle.stack.fill").font(.tula(.caption2))
                 Text("\(drafts.count) expenses · \(Currency.format(draftsTotal, code: currencyCode))")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
             }
             .foregroundStyle(.white.opacity(0.7))
@@ -750,7 +750,7 @@ struct VoiceInputOverlay: View {
         VStack(spacing: 4) {
             HStack(spacing: 4) {
                 Image(systemName: "quote.opening").font(.tula(.caption2))
-                Text("You said").font(.tula(.caption2).weight(.semibold))
+                Text("You said").font(.tula(.caption2, weight: .semibold))
             }
             .foregroundStyle(.white.opacity(0.35))
 
@@ -758,7 +758,7 @@ struct VoiceInputOverlay: View {
             // review the parse — the primary object stays in scope.
             ScrollView(.vertical, showsIndicators: false) {
                 Text(frozenTranscript)
-                    .font(.tula(.callout).weight(.medium))
+                    .font(.tula(.callout, weight: .medium))
                     .foregroundStyle(.white.opacity(0.85))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -864,7 +864,7 @@ struct VoiceInputOverlay: View {
 
             VStack(spacing: Spacing.sm) {
                 Text("Couldn't understand that")
-                    .font(.tula(.title3).weight(.semibold))
+                    .font(.tula(.title3, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.6))
                 Text("Try again or type it manually")
                     .font(.tula(.subheadline))

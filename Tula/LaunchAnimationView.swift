@@ -178,7 +178,7 @@ struct LaunchAnimationView: View {
                 // full white on the darkened launch brand is ≥ 4.5:1.
                 VStack(spacing: Spacing.xs + 2) {
                     Text("तुला")
-                        .font(.tula(.body).weight(.medium))
+                        .font(.tula(.body, weight: .medium))
                         .foregroundStyle(.white)
                     Text("Balance your spend")
                         .font(.tula(.caption))

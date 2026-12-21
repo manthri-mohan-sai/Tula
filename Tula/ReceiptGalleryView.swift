@@ -81,11 +81,11 @@ struct ReceiptGalleryView: View {
                             VStack(alignment: .leading, spacing: Spacing.sm) {
                                 HStack {
                                     Text(section.label)
-                                        .font(.tula(.subheadline).weight(.semibold))
+                                        .font(.tula(.subheadline, weight: .semibold))
                                         .foregroundStyle(.secondary)
                                     Spacer()
                                     Text("^[\(section.receipts.count) receipt](inflect: true)")
-                                        .font(.tula(.caption).weight(.medium))
+                                        .font(.tula(.caption, weight: .medium))
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, Spacing.xs)
@@ -154,7 +154,7 @@ struct ReceiptGalleryView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(amountText)
-                        .font(.tula(.caption).weight(.bold))
+                        .font(.tula(.caption, weight: .bold))
                     Text(caption)
                         .font(.tula(.caption2))
                         .lineLimit(2)

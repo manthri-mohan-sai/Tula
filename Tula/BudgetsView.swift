@@ -176,7 +176,7 @@ struct BudgetsView: View {
                     .font(.tula(.title3))
                     .foregroundStyle(.green)
                 Text("All budgets on track")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Spacer()
             }
             .padding(14)
@@ -185,13 +185,13 @@ struct BudgetsView: View {
             let anyOver = troubled.contains { $0.status(spent: shownSpend.spent($0)) == .overBudget }
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark")
-                    .font(.tula(.subheadline).weight(.heavy))
+                    .font(.tula(.subheadline, weight: .heavy))
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
                     .background(anyOver ? Color.red : Color.orange, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text("^[\(troubled.count) budget](inflect: true) \(troubled.count == 1 ? "needs" : "need") attention")
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                     Text(troubled.prefix(2).map(attentionLine).joined(separator: " · "))
                         .font(.tula(.caption))
                         .foregroundStyle(.secondary)
@@ -216,7 +216,7 @@ struct BudgetsView: View {
     private func budgetSection(_ title: String, tint: Color, budgets: [Budget]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(tint)
                 .padding(.horizontal, 4)
                 .accessibilityAddTraits(.isHeader)
@@ -304,7 +304,7 @@ struct BudgetsView: View {
                     showingAddBudget = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.tula(.body).weight(.semibold))
+                        .font(.tula(.body, weight: .semibold))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Add Budget")
@@ -336,7 +336,7 @@ struct BudgetsView: View {
 
             VStack(spacing: 6) {
                 Text("No Category Budgets")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Text("Add caps for Groceries, Transport, or any\ncategory — they roll up into the card above.")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
@@ -348,7 +348,7 @@ struct BudgetsView: View {
                 showingAddBudget = true
             } label: {
                 Label("Add Budget", systemImage: "plus")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .padding(.horizontal, 18)
                     .padding(.vertical, 9)
                     .background(Color.tulaBrandFallback, in: Capsule())
@@ -521,7 +521,7 @@ struct OverallBudgetCard: View {
             monthRing
             VStack(alignment: .leading, spacing: 4) {
                 Text(isOverBudget ? "Over this month's budget" : "Safe to spend today")
-                    .font(.tula(.footnote).weight(.semibold))
+                    .font(.tula(.footnote, weight: .semibold))
                     .foregroundStyle(isOverBudget ? Color.red : Color.tulaBrandFallback)
                 Text(Currency.format(isOverBudget ? totalMonthlySpent - displayTotal : safeToSpendToday, code: currencyCode))
                     .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
@@ -576,7 +576,7 @@ struct OverallBudgetCard: View {
         if abs(gap) >= 1 {
             let ahead = gap > 0
             Text("\(Currency.format(abs(gap), code: currencyCode)) \(ahead ? "under" : "over") pace")
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .monospacedDigit()
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -601,10 +601,10 @@ struct OverallBudgetCard: View {
                 let isOver = !isFuture && total > dailyBudget
                 VStack(spacing: 4) {
                     Text(day, format: .dateTime.weekday(.narrow))
-                        .font(.tula(.caption2).weight(.medium))
+                        .font(.tula(.caption2, weight: .medium))
                         .foregroundStyle(.secondary)
                     Text(day, format: .dateTime.day())
-                        .font(.tula(.caption).weight(.semibold))
+                        .font(.tula(.caption, weight: .semibold))
                         .monospacedDigit()
                         .frame(width: 32, height: 32)
                         .foregroundStyle(isFuture ? Color.secondary : (isToday ? Color.tulaBrandFallback : (isOver ? Color.red : Color.green)))
@@ -627,7 +627,7 @@ struct OverallBudgetCard: View {
     private var headerRow: some View {
         HStack {
             Text("\(Date.now.formatted(.dateTime.month(.wide))) overview")
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Spacer()
@@ -638,9 +638,9 @@ struct OverallBudgetCard: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "pencil")
-                        .font(.tula(.caption2).weight(.bold))
+                        .font(.tula(.caption2, weight: .bold))
                     Text("Edit")
-                        .font(.tula(.caption).weight(.semibold))
+                        .font(.tula(.caption, weight: .semibold))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -657,7 +657,7 @@ struct OverallBudgetCard: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(Currency.format(displayTotal, code: currencyCode))
-                    .font(.tula(.title2).bold())
+                    .font(.tula(.title2, weight: .bold))
                     .foregroundStyle(displayTotal > 0 ? .primary : .secondary)
                     .monospacedDigit()
                     .contentTransition(.numericText(value: displayTotal))
@@ -674,7 +674,7 @@ struct OverallBudgetCard: View {
                 VStack(alignment: .trailing) {
                     if isOverBudget {
                         Text(Currency.format(totalMonthlySpent - displayTotal, code: currencyCode))
-                            .font(.tula(.title3).weight(.semibold))
+                            .font(.tula(.title3, weight: .semibold))
                             .foregroundStyle(.red)
                             .monospacedDigit()
                         Text("Over budget")
@@ -683,7 +683,7 @@ struct OverallBudgetCard: View {
                     } else {
                         let remaining = displayTotal - totalMonthlySpent
                         Text(Currency.format(remaining, code: currencyCode))
-                            .font(.tula(.title3).weight(.semibold))
+                            .font(.tula(.title3, weight: .semibold))
                             .foregroundStyle(progress >= 0.75 ? .orange : .primary)
                             .monospacedDigit()
                         Text("Remaining")
@@ -736,7 +736,7 @@ struct OverallBudgetCard: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             Text(label)
-                .font(.tula(.caption2).weight(.medium))
+                .font(.tula(.caption2, weight: .medium))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -752,10 +752,10 @@ struct OverallBudgetCard: View {
     private func comparisonRow(_ comparison: (pct: Int, isUp: Bool)) -> some View {
         HStack(spacing: 6) {
             Image(systemName: comparison.isUp ? "arrow.up.right" : "arrow.down.right")
-                .font(.tula(.caption2).weight(.bold))
+                .font(.tula(.caption2, weight: .bold))
                 .foregroundStyle(comparison.isUp ? .red : .green)
             Text("\(comparison.pct)% \(comparison.isUp ? "more" : "less") than last month")
-                .font(.tula(.caption).weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(.secondary)
 
             if let top = topCategory {
@@ -765,7 +765,7 @@ struct OverallBudgetCard: View {
                         .fill(top.color)
                         .frame(width: 6, height: 6)
                     Text("Top: \(top.name)")
-                        .font(.tula(.caption).weight(.medium))
+                        .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -924,19 +924,19 @@ struct BudgetCard: View {
                     .background(tint, in: Circle())
                 VStack(alignment: .leading, spacing: 0) {
                     Text(budget.displayName)
-                        .font(.tula(.body).weight(.semibold))
+                        .font(.tula(.body, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if let periodLabel {
                         Text(periodLabel)
-                            .font(.tula(.caption2).weight(.medium))
+                            .font(.tula(.caption2, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 8)
                 if let badgeText {
                     Text(badgeText)
-                        .font(.tula(.caption).weight(.bold))
+                        .font(.tula(.caption, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -954,7 +954,7 @@ struct BudgetCard: View {
                         .contentTransition(.numericText(value: progressValue))
                         .animation(.snappy(duration: 0.35), value: progressValue)
                     Text("\(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode))")
-                        .font(.tula(.caption).weight(.medium))
+                        .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -1004,7 +1004,7 @@ struct BudgetCard: View {
             // ahead of pace gets the early warning here.
             if status == .healthy && pace == .overPace {
                 Text(pace.label)
-                    .font(.tula(.caption2).weight(.semibold))
+                    .font(.tula(.caption2, weight: .semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(paceColor.opacity(0.12), in: Capsule())
@@ -1012,7 +1012,7 @@ struct BudgetCard: View {
             }
 
             Text(statusLine)
-                .font(.tula(.caption).weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(statusLineColor)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -1232,7 +1232,7 @@ struct BudgetTransactionsView: View {
                     showingEdit = true
                 } label: {
                     Text("Edit")
-                        .font(.tula(.subheadline).weight(.medium))
+                        .font(.tula(.subheadline, weight: .medium))
                 }
             }
         }
@@ -1293,7 +1293,7 @@ struct BudgetTransactionsView: View {
 
             if isOverBudget {
                 Text("Over by \(Currency.format(abs(rem), code: currencyCode))")
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.red)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
@@ -1349,7 +1349,7 @@ struct BudgetTransactionsView: View {
                 .minimumScaleFactor(0.7)
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.tula(.caption2).weight(.medium))
+                    .font(.tula(.caption2, weight: .medium))
                     .foregroundStyle(.secondary)
             }
         }
@@ -1363,7 +1363,7 @@ struct BudgetTransactionsView: View {
     private var transactionsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("\(periodExpenses.count) transaction\(periodExpenses.count == 1 ? "" : "s") \(budget.period.shortLabel)")
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
                 .kerning(0.3)

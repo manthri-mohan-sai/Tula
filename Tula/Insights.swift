@@ -822,13 +822,13 @@ private struct InsightCard: View {
                     .fill(insight.color.opacity(0.18))
                     .frame(width: 44, height: 44)
                 Image(systemName: insight.icon)
-                    .font(.tula(.title3).weight(.semibold))
+                    .font(.tula(.title3, weight: .semibold))
                     .foregroundStyle(insight.color)
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(insight.title)
-                    .font(.tula(.subheadline).weight(.bold))
+                    .font(.tula(.subheadline, weight: .bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)

@@ -222,7 +222,7 @@ struct DaySummaryView: View {
             color = .green
         }
         return Text(text)
-            .font(.tula(.caption).weight(.semibold))
+            .font(.tula(.caption, weight: .semibold))
             .foregroundStyle(color)
             .padding(.horizontal, Spacing.md)
             .padding(.vertical, 6)
@@ -247,11 +247,11 @@ struct DaySummaryView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(name, systemImage: icon)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(.primary)
                 Spacer()
                 Text(Currency.format(amount, code: currencyCode))
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
             }
             GeometryReader { proxy in

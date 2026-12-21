@@ -96,7 +96,7 @@ struct AccountsView: View {
                 showingAddAccount = true
             } label: {
                 Text("Add Account")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .padding(.horizontal, Spacing.lg)
                     .frame(minHeight: 44)
             }
@@ -181,13 +181,13 @@ private struct AccountListRow: View {
                     .fill(color.opacity(0.18))
                     .frame(width: 40, height: 40)
                 Image(systemName: account.iconKey)
-                    .font(.tula(.subheadline).weight(.medium))
+                    .font(.tula(.subheadline, weight: .medium))
                     .foregroundStyle(color)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name)
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                 Text(balanceLabel)
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
@@ -200,7 +200,7 @@ private struct AccountListRow: View {
 
             // No chevron: the row opens an edit sheet, not a push.
             Text(Currency.format(account.displayAmount, code: currencyCode))
-                .font(.tula(.subheadline).weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .monospacedDigit()
         }
         .padding(.vertical, Spacing.md)
@@ -231,7 +231,7 @@ private struct ArchivedAccountRow: View {
 
             Button(action: onRestore) {
                 Text("Restore")
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(.tint)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -588,7 +588,7 @@ struct AccountFormView: View {
             // Custom SF Symbol search
             VStack(alignment: .leading, spacing: 8) {
                 Text("Custom Icon")
-                    .font(.tula(.caption).weight(.medium))
+                    .font(.tula(.caption, weight: .medium))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     TextField("SF Symbol name, e.g. globe", text: $customIconSearch)

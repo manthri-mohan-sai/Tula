@@ -179,7 +179,7 @@ struct ExpenseItemsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                 }
             }
         }
@@ -205,7 +205,7 @@ struct ExpenseItemsSheet: View {
                     .font(.tula(.caption))
                     .foregroundStyle(.tertiary)
                 Text(Currency.format(amount, code: currencyCode))
-                    .font(.tula(.caption).weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -234,7 +234,7 @@ struct ExpenseItemsSheet: View {
                     // amount only when it's known (receipts).
                     if item.price > 0 {
                         Text(Currency.format(item.price, code: currencyCode))
-                            .font(.tula(.subheadline).weight(.medium))
+                            .font(.tula(.subheadline, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
@@ -249,10 +249,10 @@ struct ExpenseItemsSheet: View {
                 Divider().padding(.leading, 16)
                 HStack {
                     Text("Total")
-                        .font(.tula(.subheadline).weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                     Spacer()
                     Text(Currency.format(total, code: currencyCode))
-                        .font(.tula(.subheadline).weight(.bold))
+                        .font(.tula(.subheadline, weight: .bold))
                         .monospacedDigit()
                 }
                 .padding(.horizontal, 16)
@@ -272,7 +272,7 @@ struct ExpenseItemsSheet: View {
     private func receiptThumbnail(_ image: UIImage) -> some View {
         VStack(spacing: 6) {
             Text("Receipt")
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 4)

@@ -79,7 +79,7 @@ struct BackupRestoreView: View {
                             ProgressView()
                                 .controlSize(.large)
                             Text(busyMessage)
-                                .font(.tula(.subheadline).weight(.medium))
+                                .font(.tula(.subheadline, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(24)

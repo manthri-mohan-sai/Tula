@@ -42,7 +42,7 @@ struct ReceiptCloudSection: View {
             .tint(Color.tulaBrandFallback)
             if let usage = receipts.usage {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Receipt photos in the cloud").font(.tula(.subheadline).weight(.semibold))
+                    Text("Receipt photos in the cloud").font(.tula(.subheadline, weight: .semibold))
                     ProgressView(value: min(usage.fraction, 1))
                         .tint(usage.fraction >= Self.warnAt ? .orange : Color.tulaBrandFallback)
                     Text("\(Self.size(usage.bytes)) of \(Self.size(usage.capBytes))")

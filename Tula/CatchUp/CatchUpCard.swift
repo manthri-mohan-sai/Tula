@@ -45,7 +45,7 @@ struct CatchUpCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.headline)
-                    .font(.tula(.subheadline).weight(.semibold))
+                    .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -60,7 +60,7 @@ struct CatchUpCard: View {
             Spacer(minLength: Spacing.sm)
 
             Image(systemName: "chevron.right")
-                .font(.tula(.caption).weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
@@ -85,7 +85,7 @@ struct CatchUpCard: View {
             onDismiss()
         } label: {
             Image(systemName: "xmark")
-                .font(.tula(.caption2).weight(.bold))
+                .font(.tula(.caption2, weight: .bold))
                 .foregroundStyle(.secondary)
                 .frame(width: dismissSlot, height: dismissSlot)
                 .contentShape(Rectangle())
@@ -100,7 +100,7 @@ struct CatchUpCard: View {
                 .fill(accent.opacity(0.15))
                 .frame(width: iconDiscSize, height: iconDiscSize)
             Image(systemName: "clock.arrow.circlepath")
-                .font(.tula(.subheadline).weight(.medium))
+                .font(.tula(.subheadline, weight: .medium))
                 .foregroundStyle(accent)
         }
         .accessibilityHidden(true)

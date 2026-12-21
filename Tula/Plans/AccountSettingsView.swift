@@ -137,7 +137,7 @@ struct AccountSettingsView: View {
                         }
                     } label: {
                         Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.tula(.subheadline).weight(.semibold))
+                            .font(.tula(.subheadline, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.tulaBrandFallback)

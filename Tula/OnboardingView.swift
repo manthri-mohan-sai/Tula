@@ -180,9 +180,9 @@ enum OB {
     static let track = Color(light: Color(hex: "#DDD3C4"), dark: Color(hex: "#3A352E"))
     static let accent = Color(light: Color(hex: "#B45309"), dark: Color(hex: "#F5A54A"))
 
-    /// Inter at a size, scaling with Dynamic Type like `style`.
+    /// Satoshi at a size, scaling with Dynamic Type like `style`.
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
-        .custom(TulaType.sans, size: size, relativeTo: style).weight(weight)
+        .tulaSans(size: size, weight: weight, relativeTo: style)
     }
 }
 
