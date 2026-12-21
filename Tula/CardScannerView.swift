@@ -240,6 +240,22 @@ private struct CardDataScanner: UIViewControllerRepresentable {
 
     @MainActor
     final class Coordinator {
+        /// Text items in reading order: rows top to bottom (items within half a
+        /// line of each other share a row), then left to right. The scanner
+        /// reports items in the order it found them, which splits a printed
+        /// card number into groups out of order.
+        static func readingOrder(_ items: [RecognizedItem]) -> [String] {
+            let texts = items.compactMap { item -> (text: String, x: CGFloat, y: CGFloat, height: CGFloat)? in
+                guard case .text(let text) = item else { return nil }
+                let b = text.bounds
+                let y = min(b.topLeft.y, b.topRight.y)
+                return (text.transcript, min(b.topLeft.x, b.bottomLeft.x), y, max(b.bottomLeft.y, b.bottomRight.y) - y)
+            }
+            return texts.sorted { a, b in
+                abs(a.y - b.y) < max(a.height, b.height) / 2 ? a.x < b.x : a.y < b.y
+            }.map(\.text)
+        }
+
         var onLines: ([String]) -> Void
         var stream: Task<Void, Never>?
 
@@ -265,11 +281,7 @@ private struct CardDataScanner: UIViewControllerRepresentable {
             }
             stream = Task { [weak self] in
                 for await items in scanner.recognizedItems {
-                    let lines = items.compactMap { item -> String? in
-                        if case .text(let text) = item { return text.transcript }
-                        return nil
-                    }
-                    self?.onLines(lines)
+                    self?.onLines(Self.readingOrder(items))
                 }
             }
         }

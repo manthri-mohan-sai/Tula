@@ -23,6 +23,19 @@ struct CardTextReaderTests {
         #expect(amex.issuer?.name == "American Express")
     }
 
+    @Test("flat-printed numbers: wide gaps, odd separators, one group per line")
+    func printed() {
+        #expect(CardTextReader.read(["4111  1111   1111  1111"]).last4 == "1111")
+        #expect(CardTextReader.read(["5555•5555•5555•4444"]).last4 == "4444")
+        #expect(CardTextReader.read(["KOTAK", "5555", "5555", "5555", "4444", "MOHAN"]).last4 == "4444")
+        #expect(CardTextReader.read(["55555555", "55554444"]).last4 == "4444")
+    }
+
+    @Test("a number on one line beats groups glued across lines")
+    func lineFirst() {
+        #expect(CardTextReader.read(["Member since 2019", "5555 5555 5555 4444"]).last4 == "4444")
+    }
+
     @Test("a number failing the Luhn check is ignored")
     func luhn() {
         #expect(CardTextReader.read(["4111 1111 1111 1112"]).last4 == nil)

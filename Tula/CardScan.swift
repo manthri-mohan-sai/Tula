@@ -85,31 +85,69 @@ nonisolated struct CardReading: Sendable, Equatable {
 
 nonisolated enum CardTextReader {
 
-    /// Reads one frame's text lines.
+    /// Reads one frame's text lines, given in reading order (top to bottom,
+    /// then left to right). A number on one line wins; only then are groups
+    /// joined across lines (stacked numbers on vertical cards), which keeps a
+    /// stray year or phone fragment on another line from being glued on.
     static func read(_ lines: [String]) -> CardReading {
         let text = lines.joined(separator: " ")
         let words = normalizedWords(text)
         var reading = CardReading(issuer: issuer(in: words), isCredit: creditOrDebit(in: words))
-        if let number = cardNumber(in: text) {
+        if let number = lines.lazy.compactMap(cardNumber(in:)).first ?? cardNumber(in: text) {
             reading.last4 = String(number.suffix(4))
             reading.network = CardNetwork.of(number)
         }
         return reading
     }
 
-    /// A 15 or 16 digit run (spaces or dashes between groups) passing the
-    /// Luhn check. Common OCR slips inside digit groups (O→0, I/l→1, S→5,
-    /// B→8) are corrected first.
+    /// A card number passing the Luhn check, rebuilt from digit groups in
+    /// reading order: 16 digits in groups of 4 (or 8/12 when OCR merges
+    /// groups), or Amex's 15 as 4-6-5. Embossed numbers usually arrive as one
+    /// line; flat-printed ones often arrive as separate groups with wide gaps,
+    /// so separators and line breaks between groups don't matter. Common OCR
+    /// slips inside digit groups (O→0, I/l→1, S→5, B→8) are corrected first.
     static func cardNumber(in text: String) -> String? {
-        let fixed = fixDigitLookalikes(text)
-        guard let regex = try? NSRegularExpression(pattern: #"(?<!\d)(?:\d[ \-]?){14,18}\d(?!\d)"#) else { return nil }
-        let range = NSRange(fixed.startIndex..., in: fixed)
-        for match in regex.matches(in: fixed, range: range) {
-            guard let r = Range(match.range, in: fixed) else { continue }
-            let digits = fixed[r].filter(\.isNumber)
-            if (digits.count == 15 || digits.count == 16), luhn(String(digits)) { return String(digits) }
+        let groups = digitGroups(in: text)
+        for start in groups.indices {
+            var joined = ""
+            var lengths: [Int] = []
+            for group in groups[start...] {
+                joined += group
+                lengths.append(group.count)
+                if joined.count > 16 { break }
+                if isCardShape(lengths), luhn(joined) { return joined }
+            }
         }
         return nil
+    }
+
+    /// 16 as groups that are each a multiple of 4; 15 as Amex 4-6-5 or merged forms.
+    static func isCardShape(_ lengths: [Int]) -> Bool {
+        let total = lengths.reduce(0, +)
+        if total == 16 { return lengths.allSatisfy { $0 % 4 == 0 } }
+        if total == 15 { return [[15], [4, 6, 5], [10, 5], [4, 11]].contains(lengths) }
+        return false
+    }
+
+    /// Runs of digits in reading order, after fixing look-alike letters inside
+    /// runs that are already (nearly) all digits, so names and words are left alone.
+    static func digitGroups(in text: String) -> [String] {
+        let map: [Character: Character] = ["O": "0", "o": "0", "D": "0", "I": "1", "l": "1", "|": "1", "S": "5", "B": "8", "Z": "2"]
+        var groups: [String] = []
+        var run = ""
+        func flush() {
+            guard !run.isEmpty else { return }
+            let digits = run.filter(\.isNumber).count
+            let fixed = run.count >= 4 && digits >= run.count - 1 ? String(run.map { map[$0] ?? $0 }) : run
+            // The fixed run can still hold letters (a word); keep only its digit runs.
+            groups += fixed.split(whereSeparator: { !$0.isNumber }).map(String.init)
+            run = ""
+        }
+        for ch in text {
+            if ch.isLetter || ch.isNumber || ch == "|" { run.append(ch) } else { flush() }
+        }
+        flush()
+        return groups
     }
 
     static func luhn(_ digits: String) -> Bool {
@@ -137,18 +175,6 @@ nonisolated enum CardTextReader {
     private static func normalizedWords(_ text: String) -> String {
         let mapped = text.lowercased().map { $0.isLetter || $0.isNumber ? $0 : " " }
         return " " + String(mapped).split(separator: " ").joined(separator: " ") + " "
-    }
-
-    /// Fixes look-alike letters only inside 4-character groups that are
-    /// already mostly digits, so names and words are left alone.
-    private static func fixDigitLookalikes(_ text: String) -> String {
-        let map: [Character: Character] = ["O": "0", "o": "0", "D": "0", "I": "1", "l": "1", "|": "1", "S": "5", "B": "8", "Z": "2"]
-        return text.split(separator: " ", omittingEmptySubsequences: false).map { token -> String in
-            guard token.count == 4 else { return String(token) }
-            let digitCount = token.filter(\.isNumber).count
-            guard digitCount >= 3 else { return String(token) }
-            return String(token.map { map[$0] ?? $0 })
-        }.joined(separator: " ")
     }
 }
 
