@@ -8,6 +8,7 @@ struct MoneyStep: View {
     let onContinue: () -> Void
     @Environment(\.modelContext) private var context
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
+    @State private var showingScanner = false
 
     private struct Option: Identifiable {
         let kind: AccountKind
@@ -18,72 +19,114 @@ struct MoneyStep: View {
     }
 
     private let options = [
-        Option(kind: .bank, name: "Bank", icon: "building.columns", color: "#4A90E2"),
+        Option(kind: .bank, name: "Bank account", icon: "building.columns", color: "#4A90E2"),
+        Option(kind: .wallet, name: "UPI wallet", icon: "iphone", color: "#AF52DE"),
         Option(kind: .creditCard, name: "Credit card", icon: "creditcard", color: "#FF6B6B"),
         Option(kind: .cash, name: "Cash", icon: "banknote", color: "#34C759"),
-        Option(kind: .wallet, name: "UPI wallet", icon: "wallet.pass", color: "#AF52DE"),
     ]
 
     var body: some View {
-        StepScaffold(title: "Where does your\nmoney *live*?",
-                     lead: "Tap what you use. Name them properly any time in Settings.",
+        StepScaffold(title: "Where does your money *live?*",
+                     lead: "Tap what you use. You can rename them or add more any time.",
+                     primary: accounts.isEmpty ? "Continue"
+                         : "Continue with \(accounts.count) account\(accounts.count == 1 ? "" : "s")",
                      primaryEnabled: !accounts.isEmpty,
                      onPrimary: onContinue) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.md), GridItem(.flexible(), spacing: Spacing.md)],
-                      spacing: Spacing.md) {
-                ForEach(options) { option in
-                    let on = account(for: option.kind) != nil
-                    Button { toggle(option) } label: {
-                        VStack(alignment: .leading, spacing: Spacing.md) {
-                            HStack {
-                                ZStack {
-                                    Circle().fill(Color(hex: option.color).opacity(on ? 1 : 0.15)).frame(width: 40, height: 40)
-                                    Image(systemName: option.icon).foregroundStyle(on ? .white : Color(hex: option.color))
-                                }
-                                Spacer()
-                                Image(systemName: on ? "checkmark.circle.fill" : "plus.circle")
-                                    .font(.tula(.title3))
-                                    .foregroundStyle(on ? Color.tulaBrandFallback : Color.secondary.opacity(0.5))
-                                    .contentTransition(.symbolEffect(.replace))
-                            }
-                            Text(option.name).font(.tula(.headline)).foregroundStyle(.primary)
-                        }
-                        .padding(Spacing.md)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(on ? Color.tulaBrandFallback : .clear, lineWidth: 2))
-                    }
-                    .buttonStyle(PressableScaleStyle(scale: 0.97))
-                    .accessibilityLabel(option.name)
-                    .accessibilityValue(on ? "Added" : "Not added")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(options) { tile($0) }
             }
-
-            Menu {
-                Picker("Currency", selection: $currencyCode) {
-                    ForEach(Currency.supported, id: \.self) { code in
-                        Text("\(Currency.symbol(for: code))  \(Currency.longName(for: code))").tag(code)
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(Currency.symbol(for: currencyCode)).font(.tula(.headline))
-                    Text(currencyCode).font(.tula(.subheadline).weight(.semibold))
-                    Text("· Change").font(.tula(.subheadline)).foregroundStyle(Color.tulaBrandFallback)
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, Spacing.md)
-                .padding(.vertical, Spacing.sm)
-                .background(Color.tulaCardSurface, in: Capsule())
+            scanRow
+            HStack {
+                Spacer()
+                currencyPill
+                Spacer()
             }
-            .accessibilityLabel("Currency, \(Currency.longName(for: currencyCode)). Change")
+            .padding(.top, 10)
         }
         .onChange(of: currencyCode) { _, code in
             for account in accounts { account.currencyCode = code }
             context.safeSave()
         }
+        .fullScreenCover(isPresented: $showingScanner) {
+            CardScannerView(onFinish: addScanned)
+        }
+    }
+
+    private func tile(_ option: Option) -> some View {
+        let on = account(for: option.kind) != nil
+        return Button { toggle(option) } label: {
+            VStack(alignment: .leading) {
+                Image(systemName: option.icon)
+                    .font(.system(size: 24, weight: .regular))
+                    .foregroundStyle(OB.ink)
+                Spacer()
+                Text(option.name).font(OB.sans(16, .semibold)).foregroundStyle(OB.ink)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
+            .background(OB.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(on ? OB.ink : OB.hairline, lineWidth: on ? 2 : 1))
+            .overlay(alignment: .topTrailing) {
+                ZStack {
+                    if on {
+                        Circle().fill(OB.accent)
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    } else {
+                        Circle().strokeBorder(Color(hex: "#CFC4B3"), lineWidth: 1.5)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .padding(14)
+            }
+        }
+        .buttonStyle(PressableScaleStyle(scale: 0.97))
+        .accessibilityLabel(option.name)
+        .accessibilityValue(on ? "Added" : "Not added")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var scanRow: some View {
+        Button { Haptics.tap(); showingScanner = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "creditcard.viewfinder")
+                    .font(.system(size: 20))
+                    .foregroundStyle(OB.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Scan a card").font(OB.sans(15, .semibold)).foregroundStyle(OB.ink)
+                    Text("Fills the bank and last 4 digits").font(OB.sans(13, relativeTo: .footnote)).foregroundStyle(OB.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(OB.muted)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color(hex: "#CFC4B3"), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableScaleStyle(scale: 0.98))
+    }
+
+    private var currencyPill: some View {
+        Menu {
+            Picker("Currency", selection: $currencyCode) {
+                ForEach(Currency.supported, id: \.self) { code in
+                    Text("\(Currency.symbol(for: code))  \(Currency.longName(for: code))").tag(code)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("\(Currency.symbol(for: currencyCode)) \(Currency.longName(for: currencyCode)) ·").foregroundStyle(OB.ink)
+                Text("Change").foregroundStyle(OB.accent)
+            }
+            .font(OB.sans(14, .medium))
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(OB.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(OB.hairline))
+        }
+        .accessibilityLabel("Currency, \(Currency.longName(for: currencyCode)). Change")
     }
 
     private func account(for kind: AccountKind) -> Account? { accounts.first { $0.kind == kind } }
@@ -95,11 +138,30 @@ struct MoneyStep: View {
             context.delete(existing)
             Haptics.selection()
         } else {
-            context.insert(Account(name: option.name, kind: option.kind, currencyCode: currencyCode,
-                                   iconKey: option.icon, colorHex: option.color, sortOrder: accounts.count))
+            insert(name: option.name, kind: option.kind, icon: option.icon, color: option.color)
             Haptics.success()
         }
         context.safeSave()
+    }
+
+    /// A scanned card becomes its own account, named after the bank.
+    private func addScanned(_ reading: CardReading) {
+        let kind: AccountKind = reading.isCredit == false ? .bank : .creditCard
+        guard let name = reading.suggestedName(isCreditAccount: kind == .creditCard) ?? (reading.last4.map { "Card •• \($0)" }) else { return }
+        let account = insert(name: String(name.prefix(TextLimits.name)), kind: kind,
+                             icon: kind == .creditCard ? "creditcard" : "building.columns",
+                             color: reading.issuer?.colorHex ?? "#FF6B6B")
+        account.last4Digits = reading.last4
+        context.safeSave()
+        Haptics.success()
+    }
+
+    @discardableResult
+    private func insert(name: String, kind: AccountKind, icon: String, color: String) -> Account {
+        let account = Account(name: name, kind: kind, currencyCode: currencyCode,
+                              iconKey: icon, colorHex: color, sortOrder: accounts.count)
+        context.insert(account)
+        return account
     }
 }
 
@@ -114,62 +176,115 @@ struct FirstSpendStep: View {
     @Query private var merchantRules: [MerchantRule]
     @State private var text = ""
     @State private var draft: ExpenseDraft?
-    @State private var example = 0
     @FocusState private var focused: Bool
 
-    private let examples = ["chai 40 at Sharma's", "450 swiggy lunch", "petrol 2000 card", "auto 120 cash"]
+    private let examples = ["chai 40 at Sharma's", "450 swiggy lunch", "auto 120 cash"]
 
     var body: some View {
-        StepScaffold(title: "Log your\n*first* spend.",
+        StepScaffold(title: "Log your *first* spend.",
                      lead: "Type it the way you'd say it. Tula reads it on your phone.",
-                     primary: draft == nil ? "Save it" : "Save as my first expense",
+                     primary: "Save as my first expense",
                      primaryEnabled: draft != nil,
-                     secondary: "Not now",
+                     secondary: "Just looking",
                      onPrimary: save,
                      onSecondary: onSkip) {
-            HStack(spacing: Spacing.sm) {
-                Image(systemName: "sparkles").foregroundStyle(Color.tulaBrandFallback)
-                TextField(examples[example], text: $text)
-                    .font(.tula(.title3).weight(.medium))
-                    .focused($focused)
-                    .submitLabel(.done)
-                    .onSubmit { if draft != nil { save() } }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("WHAT DID YOU SPEND ON?")
+                    .font(OB.sans(13, .semibold, relativeTo: .footnote))
+                    .tracking(0.5)
+                    .foregroundStyle(OB.muted)
+                HStack(spacing: 10) {
+                    TextField(examples[0], text: $text)
+                        .font(OB.sans(19, .medium))
+                        .foregroundStyle(OB.ink)
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { if draft != nil { save() } }
+                    Image(systemName: "mic").foregroundStyle(OB.muted).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 60)
+                .background(OB.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(focused || !text.isEmpty ? OB.ink : OB.hairline, lineWidth: focused || !text.isEmpty ? 2 : 1))
             }
-            .padding(Spacing.md)
-            .frame(minHeight: 60)
-            .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(focused ? Color.tulaBrandFallback : .clear, lineWidth: 2))
+            .padding(.top, 2)
 
-            if let draft {
-                DraftCard(draft: draft)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
-            } else {
-                WrapLayout(spacing: Spacing.sm, alignment: .leading) {
-                    ForEach(examples.prefix(3), id: \.self) { sample in
+            WrapLayout(spacing: 6, alignment: .leading) {
+                if let draft {
+                    ForEach(tokens(for: draft), id: \.label) { token in
+                        Text("\(Text(token.label).foregroundStyle(OB.muted)) \(token.value)")
+                            .foregroundStyle(OB.ink)
+                            .font(OB.sans(13, relativeTo: .footnote))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(OB.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                } else {
+                    ForEach(examples, id: \.self) { sample in
                         Button(sample) { text = sample }
-                            .font(.tula(.caption).weight(.semibold))
-                            .padding(.horizontal, 10).padding(.vertical, 7)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .font(OB.sans(13, relativeTo: .footnote))
+                            .foregroundStyle(OB.ink)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(OB.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
 
-            Label("You can also speak, scan a bill or share a screenshot from Home.", systemImage: "mic")
-                .font(.tula(.footnote))
-                .foregroundStyle(.secondary)
-        }
-        .onChange(of: text) { _, value in reparse(value) }
-        .task {
-            // The placeholder cycles through examples until the user types.
-            while !Task.isCancelled && text.isEmpty {
-                try? await Task.sleep(for: .seconds(2.5))
-                withAnimation { example = (example + 1) % examples.count }
+            if let draft {
+                preview(draft)
+                    .transition(.scale(scale: 0.97).combined(with: .opacity))
             }
         }
+        .onChange(of: text) { _, value in reparse(value) }
         .onAppear { focused = true }
+    }
+
+    private struct Token { let label: String; let value: String }
+
+    private func tokens(for draft: ExpenseDraft) -> [Token] {
+        var out: [Token] = []
+        if let item = draft.items.first { out.append(Token(label: "item", value: item)) }
+        out.append(Token(label: "amount", value: Currency.format(draft.amount, code: draft.account?.currencyCode ?? "INR")))
+        if let merchant = draft.merchant { out.append(Token(label: "place", value: merchant)) }
+        return out
+    }
+
+    private func preview(_ draft: ExpenseDraft) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Image(systemName: draft.category?.iconKey ?? "tag")
+                    .font(.system(size: 20))
+                    .foregroundStyle(OB.accent)
+                    .frame(width: 48, height: 48)
+                    .background(Color(light: Color(hex: "#FCE9D6"), dark: Color(hex: "#3A2A1A")),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(draft.merchant ?? draft.category?.name ?? "Expense").font(OB.sans(17, .semibold))
+                    Text([draft.category?.name, draft.account?.name, dayLabel(draft.date)].compactMap { $0 }.joined(separator: " · "))
+                        .font(OB.sans(13, relativeTo: .footnote))
+                        .foregroundStyle(OB.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                SerifAmount(amount: draft.amount, code: draft.account?.currencyCode ?? "INR", size: 32)
+            }
+            .foregroundStyle(OB.ink)
+            Rectangle().fill(OB.hairline.opacity(0.6)).frame(height: 1)
+            Label("Looks right? Tap here to change it.", systemImage: "pencil")
+                .font(OB.sans(13, relativeTo: .footnote))
+                .foregroundStyle(OB.muted)
+        }
+        .padding(18)
+        .background(OB.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color(hex: "#E6DED2")))
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Edits the text above")
+    }
+
+    private func dayLabel(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? "Today" : date.formatted(.relative(presentation: .named))
     }
 
     private func reparse(_ value: String) {
@@ -193,35 +308,26 @@ struct FirstSpendStep: View {
     }
 }
 
-private struct DraftCard: View {
-    let draft: ExpenseDraft
+/// An amount with the digits in the display serif. Instrument Serif has no
+/// currency glyphs, so the symbol stays in Inter.
+struct SerifAmount: View {
+    let amount: Double
+    let code: String
+    var size: CGFloat
+    var symbolSize: CGFloat?
+    var symbolColor: Color?
 
     var body: some View {
-        HStack(spacing: Spacing.md) {
-            ZStack {
-                Circle().fill(Color.tulaBrandFallback.opacity(0.15)).frame(width: 46, height: 46)
-                Image(systemName: draft.category?.iconKey ?? "tag.fill").foregroundStyle(Color.tulaBrandFallback)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(draft.merchant ?? draft.category?.name ?? "Expense").font(.tula(.headline))
-                HStack(spacing: 4) {
-                    if let category = draft.category?.name { Text(category) }
-                    if let account = draft.account?.name { Text("· \(account)") }
-                    Text("· " + draft.date.formatted(.relative(presentation: .named)))
-                }
-                .font(.tula(.caption))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-            Spacer()
-            Text(Currency.format(draft.amount, code: draft.account?.currencyCode ?? "INR"))
-                .font(.tula(.title3).weight(.bold))
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(Currency.symbol(for: code))
+                .font(OB.sans(symbolSize ?? size * 0.62, .regular))
+                .foregroundStyle(symbolColor ?? .primary)
+            Text(amount, format: .number.precision(.fractionLength(0...2)))
+                .font(.tulaDisplay(size: size, relativeTo: .title))
                 .monospacedDigit()
         }
-        .padding(Spacing.md)
-        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: Color.tulaBrandFallback.opacity(0.15), radius: 14, y: 6)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Currency.format(amount, code: code))
     }
 }
 
@@ -231,6 +337,8 @@ struct BudgetStep: View {
     @Binding var amount: Double
     let currencyCode: String
     let onContinue: () -> Void
+    @State private var draft: Double = 0
+    @FocusState private var editing: Bool
 
     private var suggestions: [Double] {
         switch currencyCode {
@@ -241,158 +349,174 @@ struct BudgetStep: View {
         }
     }
 
+    private var perDay: Double {
+        let days = Calendar.current.range(of: .day, in: .month, for: .now)?.count ?? 30
+        return (draft / Double(days)).rounded()
+    }
+
     var body: some View {
-        StepScaffold(title: "A budget that\n*fits*.",
-                     lead: "One number for the month. Tula tells you, kindly, when you're near it.",
-                     primary: amount > 0 ? "Set \(Currency.format(amount, code: currencyCode)) a month" : "Continue",
-                     onPrimary: onContinue) {
-            VStack(spacing: Spacing.md) {
+        StepScaffold(title: "A budget that *fits.*",
+                     lead: "One number for the month. Tula tells you, gently, when you're getting close.",
+                     primary: "Set \(Currency.format(draft, code: currencyCode)) a month",
+                     primaryEnabled: draft > 0,
+                     secondary: "I'll decide later",
+                     onPrimary: { amount = draft; onContinue() },
+                     onSecondary: { amount = 0; onContinue() }) {
+            VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(Currency.symbol(for: currencyCode))
-                        .font(.tulaSystem(size: 34, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                    TextField("0", value: $amount, format: .number)
-                        .font(.tulaSystem(size: 56, weight: .bold, design: .rounded))
+                        .font(OB.sans(30))
+                        .foregroundStyle(OB.muted)
+                    TextField("0", value: $draft, format: .number)
+                        .font(.tulaDisplay(size: 68, relativeTo: .largeTitle))
                         .keyboardType(.numberPad)
+                        .focused($editing)
                         .fixedSize()
                         .monospacedDigit()
+                        .foregroundStyle(OB.ink)
                 }
-                .frame(maxWidth: .infinity)
-                Text("per month").font(.tula(.subheadline)).foregroundStyle(.secondary)
-                Slider(value: $amount, in: 0...(suggestions.last ?? 1) * 2, step: suggestions[0] / 3)
-                    .tint(Color.tulaBrandFallback)
-                HStack(spacing: Spacing.sm) {
+                Text("per month").font(OB.sans(14)).foregroundStyle(OB.muted).padding(.top, 6)
+                Slider(value: $draft, in: 0...(suggestions.last ?? 1) * 1.25, step: suggestions[0] / 15)
+                    .tint(OB.ink)
+                    .padding(.top, 22)
+                    .accessibilityLabel("Monthly budget")
+                    .accessibilityValue(Currency.format(draft, code: currencyCode))
+                HStack(spacing: 8) {
                     ForEach(suggestions, id: \.self) { value in
-                        Button(Currency.format(value, code: currencyCode)) {
+                        let on = draft == value
+                        Button(Currency.compact(value, code: currencyCode)) {
                             Haptics.selection()
-                            withAnimation(AppAnimation.snappy) { amount = value }
+                            editing = false
+                            withAnimation(AppAnimation.snappy) { draft = value }
                         }
-                        .font(.tula(.caption).weight(.semibold))
+                        .font(OB.sans(14, on ? .semibold : .medium))
+                        .foregroundStyle(on ? OB.onInk : OB.ink)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(on ? OB.ink : OB.surface, in: Capsule())
+                        .overlay { if !on { Capsule().strokeBorder(OB.hairline) } }
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 10).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(amount == value ? Color.tulaBrandFallback : Color.secondary.opacity(0.12), in: Capsule())
-                        .foregroundStyle(amount == value ? Color.onBrand : .primary)
                     }
                 }
+                .padding(.top, 18)
             }
-            .padding(Spacing.lg)
-            .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.horizontal, 20)
+            .padding(.top, 26)
+            .padding(.bottom, 22)
+            .frame(maxWidth: .infinity)
+            .background(OB.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color(hex: "#E6DED2")))
+            .padding(.top, 6)
+
+            if draft > 0 {
+                HStack(spacing: 12) {
+                    Image(systemName: "bell").foregroundStyle(OB.accent)
+                    Text("About \(Text("\(Currency.format(perDay, code: currencyCode)) a day").bold()). You'll hear from Tula at 75% and when it's used up.")
+                        .font(OB.sans(14))
+                        .foregroundStyle(OB.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(OB.soft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+        }
+        .onAppear { draft = amount > 0 ? amount : suggestions[1] }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { editing = false }
+            }
         }
     }
 }
 
-// MARK: - Bank alerts
+// MARK: - Alerts
 
-struct BankAlertsStep: View {
+struct AlertsStep: View {
     let currencyCode: String
-    let onContinue: () -> Void
+    @Binding var bankAlertsOn: Bool
+    @Binding var nudgesOn: Bool
+    let onTurnOn: () -> Void
+    let onSkip: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var logged = false
 
     var body: some View {
-        StepScaffold(title: "Let your bank\n*tell* us.",
-                     lead: "When a bank alert arrives, Tula turns it into an expense. No typing.",
-                     onPrimary: onContinue) {
-            VStack(spacing: Spacing.md) {
-                NotificationPreview(app: "Messages", icon: "message.fill", tint: .green,
-                                    title: "AX-HDFCBK",
-                                    message: "Rs.236.00 debited from a/c **1234 to UBER INDIA via UPI.")
+        StepScaffold(title: "Let Tula keep *watch.*",
+                     lead: "Bank alerts turn into expenses on their own, and a few gentle nudges keep you on track.",
+                     primary: "Turn on",
+                     primaryEnabled: bankAlertsOn || nudgesOn,
+                     secondary: "Not now",
+                     onPrimary: onTurnOn,
+                     onSecondary: onSkip) {
+            VStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "message.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Color(hex: "#2F9E55"))
+                        .frame(width: 34, height: 34)
+                        .background(Color(light: Color(hex: "#E7F3EA"), dark: Color(hex: "#1D3324")),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Messages · AX-HDFCBK").font(OB.sans(12, relativeTo: .caption)).foregroundStyle(OB.muted)
+                        Text("Rs.236.00 debited from a/c **1234 to UBER INDIA via UPI")
+                            .font(OB.sans(14, relativeTo: .subheadline))
+                            .foregroundStyle(OB.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(OB.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color(hex: "#E6DED2")))
+
                 Image(systemName: "arrow.down")
-                    .font(.tula(.headline))
-                    .foregroundStyle(Color.tulaBrandFallback)
-                    .opacity(logged ? 1 : 0.2)
-                NotificationPreview(app: "Tula", icon: "indianrupeesign", tint: Color.tulaBrandFallback,
-                                    title: "Logged Uber · Transport",
-                                    message: "\(Currency.format(236, code: currencyCode)) from HDFC · Undo")
-                    .opacity(logged ? 1 : 0)
-                    .offset(y: logged ? 0 : 12)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(OB.muted)
+                    .accessibilityHidden(true)
+
+                HStack(spacing: 12) {
+                    Text("₹")
+                        .font(OB.sans(17, .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(OB.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tula · now").font(OB.sans(12, relativeTo: .caption)).foregroundStyle(Color(hex: "#CFC6B8"))
+                        Text("Logged Uber · Transport · \(Currency.format(236, code: currencyCode))")
+                            .font(OB.sans(14, .semibold, relativeTo: .subheadline))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    Spacer(minLength: 4)
+                    Text("Undo").font(OB.sans(13, .semibold, relativeTo: .footnote)).foregroundStyle(Color(hex: "#F5C28B"))
+                }
+                .foregroundStyle(Color(hex: "#F6F1E9"))
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .background(Color(hex: "#1C1A17"), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .opacity(logged ? 1 : 0)
+                .offset(y: logged ? 0 : 10)
             }
-            Label("Turn it on in Settings › Automation. It uses the Shortcuts app and only reads messages you point it to.",
-                  systemImage: "gearshape")
-                .font(.tula(.footnote))
-                .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+
+            SettingsCard {
+                OnboardingToggleRow(title: "Read bank alerts",
+                                    detail: "From the bank messages you point Tula to",
+                                    isOn: $bankAlertsOn)
+                CardDivider()
+                OnboardingToggleRow(title: "Bills, budget and a daily recap",
+                                    detail: "A few a week, never noise",
+                                    isOn: $nudgesOn)
+            }
+            .padding(.top, 6)
         }
         .task {
             if reduceMotion { logged = true; return }
-            try? await Task.sleep(for: .seconds(0.9))
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.75)) { logged = true }
-            Haptics.selection()
+            try? await Task.sleep(for: .seconds(0.8))
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) { logged = true }
         }
-    }
-}
-
-// MARK: - Nudges
-
-struct NudgesStep: View {
-    let currencyCode: String
-    @Binding var granted: Bool
-    let onContinue: () -> Void
-    @State private var asked = false
-
-    var body: some View {
-        StepScaffold(title: "Gentle\n*nudges*.",
-                     lead: "A bill that's due, a budget getting close, a quiet daily recap. Never noise.",
-                     primary: granted ? "Continue" : "Turn on notifications",
-                     secondary: granted || asked ? nil : "Not now",
-                     onPrimary: primary,
-                     onSecondary: onContinue) {
-            VStack(spacing: Spacing.sm) {
-                NotificationPreview(app: "Tula", icon: "indianrupeesign", tint: Color.tulaBrandFallback,
-                                    title: "Electricity bill is due tomorrow",
-                                    message: "\(Currency.format(1_840, code: currencyCode)) · Tap to mark as paid.")
-                NotificationPreview(app: "Tula", icon: "indianrupeesign", tint: Color.tulaBrandFallback,
-                                    title: "Today: \(Currency.format(640, code: currencyCode)) across 4 spends",
-                                    message: "Food led the day. You're well within this month's budget.")
-            }
-            if granted {
-                Label("Notifications are on.", systemImage: "checkmark.circle.fill")
-                    .font(.tula(.subheadline).weight(.semibold))
-                    .foregroundStyle(.green)
-            }
-        }
-    }
-
-    private func primary() {
-        guard !granted else { return onContinue() }
-        Task {
-            granted = await NotificationManager.requestAuthorization()
-            asked = true
-            if granted { Haptics.success() }
-            try? await Task.sleep(for: .seconds(0.6))
-            onContinue()
-        }
-    }
-}
-
-/// A Lock Screen style notification card.
-struct NotificationPreview: View {
-    let app: String
-    let icon: String
-    let tint: Color
-    let title: String
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint).frame(width: 38, height: 38)
-                Image(systemName: icon).font(.tula(.headline)).foregroundStyle(.white)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(app.uppercased()).font(.tula(.caption2).weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    Text("now").font(.tula(.caption2)).foregroundStyle(.secondary)
-                }
-                Text(title).font(.tula(.subheadline).weight(.semibold)).lineLimit(1)
-                Text(message).font(.tula(.subheadline)).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-        .padding(Spacing.md)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -403,88 +527,163 @@ struct KeepItYoursStep: View {
     let onContinue: () -> Void
 
     var body: some View {
-        StepScaffold(title: "Keep it\n*yours*.",
-                     lead: "Your spending is personal. Lock Tula, and back it up when you're ready.",
+        StepScaffold(title: "Keep it *yours.*",
+                     lead: "Your spending is personal. Lock Tula behind Face ID, and back it up when you're ready.",
+                     primary: "Finish setup",
                      onPrimary: onContinue) {
-            VStack(spacing: 0) {
-                Toggle(isOn: $lockOn) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Lock Tula with Face ID").font(.tula(.body).weight(.medium))
-                            Text("Falls back to your iPhone passcode. A Tula-only PIN is in Settings › Privacy.")
-                                .font(.tula(.caption)).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "faceid").foregroundStyle(Color.tulaBrandFallback)
-                    }
-                }
-                .tint(Color.tulaBrandFallback)
-                .padding(Spacing.md)
-                Divider().padding(.leading, 52)
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Encrypted backup").font(.tula(.body).weight(.medium))
-                        Text("Sign in with Apple or Google and pick a passphrase in Settings › Backup. Not even Tula can read it.")
-                            .font(.tula(.caption)).foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "lock.icloud.fill").foregroundStyle(Color.tulaBrandFallback)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Spacing.md)
+            ZStack {
+                Circle().fill(OB.soft).frame(width: 180, height: 180)
+                Image(systemName: "faceid")
+                    .font(.system(size: 76, weight: .thin))
+                    .foregroundStyle(OB.ink)
+                    .symbolEffect(.bounce, value: lockOn)
             }
-            .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(maxWidth: .infinity)
+            .frame(height: 210)
+            .accessibilityHidden(true)
+
+            SettingsCard {
+                OnboardingToggleRow(title: "Lock with Face ID",
+                                    detail: "Falls back to your iPhone passcode",
+                                    isOn: $lockOn)
+                CardDivider()
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Encrypted backup").font(OB.sans(15, .semibold)).foregroundStyle(OB.ink)
+                        Text("Locked with your passphrase. Set up in Settings.")
+                            .font(OB.sans(13, relativeTo: .footnote)).foregroundStyle(OB.muted)
+                    }
+                    Spacer(minLength: 8)
+                    Text("Later")
+                        .font(OB.sans(13, .semibold, relativeTo: .footnote))
+                        .foregroundStyle(OB.muted)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(OB.ground, in: Capsule())
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .accessibilityElement(children: .combine)
+            }
         }
-        .onChange(of: lockOn) { _, on in if on { Haptics.selection() } }
+        .onChange(of: lockOn) { _, _ in Haptics.selection() }
     }
 }
 
 // MARK: - Finish
 
 struct OnboardingFinish: View {
-    let accounts: Int
+    let accounts: [Account]
     let budget: Double
     let currencyCode: String
     let firstExpense: String?
+    let lockOn: Bool
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tilt = 14.0
+    @State private var tilt = 12.0
     @State private var shown = false
 
+    private static let paper = Color(hex: "#F6F1E9")
+    private static let glow = Color(hex: "#F5A54A")
+    private static let dim = Color(hex: "#CFC6B8")
+
     var body: some View {
-        VStack(spacing: Spacing.xl) {
-            Spacer()
-            BalanceScale(tilt: tilt, leftLoad: 2, rightLoad: 2)
-                .frame(height: 220)
-                .accessibilityHidden(true)
-            AccentHeadline(text: "You're in\n*balance*.", alignment: .center)
+        VStack(spacing: 0) {
+            BalanceScale(tilt: tilt, stroke: Self.paper, accent: Self.glow,
+                         leftReceipt: false, leftCoins: 2, rightCoins: 2)
+                .frame(width: 260, height: 200)
+                .frame(height: 210)
+                .padding(.top, 36)
+            Self.headline
+                .padding(.top, 18)
                 .opacity(shown ? 1 : 0)
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                summary("checkmark.circle.fill", "\(accounts) account\(accounts == 1 ? "" : "s") ready")
-                if let firstExpense { summary("checkmark.circle.fill", "First spend: \(firstExpense)") }
-                if budget > 0 { summary("checkmark.circle.fill", "Budget: \(Currency.format(budget, code: currencyCode)) a month") }
-            }
-            .opacity(shown ? 1 : 0)
-            Spacer()
-            OnboardingPrimaryButton(title: "Open Tula", action: onOpen)
-                .padding(.horizontal, Spacing.xl)
-                .padding(.bottom, Spacing.md)
+            Text("Here's what's ready. Change any of it in Settings.")
+                .font(OB.sans(15))
+                .foregroundStyle(Self.dim)
+                .multilineTextAlignment(.center)
+                .padding(.top, 12)
+                .opacity(shown ? 1 : 0)
+            checklist
+                .padding(.top, 26)
+                .opacity(shown ? 1 : 0)
+            Spacer(minLength: 16)
+            OnboardingPrimaryButton(title: "Open Tula", inverted: true, action: onOpen)
+                .environment(\.colorScheme, .light)
+                .padding(.bottom, 8)
         }
-        .padding(.horizontal, Spacing.xl)
+        .padding(.horizontal, 24)
+        .foregroundStyle(Self.paper)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(hex: "#1C1A17").ignoresSafeArea())
         .task {
-            if reduceMotion { tilt = 0; shown = true; return }
+            if reduceMotion { tilt = 0; shown = true; Haptics.success(); return }
             withAnimation(.spring(response: 1.1, dampingFraction: 0.45)) { tilt = 0 }
-            try? await Task.sleep(for: .seconds(0.5))
+            try? await Task.sleep(for: .seconds(0.45))
             withAnimation(AppAnimation.gentle) { shown = true }
             Haptics.success()
         }
     }
 
-    private func summary(_ icon: String, _ text: String) -> some View {
-        Label {
-            Text(text).font(.tula(.subheadline).weight(.medium))
-        } icon: {
-            Image(systemName: icon).foregroundStyle(Color.tulaBrandFallback)
+    private static var headline: some View {
+        let text = AccentHeadline.render("You're in *balance.*", size: 56, accent: glow)
+        return text
+            .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var checklist: some View {
+        let items: [(String, String)?] = [
+            ("\(accounts.count) account\(accounts.count == 1 ? "" : "s")",
+             accounts.prefix(3).map(\.name).joined(separator: ", ")),
+            firstExpense.map { ("First spend", $0) },
+            budget > 0 ? ("Budget", "\(Currency.format(budget, code: currencyCode)) a month") : nil,
+            ("Face ID lock", lockOn ? "On" : "Off"),
+        ]
+        let rows = items.compactMap { $0 }
+        return VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                if index > 0 { Rectangle().fill(Color(hex: "#2E2B27")).frame(height: 1).padding(.leading, 52) }
+                HStack(spacing: 14) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Self.glow)
+                    Text(row.0).font(OB.sans(15))
+                    Spacer(minLength: 8)
+                    Text(row.1).font(OB.sans(14)).foregroundStyle(Self.dim).lineLimit(1)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 13)
+                .accessibilityElement(children: .combine)
+            }
         }
+        .padding(.vertical, 4)
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color(hex: "#3A3631")))
+    }
+}
+
+// MARK: - Shared rows
+
+private struct SettingsCard<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(OB.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(hex: "#E6DED2")))
+    }
+}
+
+private struct CardDivider: View {
+    var body: some View { Rectangle().fill(OB.hairline.opacity(0.6)).frame(height: 1).padding(.leading, 16) }
+}
+
+private struct OnboardingToggleRow: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(OB.sans(15, .semibold)).foregroundStyle(OB.ink)
+                Text(detail).font(OB.sans(13, relativeTo: .footnote)).foregroundStyle(OB.muted)
+            }
+        }
+        .tint(OB.ink)
+        .padding(.horizontal, 16).padding(.vertical, 14)
     }
 }
