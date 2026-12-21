@@ -175,7 +175,7 @@ struct AccountDetailView: View {
                     showingEditAccount = true
                 } label: {
                     Image(systemName: "pencil")
-                        .font(.body.weight(.medium))
+                        .font(.tula(.body).weight(.medium))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Edit account")
@@ -227,12 +227,12 @@ struct AccountDetailView: View {
                         .fill(color.opacity(0.15))
                         .frame(width: 52, height: 52)
                     Image(systemName: account.iconKey)
-                        .font(.title3.weight(.medium))
+                        .font(.tula(.title3).weight(.medium))
                         .foregroundStyle(color)
                 }
 
                 Text(account.kind.displayName.uppercased())
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .tracking(0.6)
                     .foregroundStyle(.secondary)
             }
@@ -240,14 +240,14 @@ struct AccountDetailView: View {
             // Balance — the star, clearly separated from identity
             VStack(spacing: Spacing.xs) {
                 Text(Currency.format(account.displayAmount, code: currencyCode))
-                    .font(.system(size: 38, weight: .bold, design: .rounded))
+                    .font(.tulaSystem(size: 38, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                     .contentTransition(.numericText(value: account.displayAmount))
                     .animation(.snappy(duration: 0.35), value: account.displayAmount)
 
                 Text(balanceLabel)
-                    .font(.footnote.weight(.medium))
+                    .font(.tula(.footnote).weight(.medium))
                     .foregroundStyle(.secondary)
             }
 
@@ -275,11 +275,11 @@ struct AccountDetailView: View {
             .frame(height: 8)
             HStack {
                 Text("\(Int(fraction * 100))% used")
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text("Limit \(Currency.compact(limit, code: currencyCode))")
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
         }
@@ -336,7 +336,7 @@ struct AccountDetailView: View {
                             .fill(color.opacity(0.85))
                     )
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
             }
@@ -362,7 +362,7 @@ struct AccountDetailView: View {
                 Text(timeline.isEmpty
                      ? "No spending"
                      : "\(Currency.format(timelineSpent, code: currencyCode)) spent · \(timeline.count) transaction\(timeline.count == 1 ? "" : "s")")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .contentTransition(.numericText(value: timelineSpent))
@@ -387,7 +387,7 @@ struct AccountDetailView: View {
                         }
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
-                            .font(.caption.weight(.semibold))
+                            .font(.tula(.caption).weight(.semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
@@ -404,7 +404,7 @@ struct AccountDetailView: View {
                     ForEach(Array(groupedTimeline.enumerated()), id: \.offset) { _, group in
                         VStack(alignment: .leading, spacing: Spacing.sm) {
                             Text(group.label)
-                                .font(.footnote.weight(.semibold))
+                                .font(.tula(.footnote).weight(.semibold))
                                 .foregroundStyle(.secondary)
 
                             Card(padding: 0, cornerRadius: CornerRadius.medium) {
@@ -500,10 +500,10 @@ struct AccountDetailView: View {
     private var emptyTimeline: some View {
         VStack(spacing: Spacing.md) {
             Image(systemName: "tray")
-                .font(.title)
+                .font(.tula(.title))
                 .foregroundStyle(.tertiary)
             Text(timelineScope == .all ? "No activity yet" : "No activity \(timelineScope.rawValue.lowercased())")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -649,17 +649,17 @@ struct TransferRow: View {
                     .fill(color.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(color)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .lineLimit(1)
                 if let note = transfer.note, !note.isEmpty {
                     Text(note)
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -669,11 +669,11 @@ struct TransferRow: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text("\(amountPrefix)\(Currency.format(transfer.amount, code: currencyCode))")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
                 Text(relativeDateString(for: transfer.date))
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
         }
@@ -704,16 +704,16 @@ struct AdjustmentRow: View {
                     .fill(Color.secondary.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: "slider.horizontal.3")
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Balance updated to \(Currency.format(adjustment.resultingBalance, code: currencyCode))")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .lineLimit(1)
                 Text(adjustment.source == .billPayment ? "After bill payment" : "Manual adjustment")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -722,11 +722,11 @@ struct AdjustmentRow: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text("\(deltaPrefix)\(Currency.format(abs(adjustment.delta), code: currencyCode))")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(deltaColor)
                 Text(relativeDateString(for: adjustment.date))
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
         }

@@ -97,7 +97,7 @@ struct CategoriesView: View {
                                     unarchive(cat)
                                 } label: {
                                     Text("Unarchive")
-                                        .font(.caption.weight(.semibold))
+                                        .font(.tula(.caption).weight(.semibold))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(
@@ -204,17 +204,17 @@ private struct CategoryListRow: View {
                     .fill(color.opacity(0.18))
                     .frame(width: 38, height: 38)
                 Image(systemName: category.iconKey)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(color)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(category.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(countLabel)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
 
@@ -222,7 +222,7 @@ private struct CategoryListRow: View {
 
             if totalSpent > 0 {
                 Text(Currency.format(totalSpent, code: currencyCode))
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -367,7 +367,7 @@ struct CategoryFormView: View {
                             .overlay {
                                 if used && colorHex != hex {
                                     Image(systemName: "checkmark")
-                                        .font(.caption2.weight(.bold))
+                                        .font(.tula(.caption2).weight(.bold))
                                         .foregroundStyle(.white)
                                 }
                             }
@@ -444,7 +444,7 @@ struct CategoryFormView: View {
             ForEach(Self.iconSections, id: \.title) { section in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(section.title)
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
                     LazyVGrid(columns: columns, spacing: 10) {
@@ -458,12 +458,12 @@ struct CategoryFormView: View {
             // Custom SF Symbol search
             VStack(alignment: .leading, spacing: 8) {
                 Text("Custom Icon")
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
                 HStack(spacing: 10) {
                     TextField("SF Symbol name, e.g. globe", text: $customIconSearch)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if !customIconSearch.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -492,7 +492,7 @@ struct CategoryFormView: View {
                 .fill(iconKey == icon ? color : color.opacity(0.12))
                 .frame(height: 44)
             Image(systemName: icon)
-                .font(.body)
+                .font(.tula(.body))
                 .foregroundStyle(iconKey == icon ? .white : color)
         }
         .contentShape(Rectangle())

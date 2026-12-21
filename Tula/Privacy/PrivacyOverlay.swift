@@ -177,10 +177,10 @@ struct PrivacyLockScreen: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             Text("Tula is Locked")
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(feedback ?? "Use \(biometricName) to unlock")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Spacing.xl)
@@ -192,7 +192,7 @@ struct PrivacyLockScreen: View {
                 }
             } label: {
                 Text(lockDisabled ? "Continue" : (feedback == nil ? "Unlock" : "Try Again"))
-                    .font(.headline)
+                    .font(.tula(.headline))
                     .foregroundStyle(Color.onBrand)
                     .frame(maxWidth: 320, minHeight: 44)
                     .padding(.vertical, Spacing.xs)
@@ -291,18 +291,18 @@ struct PINEntryView: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             if let message {
                 Text(message)
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, Spacing.xl)
             }
             PINDots(filled: digits.count, total: pinLength)
             Text(statusText ?? " ")
-                .font(.footnote)
+                .font(.tula(.footnote))
                 .foregroundStyle(.red)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 18)
@@ -314,7 +314,7 @@ struct PINEntryView: View {
                 onBiometrics: onBiometrics
             )
             Button("Forgot PIN?", action: onForgot)
-                .font(.footnote.weight(.semibold))
+                .font(.tula(.footnote).weight(.semibold))
             Spacer(minLength: Spacing.lg)
         }
         .padding(.horizontal, Spacing.xl)
@@ -430,7 +430,7 @@ struct PINKeypad: View {
             onDigit(digit)
         } label: {
             Text(digit)
-                .font(.title.weight(.medium))
+                .font(.tulaSystem(.title, weight: .medium))
                 .frame(width: 72, height: 72)
                 .background(Circle().fill(Color.tulaCardSurface))
         }
@@ -440,7 +440,7 @@ struct PINKeypad: View {
     private func roundButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.title2)
+                .font(.tula(.title2))
                 .frame(width: 72, height: 72)
         }
         .buttonStyle(.plain)
@@ -477,14 +477,14 @@ struct PINSetupView: View {
             .padding(.top, Spacing.lg)
             Spacer(minLength: 0)
             Text(stepTitle)
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(first == nil ? "4 to 6 digits." : "Enter the same PIN again.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
             PINDots(filled: digits.count, total: first?.count ?? max(PINHash.allowedLengths.lowerBound, digits.count))
             Text(error ?? " ")
-                .font(.footnote)
+                .font(.tula(.footnote))
                 .foregroundStyle(.red)
                 .frame(minHeight: 18)
             PINKeypad(

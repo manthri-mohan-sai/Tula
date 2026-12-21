@@ -457,14 +457,14 @@ struct RecurringRulesView: View {
                     .fill(Color.tulaBrandFallback.opacity(0.10))
                     .frame(width: 64, height: 64)
                 Image(systemName: "calendar.badge.clock")
-                    .font(.title)
+                    .font(.tula(.title))
                     .foregroundStyle(Color.tulaBrandFallback)
             }
             VStack(spacing: 4) {
                 Text("No recurring rules yet")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Text("Add subscriptions, rent, or recurring bills\nso they auto-log each month")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -571,7 +571,7 @@ private struct RuleRow: View {
                     .fill(color.opacity(0.18))
                     .frame(width: 40, height: 40)
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(color)
             }
             .overlay(alignment: .topTrailing) {
@@ -585,10 +585,10 @@ private struct RuleRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(rule.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(.primary)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
 
@@ -597,11 +597,11 @@ private struct RuleRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if rule.isVariable {
                     Text("Varies")
-                        .font(.caption.weight(.medium))
+                        .font(.tula(.caption).weight(.medium))
                         .foregroundStyle(.secondary)
                 } else {
                     Text(Currency.format(rule.amount, code: currencyCode))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(rule.isPaused ? .tertiary : .primary)
                 }
@@ -897,9 +897,9 @@ struct RecurringRuleFormView: View {
             Toggle(isOn: $isBill.animation(.snappy(duration: 0.25))) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("This is a bill")
-                        .font(.body)
+                        .font(.tula(.body))
                     Text("Get reminders before the due date")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -979,9 +979,9 @@ struct RecurringRuleFormView: View {
             Toggle(isOn: $confirmationRequired) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ask before logging")
-                        .font(.body)
+                        .font(.tula(.body))
                     Text("Get a notification with Log / Skip buttons at each due date")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -1150,7 +1150,7 @@ struct RecurringRuleFormView: View {
                         toggleWeekday(day)
                     } label: {
                         Text(weekdayInitial(day))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.tula(.subheadline).weight(.semibold))
                             .foregroundStyle(isSelected ? .white : .primary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)
@@ -1169,7 +1169,7 @@ struct RecurringRuleFormView: View {
             // in words, without having to mentally read the circles.
             if !weekdays.isEmpty {
                 Text(weekdaysHumanSummary)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
             }

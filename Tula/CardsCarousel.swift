@@ -318,20 +318,20 @@ struct AccountCardView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.name)
-                    .font(.headline.weight(.bold))
+                    .font(.tula(.headline).weight(.bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
                 // 0.85 alpha clears 4.5:1 on the deepest cardified tones.
                 Text(accountTypeLabel)
                     .textCase(.uppercase)
-                    .font(.caption2.weight(.bold))
+                    .font(.tula(.caption2).weight(.bold))
                     .tracking(1.5)
                     .foregroundStyle(.white.opacity(0.85))
             }
             Spacer(minLength: Spacing.sm)
             Image(systemName: isCredit ? "wave.3.right" : account.iconKey)
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
                 .foregroundStyle(.white.opacity(0.85))
                 .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
         }
@@ -340,7 +340,7 @@ struct AccountCardView: View {
     private var amountBlock: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(Currency.format(cardAmount, code: currencyCode))
-                .font(.system(.title, design: .rounded, weight: .bold))
+                .font(.tulaSystem(.title, design: .rounded, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
@@ -349,7 +349,7 @@ struct AccountCardView: View {
 
             Text(cardLabel)
                 .textCase(.uppercase)
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
                 .tracking(1.2)
                 .foregroundStyle(.white.opacity(0.85))
                 .lineLimit(1)
@@ -364,7 +364,7 @@ struct AccountCardView: View {
                 // set slightly lower and lighter than the digits.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("••••")
-                        .font(.caption.weight(.bold))
+                        .font(.tula(.caption).weight(.bold))
                         .tracking(0.5)
                         .foregroundStyle(.white.opacity(0.7))
                     Text(last4)
@@ -413,7 +413,7 @@ private struct UtilizationPill: View {
             }
             .frame(width: side, height: side)
             Text("\(Int((fraction * 100).rounded()))% of \(limitText)")
-                .font(.caption.weight(.bold))
+                .font(.tula(.caption).weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)

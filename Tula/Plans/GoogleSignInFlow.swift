@@ -87,7 +87,7 @@ struct GoogleSignInButton: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Text("G")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .font(.tulaSystem(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(Color(red: 0.26, green: 0.52, blue: 0.96))
                     .accessibilityHidden(true)
                 Text(title)

@@ -113,11 +113,11 @@ struct ExportView: View {
                                 ProgressView().tint(Color.onBrand)
                             } else if pdfLocked {
                                 Label("PDF reports are in Plus", systemImage: "lock.fill")
-                                    .font(.body.weight(.semibold))
+                                    .font(.tula(.body).weight(.semibold))
                                     .foregroundStyle(Color.onBrand)
                             } else {
                                 Label("Export & Share", systemImage: "square.and.arrow.up")
-                                    .font(.body.weight(.semibold))
+                                    .font(.tula(.body).weight(.semibold))
                                     .foregroundStyle(Color.onBrand)
                             }
                             Spacer()
@@ -199,7 +199,7 @@ struct ExportView: View {
                     .textContentType(.newPassword)
                 if let passwordProblem, !password.isEmpty {
                     Text(passwordProblem)
-                        .font(.footnote)
+                        .font(.tula(.footnote))
                         .foregroundStyle(.red)
                 }
             }

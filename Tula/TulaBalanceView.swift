@@ -48,7 +48,7 @@ struct TulaBalanceView: View {
             balanceGraphic
             if showLabel {
                 Text("तुला")
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(.secondary)
             }
         }
@@ -106,7 +106,7 @@ struct TulaBalanceView: View {
                         .frame(width: dotRadius * 2, height: dotRadius * 2)
                     if let leftLabel {
                         Text(leftLabel)
-                            .font(.caption2.weight(.semibold))
+                            .font(.tula(.caption2).weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -119,7 +119,7 @@ struct TulaBalanceView: View {
                         .frame(width: dotRadius * 2, height: dotRadius * 2)
                     if let rightLabel {
                         Text(rightLabel)
-                            .font(.caption2.weight(.semibold))
+                            .font(.tula(.caption2).weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
                 }

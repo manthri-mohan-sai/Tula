@@ -149,11 +149,11 @@ struct PersonLedgerView: View {
                     Text("You owe \(Currency.format(-net, code: currencyCode))")
                 }
             }
-            .font(.title3.weight(.semibold))
+            .font(.tula(.title3).weight(.semibold))
             .foregroundStyle(abs(net) < DebtMath.epsilon ? Color.secondary : (net > 0 ? .green : .orange))
             if owedToYou >= DebtMath.epsilon && youOwe >= DebtMath.epsilon {
                 Text("They owe \(Currency.format(owedToYou, code: currencyCode)) · You owe \(Currency.format(youOwe, code: currencyCode))")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
         }
@@ -170,16 +170,16 @@ struct PersonLedgerView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(debt.isSettled ? "Settled" : (lent ? "Still owes you" : "You still owe"))
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                     Text(Currency.format(debt.outstanding, code: currencyCode))
-                        .font(.title2.weight(.bold))
+                        .font(.tula(.title2).weight(.bold))
                         .monospacedDigit()
                 }
                 Spacer()
                 if let remindAt = debt.remindAt, !debt.isSettled {
                     Label(remindAt.formatted(.dateTime.day().month(.abbreviated)), systemImage: "bell.fill")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -203,7 +203,7 @@ struct PersonLedgerView: View {
                 }
                 .buttonStyle(.bordered)
             }
-            .font(.subheadline.weight(.medium))
+            .font(.tula(.subheadline).weight(.medium))
 
             ForEach(entries, id: \.id) { entry in
                 DebtEntryRow(entry: entry)
@@ -240,7 +240,7 @@ struct PersonLedgerView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.body)
+                        .font(.tula(.body))
                 }
                 .accessibilityLabel("More for this ledger")
             }

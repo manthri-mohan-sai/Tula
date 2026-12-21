@@ -42,11 +42,11 @@ struct MoneyStep: View {
                                 }
                                 Spacer()
                                 Image(systemName: on ? "checkmark.circle.fill" : "plus.circle")
-                                    .font(.title3)
+                                    .font(.tula(.title3))
                                     .foregroundStyle(on ? Color.tulaBrandFallback : Color.secondary.opacity(0.5))
                                     .contentTransition(.symbolEffect(.replace))
                             }
-                            Text(option.name).font(.headline).foregroundStyle(.primary)
+                            Text(option.name).font(.tula(.headline)).foregroundStyle(.primary)
                         }
                         .padding(Spacing.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,9 +69,9 @@ struct MoneyStep: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(Currency.symbol(for: currencyCode)).font(.headline)
-                    Text(currencyCode).font(.subheadline.weight(.semibold))
-                    Text("· Change").font(.subheadline).foregroundStyle(Color.tulaBrandFallback)
+                    Text(Currency.symbol(for: currencyCode)).font(.tula(.headline))
+                    Text(currencyCode).font(.tula(.subheadline).weight(.semibold))
+                    Text("· Change").font(.tula(.subheadline)).foregroundStyle(Color.tulaBrandFallback)
                 }
                 .foregroundStyle(.primary)
                 .padding(.horizontal, Spacing.md)
@@ -130,7 +130,7 @@ struct FirstSpendStep: View {
             HStack(spacing: Spacing.sm) {
                 Image(systemName: "sparkles").foregroundStyle(Color.tulaBrandFallback)
                 TextField(examples[example], text: $text)
-                    .font(.title3.weight(.medium))
+                    .font(.tula(.title3).weight(.medium))
                     .focused($focused)
                     .submitLabel(.done)
                     .onSubmit { if draft != nil { save() } }
@@ -148,7 +148,7 @@ struct FirstSpendStep: View {
                 WrapLayout(spacing: Spacing.sm, alignment: .leading) {
                     ForEach(examples.prefix(3), id: \.self) { sample in
                         Button(sample) { text = sample }
-                            .font(.caption.weight(.semibold))
+                            .font(.tula(.caption).weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 7)
                             .background(Color.secondary.opacity(0.12), in: Capsule())
                             .foregroundStyle(.primary)
@@ -158,7 +158,7 @@ struct FirstSpendStep: View {
             }
 
             Label("You can also speak, scan a bill or share a screenshot from Home.", systemImage: "mic")
-                .font(.footnote)
+                .font(.tula(.footnote))
                 .foregroundStyle(.secondary)
         }
         .onChange(of: text) { _, value in reparse(value) }
@@ -203,19 +203,19 @@ private struct DraftCard: View {
                 Image(systemName: draft.category?.iconKey ?? "tag.fill").foregroundStyle(Color.tulaBrandFallback)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(draft.merchant ?? draft.category?.name ?? "Expense").font(.headline)
+                Text(draft.merchant ?? draft.category?.name ?? "Expense").font(.tula(.headline))
                 HStack(spacing: 4) {
                     if let category = draft.category?.name { Text(category) }
                     if let account = draft.account?.name { Text("· \(account)") }
                     Text("· " + draft.date.formatted(.relative(presentation: .named)))
                 }
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
             Spacer()
             Text(Currency.format(draft.amount, code: draft.account?.currencyCode ?? "INR"))
-                .font(.title3.weight(.bold))
+                .font(.tula(.title3).weight(.bold))
                 .monospacedDigit()
         }
         .padding(Spacing.md)
@@ -249,16 +249,16 @@ struct BudgetStep: View {
             VStack(spacing: Spacing.md) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(Currency.symbol(for: currencyCode))
-                        .font(.system(size: 34, weight: .semibold, design: .rounded))
+                        .font(.tulaSystem(size: 34, weight: .semibold, design: .rounded))
                         .foregroundStyle(.secondary)
                     TextField("0", value: $amount, format: .number)
-                        .font(.system(size: 56, weight: .bold, design: .rounded))
+                        .font(.tulaSystem(size: 56, weight: .bold, design: .rounded))
                         .keyboardType(.numberPad)
                         .fixedSize()
                         .monospacedDigit()
                 }
                 .frame(maxWidth: .infinity)
-                Text("per month").font(.subheadline).foregroundStyle(.secondary)
+                Text("per month").font(.tula(.subheadline)).foregroundStyle(.secondary)
                 Slider(value: $amount, in: 0...(suggestions.last ?? 1) * 2, step: suggestions[0] / 3)
                     .tint(Color.tulaBrandFallback)
                 HStack(spacing: Spacing.sm) {
@@ -267,7 +267,7 @@ struct BudgetStep: View {
                             Haptics.selection()
                             withAnimation(AppAnimation.snappy) { amount = value }
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.tula(.caption).weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -300,7 +300,7 @@ struct BankAlertsStep: View {
                                     title: "AX-HDFCBK",
                                     message: "Rs.236.00 debited from a/c **1234 to UBER INDIA via UPI.")
                 Image(systemName: "arrow.down")
-                    .font(.headline)
+                    .font(.tula(.headline))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .opacity(logged ? 1 : 0.2)
                 NotificationPreview(app: "Tula", icon: "indianrupeesign", tint: Color.tulaBrandFallback,
@@ -311,7 +311,7 @@ struct BankAlertsStep: View {
             }
             Label("Turn it on in Settings › Automation. It uses the Shortcuts app and only reads messages you point it to.",
                   systemImage: "gearshape")
-                .font(.footnote)
+                .font(.tula(.footnote))
                 .foregroundStyle(.secondary)
         }
         .task {
@@ -348,7 +348,7 @@ struct NudgesStep: View {
             }
             if granted {
                 Label("Notifications are on.", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(.green)
             }
         }
@@ -378,16 +378,16 @@ struct NotificationPreview: View {
         HStack(alignment: .top, spacing: Spacing.md) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint).frame(width: 38, height: 38)
-                Image(systemName: icon).font(.headline).foregroundStyle(.white)
+                Image(systemName: icon).font(.tula(.headline)).foregroundStyle(.white)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(app.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(app.uppercased()).font(.tula(.caption2).weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    Text("now").font(.caption2).foregroundStyle(.secondary)
+                    Text("now").font(.tula(.caption2)).foregroundStyle(.secondary)
                 }
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(message).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(title).font(.tula(.subheadline).weight(.semibold)).lineLimit(1)
+                Text(message).font(.tula(.subheadline)).foregroundStyle(.secondary).lineLimit(2)
             }
         }
         .padding(Spacing.md)
@@ -410,9 +410,9 @@ struct KeepItYoursStep: View {
                 Toggle(isOn: $lockOn) {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Lock Tula with Face ID").font(.body.weight(.medium))
+                            Text("Lock Tula with Face ID").font(.tula(.body).weight(.medium))
                             Text("Falls back to your iPhone passcode. A Tula-only PIN is in Settings › Privacy.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.tula(.caption)).foregroundStyle(.secondary)
                         }
                     } icon: {
                         Image(systemName: "faceid").foregroundStyle(Color.tulaBrandFallback)
@@ -423,9 +423,9 @@ struct KeepItYoursStep: View {
                 Divider().padding(.leading, 52)
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Encrypted backup").font(.body.weight(.medium))
+                        Text("Encrypted backup").font(.tula(.body).weight(.medium))
                         Text("Sign in with Apple or Google and pick a passphrase in Settings › Backup. Not even Tula can read it.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.tula(.caption)).foregroundStyle(.secondary)
                     }
                 } icon: {
                     Image(systemName: "lock.icloud.fill").foregroundStyle(Color.tulaBrandFallback)
@@ -482,7 +482,7 @@ struct OnboardingFinish: View {
 
     private func summary(_ icon: String, _ text: String) -> some View {
         Label {
-            Text(text).font(.subheadline.weight(.medium))
+            Text(text).font(.tula(.subheadline).weight(.medium))
         } icon: {
             Image(systemName: icon).foregroundStyle(Color.tulaBrandFallback)
         }

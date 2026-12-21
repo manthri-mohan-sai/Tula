@@ -179,7 +179,7 @@ struct ExpenseItemsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                 }
             }
         }
@@ -192,20 +192,20 @@ struct ExpenseItemsSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             if let merchantName, !merchantName.isEmpty {
                 Text(merchantName)
-                    .font(.headline)
+                    .font(.tula(.headline))
             } else {
                 Text(categoryName ?? "Expense")
-                    .font(.headline)
+                    .font(.tula(.headline))
             }
             HStack(spacing: 8) {
                 Text(date.formatted(.dateTime.day().month(.abbreviated).year()))
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                 Text("·")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.tertiary)
                 Text(Currency.format(amount, code: currencyCode))
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -227,14 +227,14 @@ struct ExpenseItemsSheet: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 HStack {
                     Text(item.name)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .lineLimit(2)
                     Spacer()
                     // Voice / quick-log items have no per-item price — show the
                     // amount only when it's known (receipts).
                     if item.price > 0 {
                         Text(Currency.format(item.price, code: currencyCode))
-                            .font(.subheadline.weight(.medium))
+                            .font(.tula(.subheadline).weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
@@ -249,10 +249,10 @@ struct ExpenseItemsSheet: View {
                 Divider().padding(.leading, 16)
                 HStack {
                     Text("Total")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                     Spacer()
                     Text(Currency.format(total, code: currencyCode))
-                        .font(.subheadline.weight(.bold))
+                        .font(.tula(.subheadline).weight(.bold))
                         .monospacedDigit()
                 }
                 .padding(.horizontal, 16)
@@ -272,7 +272,7 @@ struct ExpenseItemsSheet: View {
     private func receiptThumbnail(_ image: UIImage) -> some View {
         VStack(spacing: 6) {
             Text("Receipt")
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 4)

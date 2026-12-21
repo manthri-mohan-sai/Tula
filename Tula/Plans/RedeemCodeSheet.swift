@@ -43,15 +43,15 @@ struct RedeemCodeSheet: View {
         VStack(spacing: Spacing.lg) {
             VStack(spacing: Spacing.sm) {
                 Image(systemName: "gift.fill")
-                    .font(.title2.weight(.semibold))
+                    .font(.tula(.title2).weight(.semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 Text("Redeem a code")
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
                 Text("Codes from Tula unlock Pro without a card. Nothing renews.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -59,7 +59,7 @@ struct RedeemCodeSheet: View {
             TextField("e.g. LAUNCH30", text: $code)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
-                .font(.body.monospaced())
+                .font(.tula(.body).monospaced())
                 .multilineTextAlignment(.center)
                 .focused($focused)
                 .submitLabel(.done)
@@ -71,7 +71,7 @@ struct RedeemCodeSheet: View {
 
             if let errorMessage {
                 Text(errorMessage)
-                    .font(.footnote)
+                    .font(.tula(.footnote))
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -82,7 +82,7 @@ struct RedeemCodeSheet: View {
                     PurchasesService.shared.presentCodeRedemptionSheet()
                 } label: {
                     Label("Is this an App Store code? Redeem it there", systemImage: "apple.logo")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.tulaBrandFallback)
                 }
                 .buttonStyle(.plain)
@@ -95,7 +95,7 @@ struct RedeemCodeSheet: View {
                             ProgressView().tint(Color.onBrand)
                         } else {
                             Text("Redeem")
-                                .font(.body.weight(.semibold))
+                                .font(.tula(.body).weight(.semibold))
                                 .foregroundStyle(Color.onBrand)
                         }
                     }
@@ -107,7 +107,7 @@ struct RedeemCodeSheet: View {
                 .disabled(trimmedCode.isEmpty || isSubmitting)
 
                 Button("Cancel") { dismiss() }
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -118,23 +118,23 @@ struct RedeemCodeSheet: View {
     private func successView(until: Date) -> some View {
         VStack(spacing: Spacing.lg) {
             Image(systemName: "gift.fill")
-                .font(.title2.weight(.semibold))
+                .font(.tula(.title2).weight(.semibold))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .frame(width: 56, height: 56)
                 .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                 .accessibilityHidden(true)
             Text("Tula \(unlockedPlan.displayName) unlocked until \(until.formatted(.dateTime.day().month(.abbreviated)))")
-                .font(.title3.weight(.bold))
+                .font(.tula(.title3).weight(.bold))
                 .multilineTextAlignment(.center)
             Text("Enjoy Tula AI. When it ends you move back to Free — nothing is lost.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button {
                 dismiss()
             } label: {
                 Text("Done")
-                    .font(.body.weight(.semibold))
+                    .font(.tula(.body).weight(.semibold))
                     .foregroundStyle(Color.onBrand)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(Color.tulaBrandFallback,

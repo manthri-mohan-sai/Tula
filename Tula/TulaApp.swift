@@ -18,6 +18,9 @@ struct TulaApp: App {
     /// holds an optional closure that, when set, routes OCR through
     /// VisionKit; when nil (share extension) it falls through to Vision.
     init() {
+        // Bundled Instrument Serif + Inter, before any view draws.
+        TulaType.register()
+        TulaType.applyAppearance()
         ReceiptStorage.visionKitRecognizer = { image in
             await recognizeTextWithVisionKit(image)
         }
@@ -140,6 +143,8 @@ struct TulaApp: App {
                 let _ = themePresetID
                 RootTabView(appDelegate: appDelegate, launchAnimationDone: $launchAnimationDone)
                     .tint(Color.tulaBrandFallback)
+                    // Text without its own font (rows, labels, sheets) uses Inter.
+                    .font(.tula(.body))
                     .onAppear {
                         let context = ModelContext(sharedContainer)
                         if !seedDataInstalled {

@@ -29,9 +29,9 @@ struct AISettingsView: View {
                 HStack(alignment: .top, spacing: Spacing.md) {
                     iconTile("iphone", tint: .gray)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("On this iPhone").font(.body.weight(.medium))
+                        Text("On this iPhone").font(.tula(.body).weight(.medium))
                         Text("Understands bank alerts, typed and spoken entries. Works offline, nothing leaves your phone.")
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -137,9 +137,9 @@ struct AISettingsView: View {
                 HStack(spacing: Spacing.md) {
                     iconTile("sparkles", tint: Color.tulaBrandFallback)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Tula AI").font(.headline)
+                        Text("Tula AI").font(.tula(.headline))
                         Text("Receipts, typed and spoken entries")
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -151,11 +151,11 @@ struct AISettingsView: View {
                     ProgressView(value: Double(current.usage.fairUsePct), total: 100)
                         .tint(current.usage.fairUsePct >= 90 ? .orange : Color.tulaBrandFallback)
                     Text(fairUse)
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
                 Text("When a limit is reached, rules parsing keeps working and your own key, if you add one, takes over.")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -164,9 +164,9 @@ struct AISettingsView: View {
 
     private func usageRow(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline.weight(.medium))
+            Text(title).font(.tula(.subheadline).weight(.medium))
             Text(value)
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
@@ -178,24 +178,24 @@ struct AISettingsView: View {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(spacing: Spacing.md) {
                     iconTile("sparkles", tint: Color.tulaBrandFallback)
-                    Text("Tula AI").font(.headline)
+                    Text("Tula AI").font(.tula(.headline))
                     Spacer()
                     LockedPlanPill(plan: .plus)
                 }
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("YOU TYPE")
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text("chai 40 and auto 120 yesterday")
-                        .font(.subheadline.monospaced())
+                        .font(.tula(.subheadline).monospaced())
                     Text("TULA AI LOGS")
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.top, Spacing.xs)
                     Text("Chai · Food · ₹40 · Yesterday")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                     Text("Auto · Transport · ₹120 · Yesterday")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                 }
                 .padding(Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,14 +204,14 @@ struct AISettingsView: View {
                         .fill(Color.tulaBackground)
                 )
                 Text("Understands messy sentences and itemises receipts.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                 Button {
                     paywallPlan = .plus
                     showingPaywall = true
                 } label: {
                     Text("See plans")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Color.tulaBrandFallback,
@@ -228,9 +228,9 @@ struct AISettingsView: View {
                 HStack(spacing: Spacing.md) {
                     iconTile("sparkles", tint: Color.tulaBrandFallback)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.headline)
+                        Text(title).font(.tula(.headline))
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -238,11 +238,11 @@ struct AISettingsView: View {
                         paywallPlan = .pro
                         showingPaywall = true
                     }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                 }
                 Text(footnote)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -264,7 +264,7 @@ struct AISettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your own AI key").foregroundStyle(.primary)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -281,7 +281,7 @@ struct AISettingsView: View {
                 .fill(tint)
                 .frame(width: 28, height: 28)
             Image(systemName: systemName)
-                .font(.subheadline.weight(.medium))
+                .font(.tula(.subheadline).weight(.medium))
                 .foregroundStyle(.white)
         }
         .accessibilityHidden(true)

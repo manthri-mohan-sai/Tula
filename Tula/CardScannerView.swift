@@ -66,7 +66,7 @@ struct CardScannerView: View {
             Spacer()
 
             Text(hint)
-                .font(.headline)
+                .font(.tula(.headline))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Spacing.xl)
@@ -86,7 +86,7 @@ struct CardScannerView: View {
                 if (offerFlip && !accumulator.isComplete) || waitingForBank {
                     Button(action: flip) {
                         Label(showingBack ? "Flip back to the front" : "Flip card", systemImage: "arrow.left.arrow.right")
-                            .font(.headline)
+                            .font(.tula(.headline))
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity, minHeight: 50)
                             .background(.white, in: Capsule())
@@ -95,17 +95,17 @@ struct CardScannerView: View {
                 }
                 if waitingForBank {
                     Button("Done") { finish() }
-                        .font(.headline)
+                        .font(.tula(.headline))
                         .foregroundStyle(.white)
                         .frame(minHeight: 44)
                 } else if accumulator.hasAnything && !accumulator.isComplete {
                     Button("Fill without the number") { finish() }
-                        .font(.subheadline.weight(.medium))
+                        .font(.tula(.subheadline).weight(.medium))
                         .foregroundStyle(.white.opacity(0.85))
                         .frame(minHeight: 44)
                 }
                 Text("Read on your iPhone. Tula keeps only the last 4 digits.")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.white.opacity(0.6))
                     .multilineTextAlignment(.center)
             }
@@ -129,7 +129,7 @@ struct CardScannerView: View {
         HStack(spacing: Spacing.sm) {
             ForEach(chips, id: \.self) { chip in
                 Text(chip)
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(.white.opacity(0.18), in: Capsule())

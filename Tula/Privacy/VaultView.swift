@@ -107,15 +107,15 @@ struct VaultView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("This month")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                     Text(Currency.format(monthTotal, code: currencyCode))
-                        .font(.title2.weight(.bold))
+                        .font(.tula(.title2).weight(.bold))
                         .monospacedDigit()
                 }
                 Spacer()
                 Image(systemName: "lock.rectangle.stack.fill")
-                    .font(.title)
+                    .font(.tula(.title))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .accessibilityHidden(true)
             }
@@ -170,12 +170,12 @@ struct VaultView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(budget.displayName)
                             Text(budget.period.displayName)
-                                .font(.caption)
+                                .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text("\(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode))")
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(spent > budget.amount ? .red : .secondary)
                             .monospacedDigit()
                     }

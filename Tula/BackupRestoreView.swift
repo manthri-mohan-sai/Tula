@@ -79,7 +79,7 @@ struct BackupRestoreView: View {
                             ProgressView()
                                 .controlSize(.large)
                             Text(busyMessage)
-                                .font(.subheadline.weight(.medium))
+                                .font(.tula(.subheadline).weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(24)
@@ -152,10 +152,10 @@ struct BackupRestoreView: View {
             if let hint = validationHint {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .accessibilityHidden(true)
                     Text(hint)
-                        .font(.caption)
+                        .font(.tula(.caption))
                 }
                 .foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine)
@@ -165,7 +165,7 @@ struct BackupRestoreView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Include receipt photos")
                     Text("Larger file size when enabled")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -221,11 +221,11 @@ struct BackupRestoreView: View {
     private func errorRow(_ message: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.red)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.primary)
         }
         .accessibilityElement(children: .combine)

@@ -156,7 +156,7 @@ struct ExpenseRow: View {
                         .fill(categoryColor.opacity(0.18))
                         .frame(width: iconDiscSize, height: iconDiscSize)
                     Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
-                        .font(.subheadline.weight(.medium))
+                        .font(.tula(.subheadline).weight(.medium))
                         .foregroundStyle(categoryColor)
                 }
                 .accessibilityHidden(true)
@@ -164,13 +164,13 @@ struct ExpenseRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     chipLayout {
                         Text(primaryLabel)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.tula(.subheadline).weight(.semibold))
                             .lineLimit(isAccessibilitySize ? 2 : 1)
                         statusChips
                     }
                     if !subtitleParts.isEmpty {
                         Text(subtitleParts.joined(separator: " · "))
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                             .lineLimit(isAccessibilitySize ? 3 : 1)
                     }
@@ -183,21 +183,21 @@ struct ExpenseRow: View {
 
             VStack(alignment: isAccessibilitySize ? .leading : .trailing, spacing: 2) {
                 Text(Currency.format(expense.amount, code: currencyCode))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                 if let tax = expense.tax, tax > 0 {
                     Text("+\(Currency.format(tax, code: currencyCode)) tax")
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2).weight(.medium))
                         .foregroundStyle(.secondary)
                 }
                 if let discount = expense.discount, discount > 0 {
                     Text("-\(Currency.format(discount, code: currencyCode)) off")
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2).weight(.medium))
                         .foregroundStyle(.secondary)
                 }
                 Text(relativeDateString(for: expense.date))
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: isAccessibilitySize ? .infinity : nil, alignment: .leading)
@@ -241,13 +241,13 @@ struct ExpenseRow: View {
         // are filtered out of lists otherwise.
         if PrivacySession.shared.isPrivate(expense) {
             Image(systemName: "lock.fill")
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Private")
         }
         if let emi = expense.emiLabel {
             Text(emi)
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .background(Color.tulaBrandFallback.opacity(0.15))
@@ -257,28 +257,28 @@ struct ExpenseRow: View {
                 .accessibilityLabel(emi)
         } else if expense.recurringRule != nil {
             Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Recurring")
         }
         if expense.source == .smartParsed {
             Image(systemName: SFSymbols.appleIntelligence)
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityLabel("Parsed by Apple Intelligence")
         }
         if expense.receiptImageData != nil {
             Image(systemName: "paperclip")
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Receipt attached")
         }
         if hasItemsBreakdown {
             HStack(spacing: 3) {
                 Image(systemName: "list.bullet.rectangle.portrait.fill")
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                 Text("\(displayItems.count)")
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .monospacedDigit()
             }
             .padding(.horizontal, 6)
@@ -303,7 +303,7 @@ struct ExpenseRow: View {
         }
         if needsReview {
             Text("Review")
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
                 .background(Color.orange.opacity(0.18))
@@ -408,7 +408,7 @@ struct ExpenseContextPreview: View {
                         .fill(categoryColor.opacity(0.20))
                         .frame(width: iconDiscSize, height: iconDiscSize)
                     Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
-                        .font(.title2.weight(.medium))
+                        .font(.tula(.title2).weight(.medium))
                         .foregroundStyle(categoryColor)
                 }
                 .accessibilityHidden(true)
@@ -419,44 +419,44 @@ struct ExpenseContextPreview: View {
                     // Fallback chain: merchant → item → category.
                     if let merchant = expense.merchant, !merchant.isEmpty {
                         Text(merchant)
-                            .font(.headline)
+                            .font(.tula(.headline))
                         if let note = expense.note, !note.isEmpty,
                            note.lowercased() != merchant.lowercased() {
                             Text(note)
-                                .font(.subheadline)
+                                .font(.tula(.subheadline))
                                 .foregroundStyle(.secondary)
                         } else if let category = expense.category {
                             Text(category.name)
-                                .font(.subheadline)
+                                .font(.tula(.subheadline))
                                 .foregroundStyle(.secondary)
                         }
                     } else if let note = expense.note, !note.isEmpty {
                         Text(note)
-                            .font(.headline)
+                            .font(.tula(.headline))
                         if let category = expense.category {
                             Text(category.name)
-                                .font(.subheadline)
+                                .font(.tula(.subheadline))
                                 .foregroundStyle(.secondary)
                         }
                     } else if !expense.items.isEmpty {
                         Text(expense.items.map { $0.name.capitalized }.joined(separator: ", "))
-                            .font(.headline)
+                            .font(.tula(.headline))
                             .lineLimit(2)
                         if let category = expense.category {
                             Text(category.name)
-                                .font(.subheadline)
+                                .font(.tula(.subheadline))
                                 .foregroundStyle(.secondary)
                         }
                     } else {
                         Text(expense.category?.name ?? "Uncategorized")
-                            .font(.headline)
+                            .font(.tula(.headline))
                     }
                 }
                 Spacer()
             }
 
             Text(Currency.format(expense.amount, code: currencyCode))
-                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                .font(.tulaSystem(.largeTitle, design: .rounded, weight: .bold))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -465,10 +465,10 @@ struct ExpenseContextPreview: View {
                 if let account = expense.account {
                     HStack(spacing: 4) {
                         Image(systemName: account.iconKey)
-                            .font(.caption2)
+                            .font(.tula(.caption2))
                             .accessibilityHidden(true)
                         Text(account.name)
-                            .font(.caption)
+                            .font(.tula(.caption))
                     }
                     .padding(.horizontal, Spacing.sm)
                     .padding(.vertical, 4)
@@ -476,7 +476,7 @@ struct ExpenseContextPreview: View {
                 }
                 Spacer()
                 Text(expense.date.formatted(.dateTime.day().month(.wide).hour().minute()))
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
 
@@ -495,11 +495,11 @@ struct ExpenseContextPreview: View {
                raw.lowercased() != expense.merchant?.lowercased() {
                 HStack(spacing: 4) {
                     Image(systemName: "quote.opening")
-                        .font(.caption2)
+                        .font(.tula(.caption2))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(raw)
-                        .font(.caption2)
+                        .font(.tula(.caption2))
                         .foregroundStyle(.secondary)
                         .italic()
                         .lineLimit(2)

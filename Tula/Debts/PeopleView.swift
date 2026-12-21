@@ -122,7 +122,7 @@ struct PeopleView: View {
                     }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                 }
                 .accessibilityLabel("Add")
             }
@@ -148,10 +148,10 @@ struct PeopleView: View {
     private func totalTile(_ title: String, amount: Double, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(.tula(.caption).weight(.medium))
                 .foregroundStyle(.secondary)
             Text(Currency.format(amount, code: currencyCode))
-                .font(.title3.weight(.bold))
+                .font(.tula(.title3).weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(amount < DebtMath.epsilon ? Color.secondary : color)
                 .lineLimit(1)
@@ -172,10 +172,10 @@ struct PeopleView: View {
                 PersonAvatar(name: person.name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(person.name)
-                        .font(.body.weight(.medium))
+                        .font(.tula(.body).weight(.medium))
                         .lineLimit(1)
                     Text(summary(person))
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -204,7 +204,7 @@ struct PeopleView: View {
         let net = person.owedToYou - person.youOwe
         if !person.isSettled {
             Text((net >= 0 ? "+" : "−") + Currency.format(abs(net), code: currencyCode))
-                .font(.body.weight(.semibold))
+                .font(.tula(.body).weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(net >= 0 ? Color.green : Color.orange)
         }
@@ -216,9 +216,9 @@ struct PeopleView: View {
                 .font(.system(size: 48, weight: .light))
                 .foregroundStyle(.secondary)
             Text("Nothing lent or borrowed")
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
             Text("Money you lend still belongs to you, so Tula keeps it out of your spending. Balances stay right, and you'll see who owes what.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if !unlocked {
@@ -228,7 +228,7 @@ struct PeopleView: View {
                 startNew(.lent)
             } label: {
                 Text(unlocked ? "Record money lent" : "See Plus")
-                    .font(.body.weight(.semibold))
+                    .font(.tula(.body).weight(.semibold))
                     .padding(.horizontal, Spacing.lg)
             }
             .buttonStyle(.borderedProminent)
@@ -258,7 +258,7 @@ struct PersonAvatar: View {
 
     var body: some View {
         Text(initials.isEmpty ? "?" : initials)
-            .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+            .font(.tulaSystem(size: size * 0.38, weight: .semibold, design: .rounded))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
             .background(tint.opacity(0.16), in: Circle())
@@ -285,13 +285,13 @@ struct PeopleSummaryRow: View {
             } label: {
                 HStack(spacing: Spacing.md) {
                     Image(systemName: "person.2.fill")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
                         .background(Color.secondary.opacity(0.12), in: Circle())
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Lend & Borrow")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.tula(.subheadline).weight(.semibold))
                             .foregroundStyle(.primary)
                         HStack(spacing: Spacing.xs) {
                             if owedToYou >= DebtMath.epsilon {
@@ -306,13 +306,13 @@ struct PeopleSummaryRow: View {
                                     .foregroundStyle(.orange)
                             }
                         }
-                        .font(.caption.weight(.medium))
+                        .font(.tula(.caption).weight(.medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: Spacing.sm)
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.tula(.caption).weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .padding(Spacing.md)

@@ -275,7 +275,7 @@ struct SectionHeader<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .textCase(.uppercase)
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption).weight(.semibold))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
@@ -314,9 +314,9 @@ struct SeeAllLink: View {
         } label: {
             HStack(spacing: 2) {
                 Text("See all")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
+                    .font(.tula(.caption2).weight(.bold))
                     .accessibilityHidden(true)
             }
             .foregroundStyle(.tint)
@@ -366,7 +366,7 @@ struct HeroAmountText: View {
 
     var body: some View {
         Text(Currency.format(amount, code: currencyCode))
-            .font(.system(size: size, weight: .bold, design: .rounded))
+            .font(.tulaSystem(size: size, weight: .bold, design: .rounded))
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             // value-bound transition so SwiftUI can interpolate digits

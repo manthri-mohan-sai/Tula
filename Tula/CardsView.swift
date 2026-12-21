@@ -326,7 +326,7 @@ struct CardsView: View {
                     showingPeople = true
                 } label: {
                     Image(systemName: "person.2")
-                        .font(.body.weight(.medium))
+                        .font(.tula(.body).weight(.medium))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Lend and borrow")
@@ -337,7 +337,7 @@ struct CardsView: View {
                     showingTransfer = true
                 } label: {
                     Image(systemName: "arrow.left.arrow.right")
-                        .font(.body.weight(.medium))
+                        .font(.tula(.body).weight(.medium))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Transfer")
@@ -348,7 +348,7 @@ struct CardsView: View {
                     isAddingAccount = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                 }
                 .tint(.primary)
                 .accessibilityLabel("Add account")
@@ -508,7 +508,7 @@ struct CardsView: View {
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             Text(account.name)
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
@@ -540,7 +540,7 @@ struct CardsView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
+                .font(.tula(.body).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
@@ -566,10 +566,10 @@ struct CardsView: View {
     private func statColumn(_ title: String, amount: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
             Text(Currency.format(amount, code: currencyCode))
-                .font(.body.weight(.semibold))
+                .font(.tula(.body).weight(.semibold))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -649,11 +649,11 @@ struct CardsView: View {
         } label: {
             HStack {
                 Text("See all transactions")
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(Color.tulaBrandFallback)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
@@ -668,13 +668,13 @@ struct CardsView: View {
     private func emptyCardActivity(for account: Account) -> some View {
         HStack(spacing: Spacing.md) {
             Image(systemName: "tray")
-                .font(.title3)
+                .font(.tula(.title3))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text("No activity yet")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Text("Expenses logged to \(account.name) will appear here.")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -729,14 +729,14 @@ struct CardsView: View {
                     .fill(Color.tulaBrandFallback.opacity(0.10))
                     .frame(width: 64, height: 64)
                 Image(systemName: "creditcard")
-                    .font(.title)
+                    .font(.tula(.title))
                     .foregroundStyle(Color.tulaBrandFallback)
             }
             VStack(spacing: Spacing.xs) {
                 Text("No accounts yet")
-                    .font(.headline.weight(.semibold))
+                    .font(.tula(.headline).weight(.semibold))
                 Text("Add an account to see it here — bank, cash, credit card, or anything you spend from.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -748,7 +748,7 @@ struct CardsView: View {
                 isAddingAccount = true
             } label: {
                 Label("Add Account", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .padding(.horizontal, Spacing.sm)
                     .padding(.vertical, Spacing.xs)
             }

@@ -124,7 +124,7 @@ struct MonthlyRecapView: View {
     private var header: some View {
         HStack {
             Text(ReportFormat.monthName(report.month).uppercased())
-                .font(.caption.weight(.bold))
+                .font(.tula(.caption).weight(.bold))
                 .tracking(1.5)
                 .foregroundStyle(RecapStyle.amber)
             Spacer()
@@ -132,7 +132,7 @@ struct MonthlyRecapView: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
+                    .font(.tula(.body).weight(.semibold))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -215,7 +215,7 @@ private struct RecapHeadline: View {
 
     var body: some View {
         Text(text)
-            .font(.largeTitle.weight(.bold))
+            .font(.tula(.largeTitle))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
@@ -227,7 +227,7 @@ private struct RecapEyebrow: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.caption.weight(.bold))
+            .font(.tula(.caption).weight(.bold))
             .tracking(1.2)
             .foregroundStyle(color)
     }
@@ -236,7 +236,7 @@ private struct RecapEyebrow: View {
 private struct RecapHint: View {
     var body: some View {
         Text("Tap to continue")
-            .font(.footnote)
+            .font(.tula(.footnote))
             .foregroundStyle(RecapStyle.soft)
             .frame(maxWidth: .infinity)
             .padding(.top, Spacing.lg)
@@ -275,7 +275,7 @@ private struct RecapBarView: View {
     private func row(_ value: Int, _ label: String, _ color: Color, emphasised: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.footnote.weight(emphasised ? .semibold : .regular))
+                .font(.tula(.footnote).weight(emphasised ? .semibold : .regular))
                 .foregroundStyle(emphasised ? RecapStyle.cream : RecapStyle.soft)
             GeometryReader { proxy in
                 Capsule()
@@ -314,7 +314,7 @@ private struct RecapBarView: View {
                 Spacer()
                 Text(bar.currentLabel).fontWeight(.semibold)
             }
-            .font(.footnote)
+            .font(.tula(.footnote))
         }
     }
 }
@@ -344,7 +344,7 @@ private struct RecapVerdictPage: View {
             RecapHeadline(ReportFormat.text(report.verdict?.headline ?? report.homeTitle, currency: report.currency))
             if let sub = report.verdict?.sub {
                 Text(sub)
-                    .font(.body.weight(.semibold))
+                    .font(.tula(.body).weight(.semibold))
                     .foregroundStyle(toneColor)
                     .padding(.top, Spacing.md)
                     .recapReveal(delay: 0.5)
@@ -373,11 +373,11 @@ private struct RecapVerdictPage: View {
         } else {
             VStack(alignment: .leading, spacing: 2) {
                 Text(money(report.total))
-                    .font(.system(size: 56, weight: .bold, design: .rounded))
+                    .font(.tulaSystem(size: 56, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                 Text("spent in \(ReportFormat.shortMonthName(report.month))")
-                    .font(.body)
+                    .font(.tula(.body))
                     .foregroundStyle(RecapStyle.soft)
             }
             .recapReveal(.pop)
@@ -390,9 +390,9 @@ private struct RecapVerdictPage: View {
             let height = max(88, proxy.size.height * CGFloat(amount) / CGFloat(max(top, 1)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(label)
-                    .font(.footnote.weight(.semibold))
+                    .font(.tula(.footnote).weight(.semibold))
                 Text(money(amount))
-                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .font(.tulaSystem(.title2, design: .rounded, weight: .bold))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -454,7 +454,7 @@ private struct RecapCategoriesPage: View {
             RecapHeadline("Where it went")
             if let summary {
                 Text(summary)
-                    .font(.body)
+                    .font(.tula(.body))
                     .foregroundStyle(RecapStyle.soft)
                     .padding(.top, Spacing.sm)
             }
@@ -508,18 +508,18 @@ private struct RecapCategoriesPage: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(amount)
-                .font(.system(large ? Font.TextStyle.title : .headline, design: .rounded, weight: .bold))
+                .font(.tulaSystem(large ? Font.TextStyle.title : .headline, design: .rounded, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Spacer(minLength: 0)
             HStack(spacing: 6) {
                 Text(verbatim: large ? "\(share)% of spending" : "\(share)%")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if showsChange, change != 0, let raw = block.changePct {
                     Text(verbatim: "\(raw < 0 ? "↓" : "↑") \(change)%")
-                        .font(.caption2.weight(.bold))
+                        .font(.tula(.caption2).weight(.bold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .overlay(Capsule().strokeBorder(text, lineWidth: 1.5))
@@ -628,7 +628,7 @@ private struct RecapWinsPage: View {
                     .padding(.top, Spacing.md)
             } else {
                 Text(ReportFormat.text(hero.detail, currency: report.currency))
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(RecapStyle.soft)
             }
         }
@@ -640,7 +640,7 @@ private struct RecapWinsPage: View {
 
     private func heroFigure(_ hero: RecapHighlight) -> some View {
         Text(ReportFormat.text(hero.figure, currency: report.currency))
-            .font(.system(size: 56, weight: .bold, design: .rounded))
+            .font(.tulaSystem(size: 56, weight: .bold, design: .rounded))
             .foregroundStyle(RecapStyle.green)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
@@ -648,19 +648,19 @@ private struct RecapWinsPage: View {
 
     private func heroCaption(_ hero: RecapHighlight) -> some View {
         Text(hero.caption)
-            .font(.title3.weight(.bold))
+            .font(.tula(.title3).weight(.bold))
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tileView(_ tile: Tile, delay: Double) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(ReportFormat.text(tile.figure, currency: report.currency))
-                .font(.system(.title, design: .rounded, weight: .bold))
+                .font(.tulaSystem(.title, design: .rounded, weight: .bold))
                 .foregroundStyle(RecapStyle.green)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(tile.label)
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
             if let pips = tile.pips {
                 HStack(spacing: 4) {
                     ForEach(0..<pips.total, id: \.self) { position in
@@ -684,9 +684,9 @@ private struct RecapWinsPage: View {
     private func textRow(_ title: String, _ detail: String, delay: Double) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
             Text(detail)
-                .font(.footnote)
+                .font(.tula(.footnote))
                 .foregroundStyle(RecapStyle.soft)
         }
         .padding(.horizontal, Spacing.lg)
@@ -700,14 +700,14 @@ private struct RecapWinsPage: View {
         HStack(spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Set aside")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Text("Not counted as spending")
-                    .font(.footnote)
+                    .font(.tula(.footnote))
                     .foregroundStyle(RecapStyle.soft)
             }
             Spacer(minLength: 0)
             Text(ReportFormat.money(setAside.total, currency: report.currency))
-                .font(.system(.title3, design: .rounded, weight: .bold))
+                .font(.tulaSystem(.title3, design: .rounded, weight: .bold))
                 .foregroundStyle(RecapStyle.green)
         }
         .padding(.horizontal, Spacing.lg)
@@ -733,33 +733,33 @@ private struct RecapWatchPage: View {
             Spacer(minLength: Spacing.xxl)
             if let top {
                 Text(ReportFormat.text(top.figure, currency: report.currency))
-                    .font(.system(size: 64, weight: .bold, design: .rounded))
+                    .font(.tulaSystem(size: 64, weight: .bold, design: .rounded))
                     .foregroundStyle(RecapStyle.orange)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .recapReveal(.pop)
                 Text(top.caption)
-                    .font(.body)
+                    .font(.tula(.body))
                     .foregroundStyle(RecapStyle.soft)
                 if let bar = top.bar {
                     RecapBarView(bar: bar, tint: RecapStyle.orange)
                         .padding(.top, Spacing.xxl)
                 } else {
                     Text(ReportFormat.text(top.detail, currency: report.currency))
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .padding(.top, Spacing.md)
                 }
             } else if let first = items.first {
                 Text(ReportFormat.text(first.detail, currency: report.currency))
-                    .font(.body)
+                    .font(.tula(.body))
                     .foregroundStyle(RecapStyle.soft)
             }
             ForEach(Array(items.dropFirst().prefix(2).enumerated()), id: \.offset) { index, item in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(ReportFormat.text(item.title, currency: report.currency))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                     Text(ReportFormat.text(item.detail, currency: report.currency))
-                        .font(.footnote)
+                        .font(.tula(.footnote))
                         .foregroundStyle(RecapStyle.soft)
                 }
                 .padding(.horizontal, Spacing.lg)
@@ -800,7 +800,7 @@ private struct RecapNextStepPage: View {
                         onSetBudget(step)
                     } label: {
                         Text(title)
-                            .font(.headline)
+                            .font(.tula(.headline))
                             .foregroundStyle(RecapStyle.ink)
                             .frame(maxWidth: .infinity, minHeight: 54)
                             .background(RecapStyle.amber, in: Capsule())
@@ -813,7 +813,7 @@ private struct RecapNextStepPage: View {
                 onFullReport()
             } label: {
                 Text("See the full report")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .contentShape(Rectangle())
             }

@@ -140,7 +140,7 @@ struct SettingsView: View {
                                 .fill(Color.tulaBrandFallback)
                                 .frame(width: 28, height: 28)
                             Image(systemName: "paintpalette.fill")
-                                .font(.subheadline.weight(.medium))
+                                .font(.tula(.subheadline).weight(.medium))
                                 .foregroundStyle(.white)
                         }
                         Text("Theme")
@@ -148,10 +148,10 @@ struct SettingsView: View {
                     }
                     Spacer()
                     Text(currentThemeName)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .contentShape(Rectangle())
@@ -210,7 +210,7 @@ struct SettingsView: View {
                     settingsLabel("Notifications", icon: "bell.badge.fill", color: .red)
                     Spacer()
                     Text(notificationSummary)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -266,10 +266,10 @@ struct SettingsView: View {
                     settingsLabel("Siri & Shortcuts", icon: "mic.fill", color: .indigo)
                     Spacer()
                     Text("iOS Settings")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.tula(.caption).weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .contentShape(Rectangle())
@@ -357,7 +357,7 @@ struct SettingsView: View {
                     settingsLabel("Privacy & App Lock", icon: "hand.raised.fill", color: .blue)
                     Spacer()
                     Text(privacySummary)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -376,7 +376,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.tula(.caption).weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -414,7 +414,7 @@ struct SettingsView: View {
                     settingsLabel("Plan", icon: "crown.fill", color: Color.tulaBrandFallback)
                     Spacer()
                     Text(planSummary)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -426,7 +426,7 @@ struct SettingsView: View {
                     Spacer()
                     if let tulaID = AppServices.shared.tulaID {
                         Text(tulaID)
-                            .font(.subheadline.monospaced())
+                            .font(.tula(.subheadline).monospaced())
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -487,7 +487,7 @@ struct SettingsView: View {
                 // user has visually "arrived," the brand line
                 // deserves to be legible, not whispered.
                 Text("तुला · Balance your spend")
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(.secondary)
                 Spacer()
             }
@@ -524,12 +524,12 @@ struct SettingsView: View {
                 Spacer()
                 if let trailing {
                     Text(trailing)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
@@ -544,7 +544,7 @@ struct SettingsView: View {
                     .fill(color)
                     .frame(width: 28, height: 28)
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.white)
             }
             Text(title)
@@ -572,13 +572,13 @@ struct CurrencyPickerView: View {
                         } label: {
                             HStack {
                                 Text(Currency.symbol(for: code))
-                                    .font(.title3.weight(.medium))
+                                    .font(.tula(.title3).weight(.medium))
                                     .frame(width: 36, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Currency.longName(for: code))
                                         .foregroundStyle(.primary)
                                     Text(code)
-                                        .font(.caption)
+                                        .font(.tula(.caption))
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -653,7 +653,7 @@ struct ThemePickerView: View {
                                         .overlay(alignment: .bottomTrailing) {
                                             if !access(preset).isGranted && preset.id != selectedID {
                                                 Image(systemName: "lock.fill")
-                                                    .font(.caption2.weight(.bold))
+                                                    .font(.tula(.caption2).weight(.bold))
                                                     .foregroundStyle(.white)
                                                     .padding(4)
                                                     .background(Circle().fill(.black.opacity(0.55)))
@@ -661,7 +661,7 @@ struct ThemePickerView: View {
                                             }
                                         }
                                     Text(preset.name)
-                                        .font(.caption.weight(.medium))
+                                        .font(.tula(.caption).weight(.medium))
                                         .foregroundStyle(preset.id == selectedID ? .primary : .secondary)
                                 }
                             }
@@ -676,7 +676,7 @@ struct ThemePickerView: View {
                 Section {
                     HStack {
                         Text("Preview")
-                            .font(.subheadline.weight(.medium))
+                            .font(.tula(.subheadline).weight(.medium))
                             .foregroundStyle(.secondary)
                         Spacer()
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -754,13 +754,13 @@ struct GeminiAPIKeyTutorialView: View {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
                         HStack(spacing: Spacing.sm) {
                             Image(systemName: "sparkle")
-                                .font(.title2.weight(.semibold))
+                                .font(.tula(.title2).weight(.semibold))
                                 .foregroundStyle(.blue)
                             Text("Get Your Free API Key")
-                                .font(.title2.weight(.bold))
+                                .font(.tula(.title2).weight(.bold))
                         }
                         Text("Gemini offers a generous free tier. Follow these steps to get your API key in under a minute.")
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, Spacing.xl)
@@ -777,7 +777,7 @@ struct GeminiAPIKeyTutorialView: View {
                                             .fill(Color.blue.opacity(0.15))
                                             .frame(width: 36, height: 36)
                                         Text("\(index + 1)")
-                                            .font(.subheadline.weight(.bold))
+                                            .font(.tula(.subheadline).weight(.bold))
                                             .foregroundStyle(.blue)
                                     }
                                     if index < steps.count - 1 {
@@ -792,14 +792,14 @@ struct GeminiAPIKeyTutorialView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Image(systemName: step.icon)
-                                            .font(.subheadline.weight(.medium))
+                                            .font(.tula(.subheadline).weight(.medium))
                                             .foregroundStyle(.blue)
                                             .frame(width: 18)
                                         Text(step.title)
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(.tula(.subheadline).weight(.semibold))
                                     }
                                     Text(step.detail)
-                                        .font(.caption)
+                                        .font(.tula(.caption))
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
@@ -817,9 +817,9 @@ struct GeminiAPIKeyTutorialView: View {
                     } label: {
                         HStack(spacing: Spacing.sm) {
                             Image(systemName: "arrow.up.right.square.fill")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.tula(.subheadline).weight(.semibold))
                             Text("Open Google AI Studio")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.tula(.subheadline).weight(.semibold))
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -831,7 +831,7 @@ struct GeminiAPIKeyTutorialView: View {
 
                     // Footnote
                     Text("The free tier includes 1,500 requests/day — more than enough for personal expense tracking. Your key is stored only on your device.")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, Spacing.xl)
                         .padding(.bottom, Spacing.xl)

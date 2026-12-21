@@ -190,12 +190,12 @@ struct DaySummaryView: View {
     private var header: some View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.format(total, code: currencyCode))
-                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text(String(inflecting: "^[\(dayExpenses.count) expense](inflect: true)"))
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
             if let usual = usualDay, usual > 0, total > 0 {
                 comparison(total: total, usual: usual)
@@ -222,7 +222,7 @@ struct DaySummaryView: View {
             color = .green
         }
         return Text(text)
-            .font(.caption.weight(.semibold))
+            .font(.tula(.caption).weight(.semibold))
             .foregroundStyle(color)
             .padding(.horizontal, Spacing.md)
             .padding(.vertical, 6)
@@ -247,11 +247,11 @@ struct DaySummaryView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(name, systemImage: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.primary)
                 Spacer()
                 Text(Currency.format(amount, code: currencyCode))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
             }
             GeometryReader { proxy in
@@ -269,13 +269,13 @@ struct DaySummaryView: View {
         Section {
             VStack(spacing: Spacing.sm) {
                 Image(systemName: markedNoSpend ? "checkmark.circle.fill" : "moon.zzz.fill")
-                    .font(.largeTitle)
+                    .font(.tula(.largeTitle))
                     .foregroundStyle(markedNoSpend ? Color.green : Color.secondary)
                 Text(markedNoSpend ? "Marked as a no-spend day" : "Nothing logged")
-                    .font(.headline)
+                    .font(.tula(.headline))
                 if !markedNoSpend {
                     Text("Spent something? Add it below. If not, mark the day so reminders leave it alone.")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }

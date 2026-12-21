@@ -32,10 +32,10 @@ struct OCRDebugView: View {
                     PhotosPicker(selection: $selectedItem, matching: .images) {
                         VStack(spacing: 12) {
                             Image(systemName: "doc.text.viewfinder")
-                                .font(.largeTitle)
+                                .font(.tula(.largeTitle))
                                 .foregroundStyle(.secondary)
                             Text("Pick a Receipt Image")
-                                .font(.headline)
+                                .font(.tula(.headline))
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 180)
@@ -55,9 +55,9 @@ struct OCRDebugView: View {
                         if let docType = documentType {
                             HStack {
                                 Text("Type:")
-                                    .font(.caption.bold())
+                                    .font(.tula(.caption).bold())
                                 Text(docType.rawValue)
-                                    .font(.caption)
+                                    .font(.tula(.caption))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 2)
                                     .background(.blue.opacity(0.15), in: Capsule())
@@ -65,7 +65,7 @@ struct OCRDebugView: View {
                         }
 
                         Text("OCR Text → FM")
-                            .font(.caption.bold())
+                            .font(.tula(.caption).bold())
                             .foregroundStyle(.secondary)
 
                         ScrollView {
@@ -88,7 +88,7 @@ struct OCRDebugView: View {
                         savePDF()
                     } label: {
                         Label("Log", systemImage: "square.and.arrow.down")
-                            .font(.headline)
+                            .font(.tula(.headline))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                     }

@@ -47,19 +47,19 @@ struct UpdateBalanceView: View {
                 VStack(spacing: Spacing.xl) {
                     VStack(spacing: Spacing.xs) {
                         Text("Tula shows")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.tula(.caption)).foregroundStyle(.secondary)
                         Text(Currency.format(account.displayAmount, code: currencyCode))
-                            .font(.title3.weight(.semibold))
+                            .font(.tula(.title3).weight(.semibold))
                             .monospacedDigit()
                         Text(account.displayLabel)
-                            .font(.caption2)
+                            .font(.tula(.caption2))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.top, Spacing.lg)
 
                     VStack(spacing: Spacing.sm) {
                         Text(prompt)
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                         FormattedAmountField(
@@ -76,17 +76,17 @@ struct UpdateBalanceView: View {
                     if abs(difference) >= 0.01 {
                         HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                             Image(systemName: difference > 0 ? "arrow.up.right" : "arrow.down.right")
-                                .font(.caption2.weight(.bold))
+                                .font(.tula(.caption2).weight(.bold))
                                 .foregroundStyle(difference > 0 ? .orange : .green)
                                 .accessibilityHidden(true)
                             Text("This sets it to \(balanceDescription(targetValue)) — \(difference > 0 ? "up" : "down") by \(Currency.format(abs(difference), code: currencyCode)).")
-                                .font(.caption)
+                                .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                         }
                     } else {
                         Text("Already matches — nothing to adjust.")
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                 }

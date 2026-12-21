@@ -42,12 +42,12 @@ struct ReceiptScanReviewView: View {
             Button("Retake", action: onRetake)
             Spacer()
             Text("Receipt")
-                .font(.headline)
+                .font(.tula(.headline))
             Spacer()
             // Balances "Retake" so the title stays centred.
             Text("Retake").hidden()
         }
-        .font(.body.weight(.medium))
+        .font(.tula(.body).weight(.medium))
     }
 
     @ViewBuilder
@@ -75,7 +75,7 @@ struct ReceiptScanReviewView: View {
                     onUpdate(nil, filter)
                 } label: {
                     Text(filter.title)
-                        .font(.footnote.weight(.semibold))
+                        .font(.tula(.footnote).weight(.semibold))
                         .padding(.horizontal, Spacing.md)
                         .padding(.vertical, Spacing.sm)
                         .foregroundStyle(isSelected ? Color.onBrand : .white)
@@ -111,7 +111,7 @@ struct ReceiptScanReviewView: View {
     private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.body.weight(.semibold))
+                .font(.tula(.body).weight(.semibold))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: Layout.buttonHeight)
                 .foregroundStyle(Color.onBrand)
@@ -123,7 +123,7 @@ struct ReceiptScanReviewView: View {
     private func secondaryButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: Layout.buttonHeight)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.medium))

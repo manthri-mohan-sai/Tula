@@ -181,9 +181,9 @@ struct CatchUpSheet: View {
         VStack(spacing: Spacing.md) {
             TulaBalanceView(tilt: 0, breathing: true)
             Text("All caught up")
-                .font(.headline)
+                .font(.tula(.headline))
             Text("Every missed day is accounted for.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
@@ -221,7 +221,7 @@ struct CatchUpSheet: View {
                         : "Confirm all \(pendingRecurring.count)",
                     systemImage: "checkmark.circle.fill"
                 )
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Spacing.md)
             }
@@ -230,7 +230,7 @@ struct CatchUpSheet: View {
 
             if hasMissingRecurringAmount {
                 Text("Enter an amount for each payment to confirm.")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
         }
@@ -243,16 +243,16 @@ struct CatchUpSheet: View {
                     .fill(Color.accentColor.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: occurrence.isBill ? "doc.text.fill" : "repeat")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .foregroundStyle(Color.accentColor)
             }
 
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(occurrence.ruleName)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .lineLimit(1)
                 Text(occurrence.dueDate, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated))
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
 
@@ -274,7 +274,7 @@ struct CatchUpSheet: View {
                 .fixedSize()
                 .focused($focusedRecurringID, equals: occurrence.id)
             }
-            .font(.subheadline.weight(.semibold))
+            .font(.tula(.subheadline).weight(.semibold))
             .padding(.horizontal, Spacing.md)
             .padding(.vertical, Spacing.sm)
             .background(
@@ -292,7 +292,7 @@ struct CatchUpSheet: View {
                 resolvedRecurring.insert(occurrence.id)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
+                    .font(.tula(.caption2).weight(.bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -346,9 +346,9 @@ struct CatchUpSheet: View {
         } label: {
             VStack(spacing: Spacing.xs) {
                 Text(day.date, format: .dateTime.weekday(.abbreviated))
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                 Text(day.date, format: .dateTime.day())
-                    .font(.subheadline.weight(.bold))
+                    .font(.tula(.subheadline).weight(.bold))
                     .monospacedDigit()
                 chipIndicator(resolved: resolved, stagedCount: stagedCount)
             }
@@ -389,14 +389,14 @@ struct CatchUpSheet: View {
     private func chipIndicator(resolved: Bool, stagedCount: Int) -> some View {
         if stagedCount > 0 {
             Text("\(stagedCount)")
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
                 .foregroundStyle(Color.accentColor)
         } else if resolved {
             // Secondary rather than system green: a 2.2:1 green glyph fails
             // the 3:1 UI-component floor, and the chip's "Done" value
             // already carries the meaning for VoiceOver.
             Image(systemName: "checkmark")
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
                 .foregroundStyle(.secondary)
         } else {
             Circle()
@@ -425,7 +425,7 @@ struct CatchUpSheet: View {
 
                 Button(action: stagePreview) {
                     Image(systemName: "plus.circle.fill")
-                        .font(.title2)
+                        .font(.tula(.title2))
                         .foregroundStyle(
                             validPreviewDrafts.isEmpty ? Color.secondary : Color.accentColor
                         )
@@ -447,7 +447,7 @@ struct CatchUpSheet: View {
                 closeDayAsNoSpend(day)
             } label: {
                 Label("Nothing spent this day", systemImage: "moon.zzz")
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(Color.accentColor)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -468,18 +468,18 @@ struct CatchUpSheet: View {
     private func previewRow(_ draft: ExpenseDraft) -> some View {
         HStack(spacing: Spacing.sm) {
             Text(Currency.format(draft.amount, code: currencyCode))
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .monospacedDigit()
             if let merchant = draft.merchant {
                 Text(merchant)
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if let category = draft.category {
                 Image(systemName: category.iconKey)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(Color(hex: category.colorHex))
             }
         }
@@ -510,11 +510,11 @@ struct CatchUpSheet: View {
 
             HStack {
                 Text("^[\(staged.count) expense](inflect: true)")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text(Currency.format(stagedTotal, code: currencyCode))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
             }
         }
@@ -528,11 +528,11 @@ struct CatchUpSheet: View {
         } label: {
             HStack {
                 Text("^[\(state.truncatedOlderDays) older day](inflect: true)")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                 Spacer()
                 Text("Dismiss")
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(Color.accentColor)
             }
             .padding(.horizontal, Spacing.lg)

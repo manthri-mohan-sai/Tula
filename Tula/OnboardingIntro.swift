@@ -14,13 +14,13 @@ struct OnboardingIntro: View {
         VStack(spacing: 0) {
             HStack {
                 Text("तुला")
-                    .font(.system(.title3, design: .serif, weight: .bold))
+                    .font(.tulaSystem(.title3, design: .serif, weight: .bold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .accessibilityLabel("Tula")
                 Spacer()
                 if scene < Self.sceneCount - 1 {
                     Button("Skip") { go(to: Self.sceneCount - 1) }
-                        .font(.subheadline.weight(.medium))
+                        .font(.tula(.subheadline).weight(.medium))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -53,7 +53,7 @@ struct OnboardingIntro: View {
                     if scene == Self.sceneCount - 1 { onStart() } else { go(to: scene + 1) }
                 }
                 Text(termsLine)
-                    .font(.footnote)
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
                     .tint(Color.tulaBrandFallback)
                     .multilineTextAlignment(.center)
@@ -103,7 +103,7 @@ private struct IntroScene: View {
             Spacer(minLength: Spacing.md)
             AccentHeadline(text: title)
             Text(lead)
-                .font(.body)
+                .font(.tula(.body))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Spacing.lg)
@@ -185,7 +185,7 @@ struct Coin: View {
             Circle().fill(LinearGradient(colors: [Color(hex: "#F5B544"), Color(hex: "#D97706")], startPoint: .top, endPoint: .bottom))
             Circle().strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
             Text(Currency.symbol(for: UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"))
-                .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                .font(.tulaSystem(size: size * 0.5, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
         }
         .frame(width: size, height: size)
@@ -254,12 +254,12 @@ private struct CaptureTrio: View {
                             Image(systemName: row.icon).foregroundStyle(Color.tulaBrandFallback)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.input).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            Text("\(row.merchant) · \(row.category)").font(.subheadline.weight(.semibold))
+                            Text(row.input).font(.tula(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                            Text("\(row.merchant) · \(row.category)").font(.tula(.subheadline).weight(.semibold))
                         }
                         Spacer()
                         Text(Currency.format(Double(row.amount), code: UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"))
-                            .font(.subheadline.weight(.bold)).monospacedDigit()
+                            .font(.tula(.subheadline).weight(.bold)).monospacedDigit()
                     }
                     .padding(Spacing.md)
                     .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -322,8 +322,8 @@ private struct PrivateVault: View {
 
     private func badge(_ icon: String, _ text: String) -> some View {
         VStack(spacing: 6) {
-            Image(systemName: icon).font(.title3).foregroundStyle(Color.tulaBrandFallback)
-            Text(text).font(.caption2.weight(.semibold)).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Image(systemName: icon).font(.tula(.title3)).foregroundStyle(Color.tulaBrandFallback)
+            Text(text).font(.tula(.caption2).weight(.semibold)).multilineTextAlignment(.center).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }

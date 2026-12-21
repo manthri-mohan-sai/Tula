@@ -24,9 +24,9 @@ struct CloudBackupIntroView: View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2, content: {
                     Text("Your backups, your key")
-                        .font(.title.bold())
+                        .font(.tula(.title))
                     Text("Cloud backup locks your data with a passphrase only you know.")
-                        .font(.title3)
+                        .font(.tula(.title3))
                         .foregroundStyle(.secondary)
                 })
                 VStack(alignment: .leading, spacing: 18) {
@@ -53,12 +53,12 @@ struct CloudBackupIntroView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 12) {
                 Text("Save it in your Passwords app or write it down and keep it somewhere safe.")
-                    .font(.footnote)
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 Button(action: onContinue) {
                     Text("Choose a Passphrase")
-                        .font(.headline)
+                        .font(.tula(.headline))
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                 }
@@ -66,7 +66,7 @@ struct CloudBackupIntroView: View {
                 .buttonBorderShape(.capsule)
                 .tint(Color.tulaBrandFallback)
                 Button("Not Now", action: onCancel)
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
             }
             .padding(.horizontal, 28)
             .padding(.top, 8)
@@ -108,13 +108,13 @@ struct CloudBackupIntroView: View {
     private func point(_ symbol: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .top, spacing: 16) {
             Image(systemName: symbol)
-                .font(.title2)
+                .font(.tula(.title2))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .frame(width: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                Text(title).font(.tula(.headline))
+                Text(detail).font(.tula(.subheadline)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

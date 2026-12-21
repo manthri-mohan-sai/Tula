@@ -127,7 +127,7 @@ struct DebtFormView: View {
                             Button("Full amount") { amount = (outstanding * 100).rounded() / 100 }
                                 .buttonStyle(.borderless)
                         }
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                     }
                 } header: {
                     Text("Amount")

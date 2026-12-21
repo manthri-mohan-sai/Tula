@@ -105,7 +105,7 @@ struct PlanComparisonView: View {
                             ForEach(group.rows) { rowView($0) }
                         }
                         Text(AILimitCopy.fairUseNote + " " + AILimitCopy.comingSoon)
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, Spacing.lg)
@@ -138,10 +138,10 @@ struct PlanComparisonView: View {
             groupTitle("In every plan, including Free")
             ForEach(includedInEveryPlan, id: \.self) { item in
                 Label {
-                    Text(item).font(.subheadline)
+                    Text(item).font(.tula(.subheadline))
                 } icon: {
                     Image(systemName: "checkmark")
-                        .font(.caption.weight(.bold))
+                        .font(.tula(.caption).weight(.bold))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -152,7 +152,7 @@ struct PlanComparisonView: View {
 
     private func groupTitle(_ title: String) -> some View {
         Text(title.uppercased())
-            .font(.caption.weight(.semibold))
+            .font(.tula(.caption).weight(.semibold))
             .foregroundStyle(.secondary)
     }
 
@@ -160,7 +160,7 @@ struct PlanComparisonView: View {
     private var headerRow: some View {
         HStack(alignment: .bottom, spacing: columnSpacing) {
             Text("Tap a plan")
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, Spacing.sm)
@@ -178,12 +178,12 @@ struct PlanComparisonView: View {
         let selected = plan == selection
         let content = VStack(spacing: 1) {
             Text(plan == current ? "YOURS" : " ")
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
                 .foregroundStyle(selected ? Color.onBrand.opacity(0.85) : .secondary)
             Text(plan.displayName)
-                .font(.subheadline.weight(.bold))
+                .font(.tula(.subheadline).weight(.bold))
             Text(price(plan))
-                .font(.caption2)
+                .font(.tula(.caption2))
                 .monospacedDigit()
                 .foregroundStyle(selected ? Color.onBrand.opacity(0.85) : .secondary)
         }
@@ -212,7 +212,7 @@ struct PlanComparisonView: View {
     private func rowView(_ row: Row) -> some View {
         HStack(spacing: columnSpacing) {
             Text(row.title)
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -236,24 +236,24 @@ struct PlanComparisonView: View {
         switch cell {
         case .yes:
             Image(systemName: "checkmark")
-                .font(.subheadline.weight(.bold))
+                .font(.tula(.subheadline).weight(.bold))
                 .foregroundStyle(tint)
         case .no:
             Text("–")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.tertiary)
         case .unlimited:
             Text("∞")
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
                 .foregroundStyle(tint)
         case .value(let value, let detail):
             VStack(spacing: 0) {
                 Text(value)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(tint)
                 if let detail {
                     Text(detail)
-                        .font(.caption2)
+                        .font(.tula(.caption2))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -269,7 +269,7 @@ struct PlanComparisonView: View {
             dismiss()
         } label: {
             Text("Choose \(selection.displayName)")
-                .font(.body.weight(.semibold))
+                .font(.tula(.body).weight(.semibold))
                 .foregroundStyle(Color.onBrand)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))

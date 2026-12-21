@@ -132,7 +132,7 @@ struct BudgetFormView: View {
     private var amountSection: some View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.symbol(for: currencyCode))
-                .font(.title2.weight(.medium))
+                .font(.tula(.title2).weight(.medium))
                 .foregroundStyle(.secondary)
 
             FormattedAmountField(
@@ -148,7 +148,7 @@ struct BudgetFormView: View {
             .foregroundStyle(amount > 0 ? Color.tulaBrandFallback : Color.secondary.opacity(0.4))
 
             Text("\(period.displayName) budget cap")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, Spacing.lg)
@@ -163,13 +163,13 @@ struct BudgetFormView: View {
             if lockedScope {
                 HStack(spacing: 10) {
                     Image(systemName: scope == .overall ? "infinity" : "tag.fill")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(Color.tulaBrandFallback)
                     Text(scope == .overall ? "Overall Budget" : "Category Budget")
-                        .font(.subheadline.weight(.medium))
+                        .font(.tula(.subheadline).weight(.medium))
                     Spacer()
                     Text("Locked")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.tertiary)
                 }
                 .padding(12)
@@ -209,7 +209,7 @@ struct BudgetFormView: View {
                                     .font(.system(size: 14, weight: .semibold))
                                     .symbolEffect(.bounce, value: isSelected)
                                 Text(cat.name)
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.tula(.subheadline).weight(.medium))
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 11)
@@ -240,7 +240,7 @@ struct BudgetFormView: View {
 
             if selectedCategory == nil {
                 Text("Select a category for this budget")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -253,13 +253,13 @@ struct BudgetFormView: View {
         Card(padding: Spacing.lg, cornerRadius: CornerRadius.small) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("All categories count toward this budget", systemImage: "infinity")
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.secondary)
 
                 if categoryAutoTotal > 0 {
                     let formatted = Currency.format(categoryAutoTotal, code: currencyCode)
                     Text("Category budgets total \(formatted)/mo. Set a higher amount to track unallocated spending.")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -290,7 +290,7 @@ struct BudgetFormView: View {
             HStack {
                 Spacer()
                 Label("Delete Budget", systemImage: "trash")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Spacer()
             }
             .padding(.vertical, 14)

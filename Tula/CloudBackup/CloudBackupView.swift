@@ -77,7 +77,7 @@ struct CloudBackupView: View {
                 if !backups.isEmpty { restoreSection }
             }
             if let message {
-                Section { Text(message).font(.footnote) }
+                Section { Text(message).font(.tula(.footnote)) }
             }
         }
         .navigationTitle("Cloud Backup")
@@ -156,9 +156,9 @@ struct CloudBackupView: View {
         Section {
             Label {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Only you can read your backups").font(.headline)
+                    Text("Only you can read your backups").font(.tula(.headline))
                     Text("Each backup is locked on this iPhone with your passphrase before it's uploaded. Not even Tula can open it, and nobody can reset the passphrase for you.")
-                        .font(.footnote)
+                        .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
                 }
             } icon: {
@@ -193,7 +193,7 @@ struct CloudBackupView: View {
             Toggle("Back up daily", isOn: $center.automatic)
             Toggle("Include receipt photos", isOn: $center.includeReceipts)
             if sync.isEnabled && sync.pause == .none && ReceiptSyncCenter.shared.isEnabled {
-                Text("Skipped while sync is on: your photos sync on their own.").font(.caption).foregroundStyle(.secondary)
+                Text("Skipped while sync is on: your photos sync on their own.").font(.tula(.caption)).foregroundStyle(.secondary)
             }
             Button {
                 backUpNow()
@@ -230,9 +230,9 @@ struct CloudBackupView: View {
                             LabeledContent("Paused · part of Pro") { Text("See Pro") }
                         }
                     case .signedOut, .otherAccount:
-                        LabeledContent("Paused") { Text("Sign in with the account sync was turned on for").font(.caption) }
+                        LabeledContent("Paused") { Text("Sign in with the account sync was turned on for").font(.tula(.caption)) }
                     case .service:
-                        LabeledContent("Paused by Tula") { Text("Your data is safe").font(.caption) }
+                        LabeledContent("Paused by Tula") { Text("Your data is safe").font(.tula(.caption)) }
                     case .none:
                         syncStatusRow
                     }
@@ -259,7 +259,7 @@ struct CloudBackupView: View {
             } label: {
                 LabeledContent(sync.isSyncing ? "Syncing…" : "Sync now") {
                     if let error = sync.lastError {
-                        Text(error).font(.caption).foregroundStyle(.red)
+                        Text(error).font(.tula(.caption)).foregroundStyle(.red)
                     } else if let last = sync.lastSyncedAt {
                         Text(sync.unreadable > 0
                              ? "\(last.formatted(.relative(presentation: .named))) · \(sync.unreadable) couldn't be read"

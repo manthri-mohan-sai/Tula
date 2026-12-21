@@ -111,10 +111,10 @@ struct PlansPaywallView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Text("Spend less time tracking.")
-                .font(.largeTitle.weight(.bold))
+                .font(.tula(.largeTitle))
                 .fixedSize(horizontal: false, vertical: true)
             Text("Logging, bank alerts and Catch Up stay free forever. Plus and Pro add Tula AI and encrypted cloud backup; Pro keeps your iPhone and Android in sync.")
-                .font(.body)
+                .font(.tula(.body))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -135,7 +135,7 @@ struct PlansPaywallView: View {
         Text(plan == .pro
              ? "For people on more than one phone who scan most bills and keep some spending private."
              : "The full picture, backed up, with Tula AI for the odd receipt.")
-            .font(.subheadline.weight(.medium))
+            .font(.tula(.subheadline).weight(.medium))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -195,15 +195,15 @@ struct PlansPaywallView: View {
                                 .fill(Color.tulaBrandFallback.opacity(0.14))
                                 .frame(width: 34, height: 34)
                             Image(systemName: benefit.icon)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.tula(.subheadline).weight(.semibold))
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                         .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(benefit.title)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.tula(.subheadline).weight(.semibold))
                             Text(benefit.detail)
-                                .font(.caption)
+                                .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -211,7 +211,7 @@ struct PlansPaywallView: View {
                     .accessibilityElement(children: .combine)
                 }
                 Text(AILimitCopy.fairUseShort)
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
         }
@@ -234,19 +234,19 @@ struct PlansPaywallView: View {
         } label: {
             HStack(alignment: .center, spacing: Spacing.md) {
                 Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
-                    .font(.title3)
+                    .font(.tula(.title3))
                     .foregroundStyle(isSelected ? Color.tulaBrandFallback : Color.secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Spacing.sm) {
                         Text(cardTerm == .yearly ? "Yearly" : "Monthly")
-                            .font(.headline)
+                            .font(.tula(.headline))
                         if let badge = savingsBadge(for: cardTerm) {
                             PlanPill(text: badge, prominent: true)
                         }
                     }
                     Text(package.map { termSubtitle($0) } ?? "")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -256,7 +256,7 @@ struct PlansPaywallView: View {
                 } else {
                     // Only the store's own price may be shown; never a guess.
                     Text("Price unavailable")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -281,18 +281,18 @@ struct PlansPaywallView: View {
         VStack(alignment: .trailing, spacing: 0) {
             if let intro = package.intro {
                 Text(package.localizedPrice)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .strikethrough()
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Regular price \(package.localizedPrice)")
                 Text(intro.localizedPrice)
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
             } else {
                 Text(package.localizedPrice)
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
             }
             Text(package.kind.term == .yearly ? "/year" : "/month")
-                .font(.caption2)
+                .font(.tula(.caption2))
                 .foregroundStyle(.secondary)
         }
     }
@@ -336,7 +336,7 @@ struct PlansPaywallView: View {
                         ProgressView().tint(Color.onBrand)
                     } else {
                         Text(ctaTitle)
-                            .font(.body.weight(.semibold))
+                            .font(.tula(.body).weight(.semibold))
                             .foregroundStyle(Color.onBrand)
                     }
                 }
@@ -350,7 +350,7 @@ struct PlansPaywallView: View {
             .disabled(isPurchasing || !purchases.isAvailable || alreadyOwned)
 
             Text(legalLine)
-                .font(.caption2)
+                .font(.tula(.caption2))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -389,10 +389,10 @@ struct PlansPaywallView: View {
             } label: {
                 HStack {
                     Text("Compare all plans")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
+                        .font(.tula(.footnote).weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
                 .padding(Spacing.lg)
@@ -406,7 +406,7 @@ struct PlansPaywallView: View {
             .foregroundStyle(.primary)
 
             Text(AILimitCopy.comingSoon)
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -421,7 +421,7 @@ struct PlansPaywallView: View {
             Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
             Button("Have a code?") { showingRedeem = true }
         }
-        .font(.footnote.weight(.medium))
+        .font(.tula(.footnote).weight(.medium))
         .foregroundStyle(Color.tulaBrandFallback)
         .frame(maxWidth: .infinity)
     }

@@ -84,12 +84,12 @@ struct UseYourOwnKeyView: View {
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                             .frame(width: 48, height: 48)
                         Image(systemName: "key.horizontal.fill")
-                            .font(.title3.weight(.semibold))
+                            .font(.tula(.title3).weight(.semibold))
                             .foregroundStyle(.white)
                     }
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Unlimited with your own key").font(.headline)
+                        Text("Unlimited with your own key").font(.tula(.headline))
                         statusLine
                     }
                 }
@@ -106,30 +106,30 @@ struct UseYourOwnKeyView: View {
     @ViewBuilder
     private var statusLine: some View {
         if !hasKey {
-            Text("Not connected").font(.subheadline).foregroundStyle(.secondary)
+            Text("Not connected").font(.tula(.subheadline)).foregroundStyle(.secondary)
         } else if checking {
-            Label("Checking…", systemImage: "arrow.triangle.2.circlepath").font(.subheadline).foregroundStyle(.secondary)
+            Label("Checking…", systemImage: "arrow.triangle.2.circlepath").font(.tula(.subheadline)).foregroundStyle(.secondary)
         } else {
             switch status {
             case .valid, .none:
                 Label("Connected · \(provider.companyName) \(provider.productName)", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline).foregroundStyle(.green)
+                    .font(.tula(.subheadline)).foregroundStyle(.green)
             case .rejected:
                 Label("Key not accepted", systemImage: "exclamationmark.circle.fill")
-                    .font(.subheadline).foregroundStyle(.red)
+                    .font(.tula(.subheadline)).foregroundStyle(.red)
             case .offline:
                 Label("Saved · couldn't check offline", systemImage: "wifi.slash")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.tula(.subheadline)).foregroundStyle(.secondary)
             case .failed:
                 Label("Couldn't reach \(provider.companyName)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline).foregroundStyle(.orange)
+                    .font(.tula(.subheadline)).foregroundStyle(.orange)
             }
         }
     }
 
     private func benefit(_ icon: String, _ text: String) -> some View {
         Label {
-            Text(text).font(.subheadline)
+            Text(text).font(.tula(.subheadline))
         } icon: {
             Image(systemName: icon).foregroundStyle(Color.tulaBrandFallback)
         }
@@ -148,20 +148,20 @@ struct UseYourOwnKeyView: View {
                                 Text("\(p.companyName) \(p.productName)").foregroundStyle(.primary)
                                 if p == .gemini {
                                     Text("Recommended")
-                                        .font(.caption2.weight(.semibold))
+                                        .font(.tula(.caption2).weight(.semibold))
                                         .padding(.horizontal, 6).padding(.vertical, 2)
                                         .background(Color.tulaBrandFallback.opacity(0.15), in: Capsule())
                                         .foregroundStyle(Color.tulaBrandFallback)
                                 }
                             }
                             Text(p == .gemini ? "Free tier, great with receipts" : "Pay as you go")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.tula(.caption)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if p == provider {
-                            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.tulaBrandFallback)
+                            Image(systemName: "checkmark").font(.tula(.body).weight(.semibold)).foregroundStyle(Color.tulaBrandFallback)
                         } else if ByokKeyStore.hasKey(p) {
-                            Text("Key saved").font(.caption).foregroundStyle(.secondary)
+                            Text("Key saved").font(.tula(.caption)).foregroundStyle(.secondary)
                         }
                     }
                     .contentShape(Rectangle())
@@ -199,7 +199,7 @@ struct UseYourOwnKeyView: View {
                     editing = provider
                 } label: {
                     Text("Add Your \(provider.productName) Key")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .foregroundStyle(Color.onBrand)
                         .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
@@ -335,7 +335,7 @@ private struct ProviderMark: View {
                 .fill(provider == .gemini ? Color.blue : Color(white: 0.15))
                 .frame(width: 32, height: 32)
             Image(systemName: provider == .gemini ? "sparkle" : "circle.hexagongrid.fill")
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .foregroundStyle(.white)
         }
         .accessibilityHidden(true)
@@ -365,7 +365,7 @@ private struct ByokKeySheet: View {
                         Group {
                             if reveal { TextField(placeholder, text: $key) } else { SecureField(placeholder, text: $key) }
                         }
-                        .font(.body.monospaced())
+                        .font(.tula(.body).monospaced())
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .focused($focused)

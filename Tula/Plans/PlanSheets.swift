@@ -43,17 +43,17 @@ struct TrialEndingSheet: View {
         VStack(spacing: Spacing.xl) {
             VStack(spacing: Spacing.sm) {
                 Image(systemName: "sparkles")
-                    .font(.title2.weight(.semibold))
+                    .font(.tula(.title2).weight(.semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 Text(eyebrow.uppercased())
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .tracking(0.8)
                     .foregroundStyle(Color.tulaBrandFallback)
                 Text(ending.isPromo ? "Your time with Tula Pro" : "14 days with Tula Pro")
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
                     .multilineTextAlignment(.center)
             }
 
@@ -62,10 +62,10 @@ struct TrialEndingSheet: View {
                     ForEach(stats) { stat in
                         VStack(spacing: 2) {
                             Text("\(stat.value)")
-                                .font(.title3.weight(.bold))
+                                .font(.tula(.title3).weight(.bold))
                                 .monospacedDigit()
                             Text(stat.label)
-                                .font(.caption2)
+                                .font(.tula(.caption2))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                         }
@@ -91,7 +91,7 @@ struct TrialEndingSheet: View {
                     showingPaywall = true
                 } label: {
                     Text("Keep Pro · \(AppServices.proYearlyPriceLine())")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color.tulaBrandFallback,
@@ -100,7 +100,7 @@ struct TrialEndingSheet: View {
                 .buttonStyle(PressableScaleStyle(scale: 0.98))
 
                 Button("Continue on Free", action: onClose)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -118,7 +118,7 @@ struct TrialEndingSheet: View {
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -153,16 +153,16 @@ struct AIConsentSheet: View {
         VStack(spacing: Spacing.xl) {
             VStack(spacing: Spacing.sm) {
                 Image(systemName: "sparkles")
-                    .font(.title2.weight(.semibold))
+                    .font(.tula(.title2).weight(.semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
                     .multilineTextAlignment(.center)
                 Text("To read what you type, say or photograph, Tula sends it to \(processor). It's used only to fill in your expense.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -184,7 +184,7 @@ struct AIConsentSheet: View {
                     onDecision(.granted)
                 } label: {
                     Text("Allow")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color.tulaBrandFallback,
@@ -195,12 +195,12 @@ struct AIConsentSheet: View {
                 Button("Not now — keep AI on this iPhone") {
                     onDecision(.declined)
                 }
-                .font(.subheadline.weight(.medium))
+                .font(.tula(.subheadline).weight(.medium))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 44)
 
                 Text("You can change this any time in Settings › AI.")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.tertiary)
             }
         }
@@ -214,12 +214,12 @@ struct AIConsentSheet: View {
     private func bullet(_ icon: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
             Image(systemName: icon)
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -235,16 +235,16 @@ struct UpdatedTermsSheet: View {
         VStack(spacing: Spacing.xl) {
             VStack(spacing: Spacing.md) {
                 Image(systemName: "doc.text.fill")
-                    .font(.title2.weight(.semibold))
+                    .font(.tula(.title2).weight(.semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 Text("We've updated our Terms")
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
                     .multilineTextAlignment(.center)
                 Text("Tula now has Plus and Pro plans and Tula AI. Here's what changed and how we handle your data.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -260,7 +260,7 @@ struct UpdatedTermsSheet: View {
             VStack(spacing: Spacing.sm) {
                 Button(action: onAcknowledge) {
                     Text("Got it")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color.tulaBrandFallback,
@@ -268,7 +268,7 @@ struct UpdatedTermsSheet: View {
                 }
                 .buttonStyle(PressableScaleStyle(scale: 0.98))
                 Text("By continuing to use Tula, you agree to the updated terms.")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
             }
@@ -284,15 +284,15 @@ struct UpdatedTermsSheet: View {
         Button { openURL(url) } label: {
             HStack(spacing: Spacing.md) {
                 Image(systemName: systemImage)
-                    .font(.body)
+                    .font(.tula(.body))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 28)
                 Text(title)
-                    .font(.body)
+                    .font(.tula(.body))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right")
-                    .font(.footnote.weight(.semibold))
+                    .font(.tula(.footnote).weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, Spacing.lg)

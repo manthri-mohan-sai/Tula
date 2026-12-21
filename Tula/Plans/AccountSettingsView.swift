@@ -50,7 +50,7 @@ struct AccountSettingsView: View {
                 VStack(spacing: Spacing.sm) {
                     ProgressView()
                     Text(workingLabel)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
                 .padding(Spacing.xl)
@@ -119,10 +119,10 @@ struct AccountSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tula ID")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                     Text(services.tulaID ?? "Not available")
-                        .font(.title3.monospaced().weight(.semibold))
+                        .font(.tula(.title3).monospaced().weight(.semibold))
                         .textSelection(.enabled)
                 }
                 Spacer()
@@ -137,7 +137,7 @@ struct AccountSettingsView: View {
                         }
                     } label: {
                         Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.tula(.subheadline).weight(.semibold))
                     }
                     .buttonStyle(.bordered)
                     .tint(Color.tulaBrandFallback)
@@ -157,11 +157,11 @@ struct AccountSettingsView: View {
             Section {
                 if account.isSignedIn {
                     loginRow("Apple", providerID: "apple.com", linked: account.isLinkedWithApple, action: startAppleLink) {
-                        Image(systemName: "apple.logo").font(.title3)
+                        Image(systemName: "apple.logo").font(.tula(.title3))
                     }
                     if GoogleSignInFlow.isAvailable || account.isLinkedWithGoogle {
                         loginRow("Google", providerID: "google.com", linked: account.isLinkedWithGoogle, action: startGoogleSignIn) {
-                            Text("G").font(.system(size: 19, weight: .bold, design: .rounded))
+                            Text("G").font(.tulaSystem(size: 19, weight: .bold, design: .rounded))
                                 .foregroundStyle(Color(red: 0.26, green: 0.52, blue: 0.96))
                         }
                     }
@@ -194,7 +194,7 @@ struct AccountSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider)
                 Text(linked ? (account.providerEmails[providerID] ?? "Linked") : "Not linked")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)

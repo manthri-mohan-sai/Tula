@@ -98,7 +98,7 @@ struct EditableExpenseCard: View {
         if !draft.items.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Items")
-                    .font(.caption2.weight(.bold))
+                    .font(.tula(.caption2).weight(.bold))
                     .textCase(.uppercase)
                     .tracking(1.2)
                     .foregroundStyle(.white.opacity(0.6))
@@ -119,7 +119,7 @@ struct EditableExpenseCard: View {
     private func itemChip(_ item: String, at index: Int) -> some View {
         HStack(spacing: 0) {
             Text(item.capitalized)
-                .font(.caption.weight(.medium))
+                .font(.tula(.caption).weight(.medium))
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(.leading, 12)
             Button {
@@ -130,7 +130,7 @@ struct EditableExpenseCard: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
+                    .font(.tula(.caption2).weight(.bold))
                     .foregroundStyle(.white.opacity(0.7))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
@@ -147,12 +147,12 @@ struct EditableExpenseCard: View {
         let needsReview = draft.confidence.needsReview
         return HStack(spacing: 6) {
             Image(systemName: needsReview ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                .font(.caption2)
+                .font(.tula(.caption2))
             Text(needsReview ? "Tap highlighted fields to confirm" : "High confidence")
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
             Spacer()
             Text("\(Int((draft.confidence.overall * 100).rounded()))%")
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
                 .monospacedDigit()
         }
         .foregroundStyle(needsReview ? Color.orange : Color.green)
@@ -184,11 +184,11 @@ struct EditableExpenseCard: View {
 
                 HStack(spacing: 4) {
                     Text(draft.category?.name ?? "Pick category")
-                        .font(.caption.weight(.bold))
+                        .font(.tula(.caption).weight(.bold))
                         .textCase(.uppercase)
                         .tracking(1.5)
                     Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
+                        .font(.tula(.caption2).weight(.bold))
                 }
                 .foregroundStyle(catColor)
             }
@@ -223,7 +223,7 @@ struct EditableExpenseCard: View {
             TextField("0", text: $amountText)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.center)
-                .font(.system(size: heroSize, weight: .heavy, design: .rounded))
+                .font(.tulaSystem(size: heroSize, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .focused($amountFocused)
                 .opacity(editingAmount ? 1 : 0)
@@ -252,7 +252,7 @@ struct EditableExpenseCard: View {
                                       color: Color.tulaBrandFallback)
                     } else {
                         Text(Currency.format(draft.amount, code: currencyCode))
-                            .font(.system(size: heroSize, weight: .heavy, design: .rounded))
+                            .font(.tulaSystem(size: heroSize, weight: .heavy, design: .rounded))
                             .foregroundStyle(Color.tulaBrandFallback)
                             .monospacedDigit()
                     }
@@ -291,13 +291,13 @@ struct EditableExpenseCard: View {
     private var merchantRow: some View {
         HStack(spacing: Spacing.sm) {
             rowIcon("mappin.circle.fill", color: .blue.opacity(0.7))
-            Text("Merchant").font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            Text("Merchant").font(.tula(.subheadline)).foregroundStyle(.white.opacity(0.65))
             Spacer()
             if editingMerchant {
                 TextField("Merchant", text: $merchantText)
                     .limitText($merchantText, to: TextLimits.merchant)
                     .multilineTextAlignment(.trailing)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(.white)
                     .focused($merchantFocused)
                     .onSubmit(commitMerchant)
@@ -312,7 +312,7 @@ struct EditableExpenseCard: View {
                     merchantFocused = true
                 } label: {
                     Text(draft.merchant?.isEmpty == false ? draft.merchant! : "Add merchant")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(draft.merchant?.isEmpty == false ? .white : .white.opacity(0.6))
                         .reviewRing(active: draft.confidence.merchant < .high && draft.merchant?.isEmpty == false)
                 }
@@ -329,7 +329,7 @@ struct EditableExpenseCard: View {
         HStack(spacing: Spacing.sm) {
             rowIcon(draft.account.map(Self.icon(for:)) ?? "creditcard",
                     color: draft.account.map { Color(hex: $0.colorHex) } ?? .white.opacity(0.6))
-            Text("Account").font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            Text("Account").font(.tula(.subheadline)).foregroundStyle(.white.opacity(0.65))
             Spacer()
             Menu {
                 ForEach(activeAccounts, id: \.id) { account in
@@ -343,10 +343,10 @@ struct EditableExpenseCard: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(draft.account?.name ?? "Select account")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(draft.account == nil ? .white.opacity(0.6) : .white)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.white.opacity(0.6))
                 }
                 .reviewRing(active: draft.confidence.account < .high)
@@ -361,7 +361,7 @@ struct EditableExpenseCard: View {
     private var dateRow: some View {
         HStack(spacing: Spacing.sm) {
             rowIcon("calendar", color: .white.opacity(0.65))
-            Text("Date").font(.subheadline).foregroundStyle(.white.opacity(0.65))
+            Text("Date").font(.tula(.subheadline)).foregroundStyle(.white.opacity(0.65))
             Spacer()
             Button {
                 Haptics.tap()
@@ -369,10 +369,10 @@ struct EditableExpenseCard: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(dateLabel)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(.white)
                     Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.white.opacity(0.6))
                 }
             }
@@ -414,7 +414,7 @@ struct EditableExpenseCard: View {
 
     private func rowIcon(_ name: String, color: Color) -> some View {
         Image(systemName: name)
-            .font(.caption)
+            .font(.tula(.caption))
             .foregroundStyle(color)
             .frame(width: 20, alignment: .center)
     }
@@ -547,8 +547,8 @@ struct ResultActionBar: View {
                 onSave()
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark").font(.caption.weight(.bold))
-                    Text(saveTitle).font(.headline.weight(.semibold))
+                    Image(systemName: "checkmark").font(.tula(.caption).weight(.bold))
+                    Text(saveTitle).font(.tula(.headline).weight(.semibold))
                 }
                 .foregroundStyle(canSave ? Color.onBrand : .white.opacity(0.6))
                 .frame(maxWidth: .infinity)
@@ -564,8 +564,8 @@ struct ResultActionBar: View {
     private func secondary(title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.subheadline.weight(.medium))
-                Text(title).font(.caption2.weight(.medium))
+                Image(systemName: icon).font(.tula(.subheadline).weight(.medium))
+                Text(title).font(.tula(.caption2).weight(.medium))
             }
             .foregroundStyle(.white.opacity(0.7))
             .frame(maxWidth: .infinity)

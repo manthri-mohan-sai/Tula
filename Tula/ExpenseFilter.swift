@@ -415,7 +415,7 @@ struct FilterSheet: View {
                         categorySearch = ""
                     }
                 }
-                .font(.subheadline.weight(.medium))
+                .font(.tula(.subheadline).weight(.medium))
             }
         } header: {
             Text("Categories")
@@ -435,7 +435,7 @@ struct FilterSheet: View {
             .frame(minHeight: 44)
             .disabled(!paidFiltersUnlocked)
             VStack(alignment: .leading, spacing: Spacing.sm) {
-                Text("Added by").font(.subheadline).foregroundStyle(.secondary)
+                Text("Added by").font(.tula(.subheadline)).foregroundStyle(.secondary)
                 WrapLayout(spacing: Spacing.sm, alignment: .leading) {
                     ForEach(ExpenseFilter.AddedBy.allCases) { kind in
                         FilterChip(label: kind.label, icon: kind.icon, isSelected: draft.addedBy.contains(kind)) {
@@ -459,7 +459,7 @@ struct FilterSheet: View {
                 Button("Merchant, how it was added and receipts are on Plus and Pro. See plans") {
                     showingPaywall = true
                 }
-                .font(.footnote)
+                .font(.tula(.footnote))
             }
         }
     }
@@ -511,11 +511,11 @@ private struct FilterChip: View {
         } label: {
             HStack(spacing: 6) {
                 if isSelected {
-                    Image(systemName: "checkmark").font(.caption2.weight(.bold))
+                    Image(systemName: "checkmark").font(.tula(.caption2).weight(.bold))
                 } else if let icon {
-                    Image(systemName: icon).font(.caption2.weight(.semibold)).foregroundStyle(color)
+                    Image(systemName: icon).font(.tula(.caption2).weight(.semibold)).foregroundStyle(color)
                 }
-                Text(label).font(.subheadline.weight(isSelected ? .semibold : .regular)).lineLimit(1)
+                Text(label).font(.tula(.subheadline).weight(isSelected ? .semibold : .regular)).lineLimit(1)
             }
             .foregroundStyle(isSelected ? Color.onBrand : .primary)
             .padding(.horizontal, Spacing.md)
@@ -630,7 +630,7 @@ struct ActiveFilterChipBar: View {
                         filter = .empty
                     } label: {
                         Text("Clear all")
-                            .font(.caption.weight(.semibold))
+                            .font(.tula(.caption).weight(.semibold))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
@@ -669,14 +669,14 @@ struct ActiveFilterChipBar: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .foregroundStyle(color)
                 Text(label)
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.heavy))
+                    .font(.tula(.caption2).weight(.heavy))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 2)
             }

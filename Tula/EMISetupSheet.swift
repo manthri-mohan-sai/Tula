@@ -108,7 +108,7 @@ struct EMISetupSheet: View {
                     }
                     if account?.kind == .creditCard {
                         Text("On a credit card the full amount is billed now, but Tula tracks the EMI as a monthly spend so your cash-flow stays accurate. Log your card bill payment separately as a transfer.")
-                            .font(.footnote)
+                            .font(.tula(.footnote))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -120,11 +120,11 @@ struct EMISetupSheet: View {
                         if processingFee > 0 {
                             let feeText = Currency.format(processingFee, code: currencyCode)
                             Text("^[\(months) monthly payment](inflect: true) of \(perMonthText) starting \(startText). Plus a one-time \(feeText) processing fee.")
-                                .font(.footnote)
+                                .font(.tula(.footnote))
                                 .foregroundStyle(.secondary)
                         } else {
                             Text("^[\(months) monthly payment](inflect: true) of \(perMonthText) starting \(startText).")
-                                .font(.footnote)
+                                .font(.tula(.footnote))
                                 .foregroundStyle(.secondary)
                         }
                     } footer: {

@@ -105,7 +105,7 @@ struct ReviewQueueView: View {
         List {
             Section {
                 Text("These already count in your totals. Swipe right to accept one as it is; anything left here is accepted automatically after 7 days.")
-                    .font(.footnote)
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
@@ -245,7 +245,7 @@ struct ReviewQueueView: View {
                     .lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -256,7 +256,7 @@ struct ReviewQueueView: View {
                 .monospacedDigit()
             if let expansion {
                 Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expansion ? 90 : 0))
             }
@@ -320,7 +320,7 @@ struct ReviewQueueView: View {
             }
         } label: {
             Image(systemName: "tag.circle.fill")
-                .font(.title2)
+                .font(.tula(.title2))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(Color.accentColor)
         }
@@ -336,17 +336,17 @@ struct ReviewQueueView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(items.count) small payments")
-                    .font(.body.weight(.medium))
+                    .font(.tula(.body).weight(.medium))
                 Text(isOpen ? "Tap to hide" : "Tap to see them")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             Text(Currency.format(total, code: currencyCode))
-                .font(.body.weight(.semibold))
+                .font(.tula(.body).weight(.semibold))
                 .monospacedDigit()
             Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption).weight(.semibold))
                 .foregroundStyle(.tertiary)
                 .rotationEffect(.degrees(isOpen ? 90 : 0))
         }
@@ -386,7 +386,7 @@ struct ReviewQueueView: View {
             .buttonStyle(.bordered)
             .tint(.green)
         }
-        .font(.subheadline.weight(.medium))
+        .font(.tula(.subheadline).weight(.medium))
 
         if isOpen {
             ForEach(items) { expense in
@@ -424,9 +424,9 @@ struct ReviewQueueView: View {
                 .font(.system(size: 56, weight: .light))
                 .foregroundStyle(.green.opacity(0.85))
             Text("All caught up")
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3).weight(.semibold))
             Text("Nothing is waiting for a category.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -512,11 +512,11 @@ struct ReviewQueueView: View {
         if let toast {
             HStack(spacing: 12) {
                 Text(toast.message)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .lineLimit(2)
                 Spacer(minLength: 8)
                 Button("Undo") { undo(toast) }
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -674,11 +674,11 @@ struct CategoryPickerSheet: View {
                     .fill(color.opacity(0.15))
                     .frame(width: 48, height: 48)
                 Image(systemName: cat.iconKey)
-                    .font(.title3.weight(.medium))
+                    .font(.tula(.title3).weight(.medium))
                     .foregroundStyle(color)
             }
             Text(cat.name)
-                .font(.subheadline.weight(.medium))
+                .font(.tula(.subheadline).weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }

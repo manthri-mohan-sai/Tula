@@ -68,16 +68,16 @@ struct DebtEntryRow: View {
                     .fill(color.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(color)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title(showsPerson: showsPerson))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .lineLimit(1)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -85,11 +85,11 @@ struct DebtEntryRow: View {
             Spacer(minLength: Spacing.xs)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(sign + Currency.format(entry.amount, code: currencyCode))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
                 Text(entry.date.formatted(.dateTime.day().month(.abbreviated)))
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
         }

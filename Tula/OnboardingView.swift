@@ -86,7 +86,7 @@ struct OnboardingView: View {
                 back()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
+                    .font(.tula(.body).weight(.semibold))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -100,7 +100,7 @@ struct OnboardingView: View {
                 Haptics.tap()
                 advance()
             }
-            .font(.subheadline.weight(.medium))
+            .font(.tula(.subheadline).weight(.medium))
             .foregroundStyle(.secondary)
             .frame(width: 44, height: 44)
             .opacity(step.skippable ? 1 : 0)
@@ -185,7 +185,7 @@ struct AccentHeadline: View {
 
     var body: some View {
         Self.render(text)
-            .font(.system(.largeTitle, design: .serif, weight: .bold))
+            .font(.tulaSystem(.largeTitle, design: .serif, weight: .bold))
             .multilineTextAlignment(alignment)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
@@ -250,7 +250,7 @@ struct StepScaffold<Content: View>: View {
                 VStack(alignment: .leading, spacing: Spacing.sm) {
                     AccentHeadline(text: title)
                     Text(lead)
-                        .font(.body)
+                        .font(.tula(.body))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -266,7 +266,7 @@ struct StepScaffold<Content: View>: View {
                 OnboardingPrimaryButton(title: primary, enabled: primaryEnabled, action: onPrimary)
                 if let secondary, let onSecondary {
                     Button(secondary, action: onSecondary)
-                        .font(.subheadline.weight(.medium))
+                        .font(.tula(.subheadline).weight(.medium))
                         .foregroundStyle(.secondary)
                         .frame(minHeight: 36)
                 }
@@ -288,7 +288,7 @@ struct OnboardingPrimaryButton: View {
             action()
         } label: {
             Text(title)
-                .font(.headline)
+                .font(.tula(.headline))
                 .foregroundStyle(Color.onBrand)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(enabled ? Color.tulaBrandFallback : Color.secondary.opacity(0.3),

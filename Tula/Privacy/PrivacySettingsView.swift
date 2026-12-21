@@ -249,7 +249,7 @@ struct PrivacySettingsView: View {
                         SettingsRowLabel(title: "Private merchants", icon: "storefront.fill", color: .gray)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
+                            .font(.tula(.caption2).weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
@@ -268,7 +268,7 @@ struct PrivacySettingsView: View {
                         SettingsRowLabel(title: "Private vault", icon: "lock.rectangle.stack.fill", color: .black)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
+                            .font(.tula(.caption2).weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
@@ -418,7 +418,7 @@ struct SettingsRowLabel: View {
                     .fill(color)
                     .frame(width: 28, height: 28)
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.white)
             }
             Text(title)

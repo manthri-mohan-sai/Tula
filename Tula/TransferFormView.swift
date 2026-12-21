@@ -175,7 +175,7 @@ struct TransferFormView: View {
     private var amountSection: some View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.symbol(for: currencyCode))
-                .font(.title2.weight(.medium))
+                .font(.tula(.title2).weight(.medium))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 
@@ -213,7 +213,7 @@ struct TransferFormView: View {
                 Spacer()
                 if let from = fromAccount {
                     Text(Currency.format(from.derivedBalance, code: currencyCode))
-                        .font(.caption.weight(.medium))
+                        .font(.tula(.caption).weight(.medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -240,7 +240,7 @@ struct TransferFormView: View {
                 }
             } label: {
                 Image(systemName: "arrow.up.arrow.down")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(canSwap ? Color.tulaBrandFallback : Color.secondary)
                     .frame(width: 36, height: 36)
                     .background(
@@ -266,7 +266,7 @@ struct TransferFormView: View {
                 Spacer()
                 if let to = toAccount {
                     Text(Currency.format(to.derivedBalance, code: currencyCode))
-                        .font(.caption.weight(.medium))
+                        .font(.tula(.caption).weight(.medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
@@ -381,10 +381,10 @@ struct TransferFormView: View {
                             HStack(spacing: 4) {
                                 Text(selectedReason?.label ?? "Optional")
                                 Image(systemName: "chevron.up.chevron.down")
-                                    .font(.caption2.weight(.medium))
+                                    .font(.tula(.caption2).weight(.medium))
                                     .accessibilityHidden(true)
                             }
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(selectedReason != nil ? Color.primary : Color.secondary)
                             .frame(minHeight: 44)
                         }
@@ -392,7 +392,7 @@ struct TransferFormView: View {
                         .accessibilityValue(selectedReason?.label ?? "None")
                     } label: {
                         Text("Reason")
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                     }
                     Divider()
@@ -405,7 +405,7 @@ struct TransferFormView: View {
                         .accessibilityLabel("Note")
                 } label: {
                     Text("Note")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
                 Divider()
@@ -414,7 +414,7 @@ struct TransferFormView: View {
                         .labelsHidden()
                 } label: {
                     Text("Date")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -435,9 +435,9 @@ struct TransferFormView: View {
                 Toggle(isOn: $reconcileAfterPayment.animation(AppAnimation.snappy)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Update card balance")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.tula(.subheadline).weight(.semibold))
                         Text("Match what your card shows after this payment")
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                 }

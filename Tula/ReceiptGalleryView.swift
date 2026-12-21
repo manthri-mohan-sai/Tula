@@ -81,11 +81,11 @@ struct ReceiptGalleryView: View {
                             VStack(alignment: .leading, spacing: Spacing.sm) {
                                 HStack {
                                     Text(section.label)
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.tula(.subheadline).weight(.semibold))
                                         .foregroundStyle(.secondary)
                                     Spacer()
                                     Text("^[\(section.receipts.count) receipt](inflect: true)")
-                                        .font(.caption.weight(.medium))
+                                        .font(.tula(.caption).weight(.medium))
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, Spacing.xs)
@@ -147,16 +147,16 @@ struct ReceiptGalleryView: View {
                         .frame(height: 150)
                         .overlay {
                             Image(systemName: expense.receiptImageData == nil ? "icloud.and.arrow.down" : "doc.text.image")
-                                .font(.title2)
+                                .font(.tula(.title2))
                                 .foregroundStyle(.secondary)
                         }
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(amountText)
-                        .font(.caption.weight(.bold))
+                        .font(.tula(.caption).weight(.bold))
                     Text(caption)
-                        .font(.caption2)
+                        .font(.tula(.caption2))
                         .lineLimit(2)
                 }
                 .foregroundStyle(.white)
@@ -200,14 +200,14 @@ struct ReceiptGalleryView: View {
                     .fill(Color.tulaBrandFallback.opacity(0.10))
                     .frame(width: 72, height: 72)
                 Image(systemName: "photo.on.rectangle")
-                    .font(.largeTitle)
+                    .font(.tula(.largeTitle))
                     .foregroundStyle(Color.tulaBrandFallback)
             }
             .accessibilityHidden(true)
             Text("No receipts yet")
-                .font(.headline)
+                .font(.tula(.headline))
             Text("Attach a photo when adding an expense to see it here.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, Spacing.xxl)

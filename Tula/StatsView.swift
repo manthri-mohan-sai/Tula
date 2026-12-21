@@ -466,14 +466,14 @@ struct StatsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
                         Text(narrative)
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                         HStack {
                             Text("Total")
-                                .font(.subheadline.weight(.medium))
+                                .font(.tula(.subheadline).weight(.medium))
                             Spacer()
                             Text(Currency.format(total, code: currencyCode))
-                                .font(.title3.weight(.bold))
+                                .font(.tula(.title3).weight(.bold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
@@ -488,28 +488,28 @@ struct StatsView: View {
                                     .fill(catColor.opacity(0.18))
                                     .frame(width: 32, height: 32)
                                 Image(systemName: expense.category?.iconKey ?? "questionmark.circle")
-                                    .font(.caption.weight(.medium))
+                                    .font(.tula(.caption).weight(.medium))
                                     .foregroundStyle(catColor)
                             }
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(expense.merchant ?? expense.category?.name ?? "Expense")
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.tula(.subheadline).weight(.medium))
                                     .lineLimit(1)
                                 if let cat = expense.category {
                                     Text(cat.name)
-                                        .font(.caption)
+                                        .font(.tula(.caption))
                                         .foregroundStyle(.secondary)
                                 }
                             }
                             Spacer()
                             Text(Currency.format(expense.amount, code: currencyCode))
-                                .font(.subheadline.weight(.semibold))
+                                .font(.tula(.subheadline).weight(.semibold))
                                 .monospacedDigit()
                         }
                     }
                     if dayExpenses.isEmpty {
                         Text("No expenses")
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -556,7 +556,7 @@ struct StatsView: View {
 
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(Currency.format(totalThisPeriod, code: currencyCode))
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                    .font(.tulaSystem(size: 36, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                     .contentTransition(.numericText(value: totalThisPeriod))
@@ -565,12 +565,12 @@ struct StatsView: View {
                 if hasAnySpend {
                     HStack(spacing: Spacing.xs) {
                         Text(Currency.format(averagePerDay, code: currencyCode))
-                            .font(.caption.weight(.semibold))
+                            .font(.tula(.caption).weight(.semibold))
                             .foregroundStyle(.primary)
                             .contentTransition(.numericText(value: averagePerDay))
                             .animation(.snappy(duration: 0.35), value: averagePerDay)
                         Text("avg / day")
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -620,7 +620,7 @@ struct StatsView: View {
                 }
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -628,7 +628,7 @@ struct StatsView: View {
             .buttonStyle(.plain)
 
             Text(rangeLabel)
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText())
                 .frame(maxWidth: .infinity)
@@ -641,7 +641,7 @@ struct StatsView: View {
                 }
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(isCurrentPeriod ? Color(uiColor: .tertiaryLabel) : .primary)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -659,7 +659,7 @@ struct StatsView: View {
                     }
                 } label: {
                     Image(systemName: "arrow.uturn.left")
-                        .font(.caption.weight(.bold))
+                        .font(.tula(.caption).weight(.bold))
                         .foregroundStyle(Color.tulaBrandFallback)
                 }
                 .buttonStyle(.plain)
@@ -674,9 +674,9 @@ struct StatsView: View {
         let label = formatDeltaPercent(trend)
         return HStack(spacing: 2) {
             Image(systemName: isUp ? "arrow.up.right" : "arrow.down.right")
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, 4)
@@ -854,19 +854,19 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
                 Text(label)
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
                     .tracking(0.5)
                 Spacer()
                 Image(systemName: icon)
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(color)
                     .frame(width: 18, height: 18)
             }
 
             Text(value)
-                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .font(.tulaSystem(size: 19, weight: .bold, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.top, 2)
@@ -875,7 +875,7 @@ struct StatsView: View {
 
             HStack(spacing: 4) {
                 Text(detail)
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .contentTransition(.numericText())
@@ -912,10 +912,10 @@ struct StatsView: View {
         if let insight = insightCallout {
             HStack(spacing: 6) {
                 Image(systemName: "lightbulb.fill")
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .foregroundStyle(.yellow)
                 Text(insight)
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, Spacing.md)
@@ -953,12 +953,12 @@ struct StatsView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.right.circle.fill")
-                                    .font(.caption)
+                                    .font(.tula(.caption))
                                 Text("View \(chartDateLabel(point.label)) expenses")
-                                    .font(.caption.weight(.medium))
+                                    .font(.tula(.caption).weight(.medium))
                                 Spacer()
                                 Text(Currency.format(point.total, code: currencyCode))
-                                    .font(.caption.weight(.semibold))
+                                    .font(.tula(.caption).weight(.semibold))
                                     .monospacedDigit()
                             }
                             .foregroundStyle(Color.tulaBrandFallback)
@@ -1066,7 +1066,7 @@ struct StatsView: View {
             AxisMarks(values: .automatic(desiredCount: period == .week ? 7 : 4)) { _ in
                 AxisGridLine().foregroundStyle(Color.gray.opacity(0.12))
                 AxisValueLabel(format: .dateTime.day().month(.abbreviated))
-                    .font(.caption2.weight(.medium))
+                    .font(.tula(.caption2).weight(.medium))
                     .foregroundStyle(.secondary)
             }
         }
@@ -1076,7 +1076,7 @@ struct StatsView: View {
                 AxisValueLabel {
                     if let v = value.as(Double.self) {
                         Text(Currency.compact(v, code: currencyCode))
-                            .font(.caption2.weight(.medium))
+                            .font(.tula(.caption2).weight(.medium))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -1118,17 +1118,17 @@ struct StatsView: View {
 
         return VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .kerning(0.3)
 
             Text(Currency.format(amount, code: currencyCode))
-                .font(.title3.weight(.bold))
+                .font(.tula(.title3).weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(Color.tulaBrandFallback)
 
             Text(date, format: dateFormat)
-                .font(.caption.weight(.medium))
+                .font(.tula(.caption).weight(.medium))
                 .foregroundStyle(Color.tulaBrandFallback)
         }
         .padding(.horizontal, 12)
@@ -1199,7 +1199,7 @@ struct StatsView: View {
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 6)) { _ in
                 AxisValueLabel(format: .dateTime.month(.abbreviated))
-                    .font(.caption2.weight(.medium))
+                    .font(.tula(.caption2).weight(.medium))
                     .foregroundStyle(.secondary)
             }
         }
@@ -1209,7 +1209,7 @@ struct StatsView: View {
                 AxisValueLabel {
                     if let v = value.as(Double.self) {
                         Text(Currency.compact(v, code: currencyCode))
-                            .font(.caption2.weight(.medium))
+                            .font(.tula(.caption2).weight(.medium))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -1311,7 +1311,7 @@ struct StatsView: View {
         return LazyVGrid(columns: calendarColumns, spacing: 4) {
             ForEach(Array(ordered.enumerated()), id: \.offset) { _, sym in
                 Text(sym)
-                    .font(.caption2.weight(.semibold))
+                    .font(.tula(.caption2).weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
         }
@@ -1370,7 +1370,7 @@ struct StatsView: View {
             }
 
             Text("\(dayNum)")
-                .font(.system(size: 14, weight: isToday || isSelected ? .bold : .medium, design: .rounded))
+                .font(.tulaSystem(size: 14, weight: isToday || isSelected ? .bold : .medium, design: .rounded))
                 .foregroundStyle(
                     isFuture ? Color(uiColor: .quaternaryLabel)
                         : isSelected ? Color(uiColor: .systemBackground)
@@ -1409,7 +1409,7 @@ struct StatsView: View {
                         .fill(Color.tulaBrandFallback.opacity(0.35))
                         .frame(width: 6, height: 6)
                     Text("\(spendDays) spent")
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2).weight(.medium))
                         .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 3) {
@@ -1417,7 +1417,7 @@ struct StatsView: View {
                         .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 1)
                         .frame(width: 6, height: 6)
                     Text("\(noSpendDayCount) no-spend")
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2).weight(.medium))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -1462,10 +1462,10 @@ struct StatsView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(date, format: .dateTime.weekday(.wide).day().month(.abbreviated))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                     if dayTotal > 0 {
                         Text(Currency.format(dayTotal, code: currencyCode))
-                            .font(.caption.weight(.semibold))
+                            .font(.tula(.caption).weight(.semibold))
                             .foregroundStyle(Color.tulaBrandFallback)
                             .monospacedDigit()
                     }
@@ -1480,9 +1480,9 @@ struct StatsView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text("View all")
-                                .font(.caption.weight(.semibold))
+                                .font(.tula(.caption).weight(.semibold))
                             Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.bold))
+                                .font(.tula(.caption2).weight(.bold))
                         }
                         .foregroundStyle(Color.tulaBrandFallback)
                     }
@@ -1493,10 +1493,10 @@ struct StatsView: View {
             if dayExpenses.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "leaf.fill")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.green.opacity(0.6))
                     Text("No expenses — a no-spend day!")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.tertiary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1526,13 +1526,13 @@ struct StatsView: View {
                             }
 
                             Text(expense.merchant ?? expense.category?.name ?? "Expense")
-                                .font(.caption)
+                                .font(.tula(.caption))
                                 .lineLimit(1)
 
                             Spacer()
 
                             Text(Currency.format(expense.amount, code: currencyCode))
-                                .font(.caption.weight(.medium))
+                                .font(.tula(.caption).weight(.medium))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
@@ -1545,7 +1545,7 @@ struct StatsView: View {
 
                     if dayExpenses.count > 4 {
                         Text("and \(dayExpenses.count - 4) more")
-                            .font(.caption2)
+                            .font(.tula(.caption2))
                             .foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
@@ -1592,13 +1592,13 @@ struct StatsView: View {
                 VStack(alignment: .leading, spacing: Spacing.sm) {
                     if let peak = weekdayData.max(by: { $0.total < $1.total }), peak.total > 0 {
                         Text("Peak day: ")
-                            .font(.caption.weight(.medium))
+                            .font(.tula(.caption).weight(.medium))
                             .foregroundStyle(.secondary)
                         + Text(peakDayName(peak.weekday))
-                            .font(.caption.weight(.bold))
+                            .font(.tula(.caption).weight(.bold))
                             .foregroundStyle(.primary)
                         + Text(" · \(Currency.format(peak.total, code: currencyCode))")
-                            .font(.caption.weight(.medium))
+                            .font(.tula(.caption).weight(.medium))
                             .foregroundStyle(.secondary)
                     }
 
@@ -1629,7 +1629,7 @@ struct StatsView: View {
                     .chartXAxis {
                         AxisMarks { _ in
                             AxisValueLabel()
-                                .font(.caption2.weight(.medium))
+                                .font(.tula(.caption2).weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -1648,17 +1648,17 @@ struct StatsView: View {
     private func weekdayAnnotation(item: (weekday: Int, name: String, total: Double, count: Int)) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("TOTAL SPENT")
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2).weight(.semibold))
                 .foregroundStyle(.secondary)
                 .kerning(0.3)
 
             Text(Currency.format(item.total, code: currencyCode))
-                .font(.title3.weight(.bold))
+                .font(.tula(.title3).weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(Color.tulaBrandFallback)
 
             Text(peakDayName(item.weekday))
-                .font(.caption.weight(.medium))
+                .font(.tula(.caption).weight(.medium))
                 .foregroundStyle(Color.tulaBrandFallback)
         }
         .padding(.horizontal, 12)
@@ -1732,12 +1732,12 @@ struct StatsView: View {
 
                 VStack(spacing: 2) {
                     Text("Total")
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2).weight(.medium))
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
                         .kerning(0.5)
                     Text(Currency.compact(totalThisPeriod, code: currencyCode))
-                        .font(.title3.weight(.semibold))
+                        .font(.tula(.title3).weight(.semibold))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -1753,12 +1753,12 @@ struct StatsView: View {
                             .fill(slice.color)
                             .frame(width: 8, height: 8)
                         Text(slice.name)
-                            .font(.caption.weight(.medium))
+                            .font(.tula(.caption).weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Text("\(Int((slice.fraction * 100).rounded()))%")
-                            .font(.caption2.weight(.semibold))
+                            .font(.tula(.caption2).weight(.semibold))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .contentTransition(.numericText(value: slice.fraction))
@@ -1827,22 +1827,22 @@ struct StatsView: View {
                             .fill(color.opacity(0.18))
                             .frame(width: 32, height: 32)
                         Image(systemName: category.iconKey)
-                            .font(.subheadline.weight(.medium))
+                            .font(.tula(.subheadline).weight(.medium))
                             .foregroundStyle(color)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(category.name)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.tula(.subheadline).weight(.semibold))
                         Text("\(percent)% of total")
-                            .font(.caption2)
+                            .font(.tula(.caption2))
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer()
 
                     Text(Currency.format(amount, code: currencyCode))
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .monospacedDigit()
 
                     Image(systemName: "chevron.right")
@@ -1887,24 +1887,24 @@ struct StatsView: View {
     private func merchantRow(rank: Int, name: String, count: Int, amount: Double) -> some View {
         HStack(spacing: Spacing.md) {
             Text("\(rank)")
-                .font(.subheadline.weight(.bold))
+                .font(.tula(.subheadline).weight(.bold))
                 .foregroundStyle(.secondary)
                 .frame(width: 24, alignment: .center)
                 .monospacedDigit()
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .lineLimit(1)
                 Text("\(count) transaction\(count == 1 ? "" : "s")")
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
 
             Text(Currency.format(amount, code: currencyCode))
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .monospacedDigit()
 
             Image(systemName: "chevron.right")
@@ -1924,9 +1924,9 @@ struct StatsView: View {
                 .frame(height: 60)
             VStack(spacing: 4) {
                 Text("Nothing to show yet")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Text("No expenses logged in this period")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
         }

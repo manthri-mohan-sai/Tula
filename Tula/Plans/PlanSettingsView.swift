@@ -206,9 +206,9 @@ struct PlanSettingsView: View {
                     }
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(status.title).font(.headline)
+                        Text(status.title).font(.tula(.headline))
                         Text(status.subtitle)
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -219,7 +219,7 @@ struct PlanSettingsView: View {
                 }
                 if !status.body.isEmpty {
                     Text(status.body)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button {
@@ -236,7 +236,7 @@ struct PlanSettingsView: View {
                     }
                 } label: {
                     Text(status.cta)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline).weight(.semibold))
                         .foregroundStyle(status.ctaIsPrimary ? Color.onBrand : Color.tulaBrandFallback)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(
@@ -281,14 +281,14 @@ struct PlanSettingsView: View {
         } ?? "under ₹3/day"
         return HStack(alignment: .center, spacing: Spacing.md) {
             Image(systemName: "flame.fill")
-                .font(.title3)
+                .font(.tula(.title3))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Pro yearly · \(introPrice) for the first year")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Text("Then \(regular)/yr · \(perDay)")
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -296,14 +296,14 @@ struct PlanSettingsView: View {
                 paywallPlan = .pro
                 showingPaywall = true
             }
-            .font(.subheadline.weight(.semibold))
+            .font(.tula(.subheadline).weight(.semibold))
             .buttonStyle(.borderedProminent)
             .tint(Color.tulaBrandFallback)
             Button {
                 withAnimation { promoCardDismissed = true }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption).weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
             }
@@ -333,7 +333,7 @@ struct PlanSettingsView: View {
                     trailing
                 } else {
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                        .font(.tula(.caption2).weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
             }

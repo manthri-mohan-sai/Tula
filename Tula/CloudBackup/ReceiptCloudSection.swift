@@ -42,11 +42,11 @@ struct ReceiptCloudSection: View {
             .tint(Color.tulaBrandFallback)
             if let usage = receipts.usage {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Receipt photos in the cloud").font(.subheadline.weight(.semibold))
+                    Text("Receipt photos in the cloud").font(.tula(.subheadline).weight(.semibold))
                     ProgressView(value: min(usage.fraction, 1))
                         .tint(usage.fraction >= Self.warnAt ? .orange : Color.tulaBrandFallback)
                     Text("\(Self.size(usage.bytes)) of \(Self.size(usage.capBytes))")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.tula(.caption)).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
                 warning(usage)
@@ -55,7 +55,7 @@ struct ReceiptCloudSection: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(job.total > 0 ? "Saving receipts · \(job.done) of \(job.total)" : "Saving receipts…")
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                         ProgressView(value: job.total > 0 ? Double(job.done) / Double(job.total) : 0)
                     }
                     Button("Cancel", role: .cancel) { job.cancel() }
@@ -77,7 +77,7 @@ struct ReceiptCloudSection: View {
                     }
                 }
             }
-            if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if let message { Text(message).font(.tula(.footnote)).foregroundStyle(.secondary) }
             if savedFolderShown {
                 Button {
                     if let url = URL(string: "shareddocuments://" + ReceiptSyncCenter.zipFolder.path) { openURL(url) }
@@ -145,15 +145,15 @@ struct ReceiptCloudSection: View {
             Label {
                 Text("Cloud storage is full. New receipt photos stay on this iPhone; save older ones as a ZIP and remove them from the cloud to make room.")
             } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-            .font(.footnote)
+            .font(.tula(.footnote))
         } else if let until = usage.blockedUntil, until > .now {
             Label("Daily upload limit reached. Receipt photos upload again tomorrow.", systemImage: "clock")
-                .font(.footnote)
+                .font(.tula(.footnote))
         } else if usage.fraction >= Self.warnAt {
             Label {
                 Text("Cloud storage is almost full. Save older receipts as a ZIP and remove them from the cloud to make room.")
             } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-            .font(.footnote)
+            .font(.tula(.footnote))
         }
     }
 

@@ -32,11 +32,11 @@ struct PlanPill: View {
         HStack(spacing: 3) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.caption2.weight(.bold))
+                    .font(.tula(.caption2).weight(.bold))
                     .accessibilityHidden(true)
             }
             Text(text)
-                .font(.caption2.weight(.bold))
+                .font(.tula(.caption2).weight(.bold))
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
@@ -77,14 +77,14 @@ struct PausedPlanBanner: View {
                 Spacer()
             }
             Text("This \(resource.singularNoun) is beyond the Free limit. It keeps tracking and stays visible, but it can't be edited on Free. You can still delete it.")
-                .font(.footnote)
+                .font(.tula(.footnote))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("See Plus") {
                 Haptics.tap()
                 showingPaywall = true
             }
-            .font(.footnote.weight(.semibold))
+            .font(.tula(.footnote).weight(.semibold))
             .foregroundStyle(Color.tulaBrandFallback)
         }
         .padding(Spacing.md)
@@ -141,16 +141,16 @@ struct PlanLimitSheet: View {
         VStack(spacing: Spacing.xl) {
             VStack(spacing: Spacing.sm) {
                 Image(systemName: resource.systemImage)
-                    .font(.title2.weight(.semibold))
+                    .font(.tula(.title2).weight(.semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
                 Text("Unlimited \(resource.pluralNoun) with Plus")
-                    .font(.title3.weight(.bold))
+                    .font(.tula(.title3).weight(.bold))
                     .multilineTextAlignment(.center)
                 Text("You're tracking \(used) \(resource.pluralNoun) — the Free limit. Plus adds unlimited accounts, budgets and recurring rules, full history and PDF reports.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -161,7 +161,7 @@ struct PlanLimitSheet: View {
                     .foregroundStyle(.green)
                     .accessibilityHidden(true)
                 Text("Your \(min(used, max)) \(resource.pluralNoun) keep working on Free. Nothing is ever locked or deleted.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
@@ -175,7 +175,7 @@ struct PlanLimitSheet: View {
                     showingPaywall = true
                 } label: {
                     Text("See Plus · \(plusYearlyPrice)/yr")
-                        .font(.body.weight(.semibold))
+                        .font(.tula(.body).weight(.semibold))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(Color.tulaBrandFallback,
@@ -184,7 +184,7 @@ struct PlanLimitSheet: View {
                 .buttonStyle(PressableScaleStyle(scale: 0.98))
 
                 Button("Not now") { dismiss() }
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -244,13 +244,13 @@ struct PlanPreviewLock: ViewModifier {
                 .overlay(alignment: .top) {
                     VStack(spacing: Spacing.sm) {
                         Image(systemName: "lock.fill")
-                            .font(.title3)
+                            .font(.tula(.title3))
                             .foregroundStyle(Color.tulaBrandFallback)
                             .accessibilityHidden(true)
                         Text(title)
-                            .font(.headline)
+                            .font(.tula(.headline))
                         Text(message)
-                            .font(.subheadline)
+                            .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                         Button {
@@ -258,7 +258,7 @@ struct PlanPreviewLock: ViewModifier {
                             showingPaywall = true
                         } label: {
                             Text("See \(plan.displayName)")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.tula(.subheadline).weight(.semibold))
                                 .foregroundStyle(Color.onBrand)
                                 .padding(.horizontal, Spacing.xl)
                                 .frame(minHeight: 44)
@@ -295,7 +295,7 @@ struct SensitiveDataNotice: View {
     var body: some View {
         if seen {
             Label(SensitiveDataCopy.short, systemImage: "lock.shield")
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
@@ -304,14 +304,14 @@ struct SensitiveDataNotice: View {
                     .foregroundStyle(Color.tulaBrandFallback)
                     .accessibilityHidden(true)
                 Text(SensitiveDataCopy.message)
-                    .font(.footnote)
+                    .font(.tula(.footnote))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button {
                     withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { seen = true }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
+                        .font(.tula(.caption).weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())

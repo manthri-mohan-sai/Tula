@@ -83,20 +83,20 @@ struct AccountsView: View {
     private var emptyState: some View {
         VStack(spacing: Spacing.md) {
             Image(systemName: "building.columns")
-                .font(.largeTitle)
+                .font(.tula(.largeTitle))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityHidden(true)
             Text("No accounts yet")
-                .font(.headline)
+                .font(.tula(.headline))
             Text("Add a bank, card, wallet, or cash account to start tracking balances.")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button {
                 showingAddAccount = true
             } label: {
                 Text("Add Account")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .padding(.horizontal, Spacing.lg)
                     .frame(minHeight: 44)
             }
@@ -181,15 +181,15 @@ private struct AccountListRow: View {
                     .fill(color.opacity(0.18))
                     .frame(width: 40, height: 40)
                 Image(systemName: account.iconKey)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(color)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                 Text(balanceLabel)
-                    .font(.caption)
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                 if isPausedByPlan {
                     PausedPlanBadge()
@@ -200,7 +200,7 @@ private struct AccountListRow: View {
 
             // No chevron: the row opens an edit sheet, not a push.
             Text(Currency.format(account.displayAmount, code: currencyCode))
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline).weight(.semibold))
                 .monospacedDigit()
         }
         .padding(.vertical, Spacing.md)
@@ -219,19 +219,19 @@ private struct ArchivedAccountRow: View {
                     .fill(Color.gray.opacity(0.15))
                     .frame(width: 40, height: 40)
                 Image(systemName: account.iconKey)
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
             }
 
             Text(account.name)
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
 
             Spacer()
 
             Button(action: onRestore) {
                 Text("Restore")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .foregroundStyle(.tint)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -588,11 +588,11 @@ struct AccountFormView: View {
             // Custom SF Symbol search
             VStack(alignment: .leading, spacing: 8) {
                 Text("Custom Icon")
-                    .font(.caption.weight(.medium))
+                    .font(.tula(.caption).weight(.medium))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     TextField("SF Symbol name, e.g. globe", text: $customIconSearch)
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if !customIconSearch.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -617,7 +617,7 @@ struct AccountFormView: View {
             iconKey = icon
         } label: {
             Image(systemName: icon)
-                .font(.body)
+                .font(.tula(.body))
                 .foregroundStyle(isSelected ? color.contrastingForeground : color.cardified())
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .padding(.vertical, Spacing.xs)

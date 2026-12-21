@@ -129,17 +129,17 @@ struct ImportView: View {
                         .fill(Color.indigo.opacity(0.12))
                         .frame(width: heroDiameter, height: heroDiameter)
                     Image(systemName: "square.and.arrow.down.fill")
-                        .font(.largeTitle)
+                        .font(.tula(.largeTitle))
                         .foregroundStyle(.indigo)
                 }
                 .accessibilityHidden(true)
                 .padding(.top, Spacing.xxxl)
 
                 Text("Select a CSV file")
-                    .font(.headline)
+                    .font(.tula(.headline))
                     .accessibilityAddTraits(.isHeader)
                 Text("Choose a Tula export or any CSV with expense data.")
-                    .font(.subheadline)
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, Spacing.xxl)
@@ -148,7 +148,7 @@ struct ImportView: View {
                     showingFilePicker = true
                 } label: {
                     Text("Choose File")
-                        .font(.headline)
+                        .font(.tula(.headline))
                         .foregroundStyle(.white)
                         .padding(.horizontal, Spacing.xxl)
                         .frame(minHeight: 44)
@@ -168,10 +168,10 @@ struct ImportView: View {
             VStack(alignment: .leading, spacing: Spacing.xl) {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Map your columns")
-                        .font(.title3.weight(.bold))
+                        .font(.tula(.title3).weight(.bold))
                         .accessibilityAddTraits(.isHeader)
                     Text("Tell us which columns contain which data. Date and Amount are required.")
-                        .font(.subheadline)
+                        .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, Spacing.lg)
@@ -216,14 +216,14 @@ struct ImportView: View {
         ViewThatFits(in: .horizontal) {
             HStack {
                 Label(label, systemImage: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .layoutPriority(1)
                 Spacer(minLength: Spacing.md)
                 picker()
             }
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Label(label, systemImage: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                 HStack {
                     Spacer(minLength: 0)
                     picker()
@@ -303,14 +303,14 @@ struct ImportView: View {
     private func statPill(count: Int, label: String, icon: String, color: Color) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
             Text("\(count)")
-                .font(.subheadline.weight(.bold))
+                .font(.tula(.subheadline).weight(.bold))
                 .foregroundStyle(.primary)
             Text(label)
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, Spacing.md)
@@ -324,32 +324,32 @@ struct ImportView: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.merchant ?? "Unknown")
-                    .font(.subheadline.weight(.medium))
+                    .font(.tula(.subheadline).weight(.medium))
                     .foregroundStyle(row.isDuplicate ? .secondary : .primary)
                 HStack(spacing: 6) {
                     if let cat = row.categoryName {
                         Text(cat)
-                            .font(.caption)
+                            .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                     }
                     Text(row.date, style: .date)
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 Text(Currency.format(row.amount, code: currencyCode, showDecimals: true))
-                    .font(.subheadline.weight(.semibold))
+                    .font(.tula(.subheadline).weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(row.isDuplicate ? .secondary : .primary)
                 if row.isDuplicate {
                     HStack(spacing: 3) {
                         Image(systemName: "doc.on.doc.fill")
-                            .font(.caption2)
+                            .font(.tula(.caption2))
                             .foregroundStyle(.orange)
                         Text("Duplicate")
-                            .font(.caption2.weight(.semibold))
+                            .font(.tula(.caption2).weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -369,9 +369,9 @@ struct ImportView: View {
             ProgressView()
                 .controlSize(.large)
             Text("Importing expenses…")
-                .font(.headline)
+                .font(.tula(.headline))
             Text("^[\(nonDuplicateCount) expense](inflect: true)")
-                .font(.subheadline)
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
             Spacer()
         }
@@ -389,7 +389,7 @@ struct ImportView: View {
                         .fill(Color.green.opacity(0.12))
                         .frame(width: heroDiameter, height: heroDiameter)
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.largeTitle)
+                        .font(.tula(.largeTitle))
                         .foregroundStyle(.green)
                 }
                 .accessibilityHidden(true)
@@ -397,13 +397,13 @@ struct ImportView: View {
 
                 VStack(spacing: Spacing.xs) {
                     Text("Import Complete")
-                        .font(.title2.weight(.bold))
+                        .font(.tula(.title2).weight(.bold))
                         .accessibilityAddTraits(.isHeader)
 
                     if let result = importResult {
                         VStack(spacing: 4) {
                             Text("^[\(result.imported) expense](inflect: true) imported")
-                                .font(.subheadline)
+                                .font(.tula(.subheadline))
                                 .foregroundStyle(.secondary)
                             if result.skipped > 0 {
                                 summaryLine(
@@ -428,7 +428,7 @@ struct ImportView: View {
                     dismiss()
                 } label: {
                     Text("Done")
-                        .font(.headline)
+                        .font(.tula(.headline))
                         .foregroundStyle(Color.onBrand)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
@@ -446,11 +446,11 @@ struct ImportView: View {
     private func summaryLine(icon: String, color: Color, text: Text) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.caption2)
+                .font(.tula(.caption2))
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
             text
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
