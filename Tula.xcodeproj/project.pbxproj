@@ -1075,7 +1075,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Tula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of your receipt to attach it to an expense and auto-fill the amount and merchant.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a receipt to fill in an expense, or scan a card to fill in an account. Everything is read on your iPhone.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tula uses Face ID to protect your expense data when App Lock is enabled.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "We use the microphone to capture voice input for quick expense logging.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose a photo of your receipt to attach it to an expense and auto-fill the amount and merchant.";
@@ -1118,7 +1118,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Tula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of your receipt to attach it to an expense and auto-fill the amount and merchant.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a receipt to fill in an expense, or scan a card to fill in an account. Everything is read on your iPhone.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tula uses Face ID to protect your expense data when App Lock is enabled.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "We use the microphone to capture voice input for quick expense logging.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose a photo of your receipt to attach it to an expense and auto-fill the amount and merchant.";

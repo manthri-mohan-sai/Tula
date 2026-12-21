@@ -1,0 +1,277 @@
+import SwiftUI
+import VisionKit
+import AVFoundation
+
+/// Live camera that reads a payment card (VisionKit's text scanner, on the
+/// phone). Finishes by itself once the number is confirmed; "Flip card" is
+/// for cards with the number on the back, and what the front showed (bank,
+/// credit/debit) is kept. Main app only: VisionKit must stay out of the share
+/// extension (see VisionKitRecognizer.swift).
+struct CardScannerView: View {
+    let onFinish: (CardReading) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+
+    @State private var accumulator = CardScanAccumulator()
+    @State private var showingBack = false
+    @State private var offerFlip = false
+    /// Nil until the camera permission is known.
+    @State private var cameraAllowed: Bool?
+    @State private var finished = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if cameraAllowed == false {
+                deniedView
+            } else if cameraAllowed == nil {
+                ProgressView().tint(.white)
+            } else if DataScannerViewController.isSupported {
+                CardDataScanner(onLines: handle)
+                    .ignoresSafeArea()
+                overlay
+            } else {
+                unsupportedView
+            }
+        }
+        .task {
+            cameraAllowed = await Self.requestCamera()
+            // Most cards show the number on the front; if not, say so.
+            try? await Task.sleep(for: .seconds(5))
+            if !accumulator.isComplete { withAnimation { offerFlip = true } }
+        }
+        .statusBarHidden()
+    }
+
+    // MARK: Overlay
+
+    private var overlay: some View {
+        VStack(spacing: Spacing.lg) {
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .foregroundStyle(.white)
+                    .frame(minHeight: 44)
+                Spacer()
+            }
+            .padding(.horizontal, Spacing.lg)
+
+            Spacer()
+
+            Text(hint)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, Spacing.xl)
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.updatesFrequently)
+
+            CardFrame(found: accumulator.isComplete)
+                .rotation3DEffect(.degrees(showingBack ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+                .padding(.horizontal, Spacing.xl)
+                .accessibilityHidden(true)
+
+            foundChips
+
+            Spacer()
+
+            VStack(spacing: Spacing.sm) {
+                if offerFlip && !accumulator.isComplete {
+                    Button(action: flip) {
+                        Label(showingBack ? "Flip back to the front" : "Flip card", systemImage: "arrow.left.arrow.right")
+                            .font(.headline)
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(.white, in: Capsule())
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if accumulator.hasAnything && !accumulator.isComplete {
+                    Button("Fill without the number") { finish() }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(minHeight: 44)
+                }
+                Text("Read on your iPhone. Tula keeps only the last 4 digits.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, Spacing.xl)
+            .padding(.bottom, Spacing.lg)
+        }
+    }
+
+    private var hint: String {
+        if accumulator.isComplete { return "Got it" }
+        if showingBack { return "Now show the back of the card" }
+        return offerFlip ? "Can't see the number? It may be on the back." : "Hold the card inside the frame"
+    }
+
+    @ViewBuilder
+    private var foundChips: some View {
+        let r = accumulator.result
+        let chips = [r.issuer?.name, r.network?.displayName, r.isCredit.map { $0 ? "Credit" : "Debit" }, r.last4.map { "•• \($0)" }]
+            .compactMap { $0 }
+        HStack(spacing: Spacing.sm) {
+            ForEach(chips, id: \.self) { chip in
+                Text(chip)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .frame(minHeight: 30)
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: chips)
+    }
+
+    // MARK: States
+
+    private var deniedView: some View {
+        ContentUnavailableView {
+            Label("Camera is off for Tula", systemImage: "camera.fill")
+        } description: {
+            Text("Allow camera access in Settings to scan a card, or type the last 4 digits instead.")
+        } actions: {
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+            Button("Cancel") { dismiss() }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var unsupportedView: some View {
+        ContentUnavailableView {
+            Label("Card scanning isn't available", systemImage: "creditcard.trianglebadge.exclamationmark")
+        } description: {
+            Text("Type the last 4 digits instead.")
+        } actions: {
+            Button("OK") { dismiss() }
+        }
+        .foregroundStyle(.white)
+    }
+
+    // MARK: Actions
+
+    private func handle(_ lines: [String]) {
+        guard !finished else { return }
+        let wasComplete = accumulator.isComplete
+        accumulator.add(CardTextReader.read(lines))
+        if accumulator.isComplete && !wasComplete {
+            Haptics.success()
+            Task {
+                // A beat to see "Got it" and the chips before closing.
+                try? await Task.sleep(for: .milliseconds(700))
+                finish()
+            }
+        }
+    }
+
+    private func flip() {
+        Haptics.tap()
+        accumulator.flipped()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8)) { showingBack.toggle() }
+    }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        onFinish(accumulator.result)
+        dismiss()
+    }
+
+    private static func requestCamera() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .video)
+        default: return false
+        }
+    }
+}
+
+/// The card-shaped outline (ISO ID-1 proportions).
+private struct CardFrame: View {
+    let found: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(found ? Color.green : .white, lineWidth: 3)
+            .aspectRatio(85.6 / 53.98, contentMode: .fit)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(.white.opacity(0.04))
+            )
+            .animation(.easeOut(duration: 0.2), value: found)
+    }
+}
+
+/// VisionKit's live text scanner, reporting each update's text lines.
+private struct CardDataScanner: UIViewControllerRepresentable {
+    let onLines: ([String]) -> Void
+
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner = DataScannerViewController(
+            recognizedDataTypes: [.text()],
+            qualityLevel: .accurate,
+            recognizesMultipleItems: true,
+            isHighFrameRateTrackingEnabled: false,
+            isPinchToZoomEnabled: false,
+            isGuidanceEnabled: false,
+            isHighlightingEnabled: false
+        )
+        return scanner
+    }
+
+    /// Started here rather than in make: scanning needs the view on screen.
+    func updateUIViewController(_ uiViewController: DataScannerViewController, context: Context) {
+        context.coordinator.onLines = onLines
+        context.coordinator.start(uiViewController)
+    }
+
+    static func dismantleUIViewController(_ uiViewController: DataScannerViewController, coordinator: Coordinator) {
+        coordinator.stream?.cancel()
+        uiViewController.stopScanning()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onLines: onLines) }
+
+    @MainActor
+    final class Coordinator {
+        var onLines: ([String]) -> Void
+        var stream: Task<Void, Never>?
+
+        init(onLines: @escaping ([String]) -> Void) { self.onLines = onLines }
+
+        private var attempts = 0
+
+        func start(_ scanner: DataScannerViewController) {
+            guard stream == nil else { return }
+            if !scanner.isScanning {
+                do {
+                    try scanner.startScanning()
+                } catch {
+                    // Not on screen yet, or the camera is busy: try again shortly.
+                    attempts += 1
+                    guard attempts < 5 else { return }
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .milliseconds(300))
+                        self?.start(scanner)
+                    }
+                    return
+                }
+            }
+            stream = Task { [weak self] in
+                for await items in scanner.recognizedItems {
+                    let lines = items.compactMap { item -> String? in
+                        if case .text(let text) = item { return text.transcript }
+                        return nil
+                    }
+                    self?.onLines(lines)
+                }
+            }
+        }
+    }
+}

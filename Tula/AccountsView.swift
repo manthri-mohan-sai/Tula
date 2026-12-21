@@ -293,6 +293,7 @@ struct AccountFormView: View {
     @State private var last4Digits: String
 
     @State private var showingDeleteConfirm = false
+    @State private var showingCardScanner = false
 
     init(account: Account? = nil) {
         self.existingAccount = account
@@ -354,6 +355,19 @@ struct AccountFormView: View {
                             .listRowBackground(Color.clear)
                     }
                 }
+                if kind == .bank || kind == .creditCard {
+                    Section {
+                        Button {
+                            Haptics.tap()
+                            showingCardScanner = true
+                        } label: {
+                            Label("Scan card", systemImage: "creditcard.viewfinder")
+                        }
+                    } footer: {
+                        Text("Fills in the bank, card type and last 4 digits. Read on your iPhone; only the last 4 are kept.")
+                    }
+                }
+
                 Section("Name") {
                     TextField("e.g. HDFC Bank, ICICI CC", text: $name)
                         .limitText($name, to: TextLimits.name)
@@ -472,6 +486,9 @@ struct AccountFormView: View {
                         }
                     }
                 }
+            }
+            .fullScreenCover(isPresented: $showingCardScanner) {
+                CardScannerView(onFinish: applyScan)
             }
             .navigationTitle(isEditing ? "Edit Account" : "New Account")
             .navigationBarTitleDisplayMode(.inline)
@@ -622,6 +639,18 @@ struct AccountFormView: View {
         return existingAccount.expenses.isEmpty
             && existingAccount.outgoingTransfers.isEmpty
             && existingAccount.incomingTransfers.isEmpty
+    }
+
+    /// Fills what the card showed. The name is only filled when empty, and
+    /// type and colour only for a new account.
+    private func applyScan(_ reading: CardReading) {
+        if let last4 = reading.last4 { last4Digits = last4 }
+        if !isEditing, let isCredit = reading.isCredit { kind = isCredit ? .creditCard : .bank }
+        if name.trimmingCharacters(in: .whitespaces).isEmpty,
+           let suggested = reading.suggestedName(isCreditAccount: kind == .creditCard) {
+            name = String(suggested.prefix(TextLimits.name))
+        }
+        if !isEditing, let hex = reading.issuer?.colorHex { colorHex = hex }
     }
 
     private func save() {
