@@ -81,6 +81,8 @@ nonisolated struct CardReading: Sendable, Equatable {
     var issuer: CardIssuer?
     /// From the words "credit" / "debit" when printed.
     var isCredit: Bool?
+    /// The number was read whole on one line, the strongest kind of read.
+    var fromOneLine = false
 }
 
 nonisolated enum CardTextReader {
@@ -93,7 +95,9 @@ nonisolated enum CardTextReader {
         let text = lines.joined(separator: " ")
         let words = normalizedWords(text)
         var reading = CardReading(issuer: issuer(in: words), isCredit: creditOrDebit(in: words))
-        if let number = lines.lazy.compactMap(cardNumber(in:)).first ?? cardNumber(in: text) {
+        let oneLine = lines.lazy.compactMap(cardNumber(in:)).first
+        reading.fromOneLine = oneLine != nil
+        if let number = oneLine ?? cardNumber(in: text) {
             reading.last4 = String(number.suffix(4))
             reading.network = CardNetwork.of(number)
             // Amex issues its own cards.
@@ -136,7 +140,10 @@ nonisolated enum CardTextReader {
     /// Runs of digits in reading order, after fixing look-alike letters inside
     /// runs that are already (nearly) all digits, so names and words are left alone.
     static func digitGroups(in text: String) -> [String] {
-        let map: [Character: Character] = ["O": "0", "o": "0", "D": "0", "I": "1", "l": "1", "|": "1", "S": "5", "B": "8", "Z": "2"]
+        let map: [Character: Character] = [
+            "O": "0", "o": "0", "D": "0", "U": "0", "I": "1", "l": "1", "i": "1", "|": "1", "Z": "2", "z": "2",
+            "A": "4", "S": "5", "s": "5", "G": "6", "b": "6", "T": "7", "B": "8", "g": "9", "q": "9",
+        ]
         var groups: [String] = []
         var run = ""
         func flush() {
@@ -183,8 +190,9 @@ nonisolated enum CardTextReader {
 }
 
 /// Builds one answer from many camera frames, across both sides of the card.
-/// The number counts once the same last 4 and network are read on
-/// `confirmations` frames, which keeps a misread from slipping through.
+/// A number read whole on one line counts at once (the Luhn check already
+/// rejects a misread digit); one pieced together across lines counts once the
+/// same last 4 and network are read on `confirmations` frames.
 nonisolated struct CardScanAccumulator: Sendable {
     var confirmations = 2
     private(set) var result = CardReading()
@@ -205,7 +213,7 @@ nonisolated struct CardScanAccumulator: Sendable {
             candidate = (last4, reading.network)
             seen = 1
         }
-        if seen >= confirmations {
+        if seen >= confirmations || reading.fromOneLine {
             result.last4 = last4
             result.network = reading.network
         }

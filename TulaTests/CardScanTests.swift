@@ -90,23 +90,22 @@ struct CardScanAccumulatorTests {
 
     private func reading(_ lines: String...) -> CardReading { CardTextReader.read(lines) }
 
-    @Test("the number counts after two matching frames")
-    func confirmation() {
+    @Test("a number read whole on one line counts at once")
+    func oneLine() {
         var acc = CardScanAccumulator()
-        acc.add(reading("4111 1111 1111 1111"))
-        #expect(!acc.isComplete)
         acc.add(reading("4111 1111 1111 1111"))
         #expect(acc.isComplete)
         #expect(acc.result.last4 == "1111")
     }
 
-    @Test("a different read resets the count")
-    func mismatch() {
+    @Test("a number pieced across lines needs two matching frames")
+    func pieced() {
         var acc = CardScanAccumulator()
-        acc.add(reading("4111 1111 1111 1111"))
-        acc.add(reading("5555 5555 5555 4444"))
+        acc.add(reading("4111", "1111", "1111", "1111"))
         #expect(!acc.isComplete)
-        acc.add(reading("5555 5555 5555 4444"))
+        acc.add(reading("5555", "5555", "5555", "4444"))
+        #expect(!acc.isComplete)
+        acc.add(reading("5555", "5555", "5555", "4444"))
         #expect(acc.result.last4 == "4444")
     }
 
@@ -114,11 +113,10 @@ struct CardScanAccumulatorTests {
     func flip() {
         var acc = CardScanAccumulator()
         acc.add(reading("AXIS BANK", "Credit Card"))
-        acc.add(reading("4111 1111 1111 1111"))
+        acc.add(reading("4111", "1111", "1111", "1111"))
         acc.flipped()
         #expect(acc.hasAnything && !acc.isComplete)
         acc.add(reading("5555 5555 5555 4444", "Authorised signature"))
-        acc.add(reading("5555 5555 5555 4444"))
         #expect(acc.result.issuer?.name == "Axis Bank")
         #expect(acc.result.isCredit == true)
         #expect(acc.result.last4 == "4444")
