@@ -193,7 +193,7 @@ enum CategoryClassifier {
             // Falls back to Entertainment for anyone without a Subscriptions category.
             synonyms: ["subscription", "entertain"],
             tokens: ["netflix", "spotify", "hotstar", "jiocinema", "zee5", "sonyliv",
-                     "youtube", "icloud", "chatgpt", "subscription", "membership", "ott"]
+                     "youtube", "icloud", "chatgpt", "subscription", "ott"]
         ),
         Lexicon(
             canonical: "Insurance",
