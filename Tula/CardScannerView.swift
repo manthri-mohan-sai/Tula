@@ -1,6 +1,5 @@
 import SwiftUI
 import VisionKit
-import Vision
 import AVFoundation
 
 /// Live camera that reads a payment card (VisionKit's text scanner, on the
@@ -252,7 +251,6 @@ private struct CardDataScanner: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ uiViewController: DataScannerViewController, coordinator: Coordinator) {
         coordinator.stream?.cancel()
-        coordinator.photos?.cancel()
         uiViewController.stopScanning()
     }
 
@@ -284,9 +282,6 @@ private struct CardDataScanner: UIViewControllerRepresentable {
 
         var onLines: ([String]) -> Void
         var stream: Task<Void, Never>?
-        /// A second reader: a still every so often, read by Vision with
-        /// language correction off (Live Text's correction can turn digits into letters).
-        var photos: Task<Void, Never>?
 
         init(onLines: @escaping ([String]) -> Void) { self.onLines = onLines }
 
@@ -316,55 +311,6 @@ private struct CardDataScanner: UIViewControllerRepresentable {
                     self?.onLines(Self.readingOrder(items))
                 }
             }
-            photos = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(1_200))
-                    guard !Task.isCancelled, let image = try? await scanner.capturePhoto() else { continue }
-                    let lines = await CardPhotoReader.lines(in: image)
-                    if !lines.isEmpty { self?.onLines(lines) }
-                }
-            }
-        }
-    }
-}
-
-/// Reads a still with Vision, language correction off, lines in reading order.
-/// Runs off the main actor.
-private nonisolated enum CardPhotoReader {
-    @concurrent static func lines(in image: UIImage) async -> [String] {
-        guard let cgImage = image.cgImage else { return [] }
-        let orientation = Self.orientation(image.imageOrientation)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["en-US"]
-        try? VNImageRequestHandler(cgImage: cgImage, orientation: orientation).perform([request])
-        let found = (request.results ?? []).compactMap { obs -> (text: String, box: CGRect)? in
-            obs.topCandidates(1).first.map { ($0.string, obs.boundingBox) }
-        }
-        // Vision's origin is bottom-left: a higher maxY is higher on the card.
-        var rows: [[(text: String, box: CGRect)]] = []
-        for item in found.sorted(by: { $0.box.maxY > $1.box.maxY }) {
-            if let anchor = rows.last?.first, abs(item.box.maxY - anchor.box.maxY) < max(item.box.height, anchor.box.height) / 2 {
-                rows[rows.count - 1].append(item)
-            } else {
-                rows.append([item])
-            }
-        }
-        return rows.flatMap { row in row.sorted { $0.box.minX < $1.box.minX } }.map(\.text)
-    }
-
-    private static func orientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
-        switch o {
-        case .up: .up
-        case .down: .down
-        case .left: .left
-        case .right: .right
-        case .upMirrored: .upMirrored
-        case .downMirrored: .downMirrored
-        case .leftMirrored: .leftMirrored
-        case .rightMirrored: .rightMirrored
-        @unknown default: .up
         }
     }
 }
