@@ -1,12 +1,10 @@
 import SwiftUI
-import VisionKit
 import AVFoundation
 
-/// Live camera that reads a payment card (VisionKit's text scanner, on the
-/// phone). Finishes by itself once the number is confirmed; "Flip card" is
-/// for cards with the number on the back, and what the front showed (bank,
-/// credit/debit) is kept. Main app only: VisionKit must stay out of the share
-/// extension (see VisionKitRecognizer.swift).
+/// Live camera that reads a payment card on the phone (CardCamera: video
+/// frames into Vision, silent). Finishes by itself once the number is
+/// confirmed; "Flip card" is for cards with the number on the back, and what
+/// the front showed (bank, credit/debit) is kept.
 struct CardScannerView: View {
     let onFinish: (CardReading) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -22,6 +20,7 @@ struct CardScannerView: View {
     /// The number is in but the bank isn't: keep reading (often the other side
     /// names it) until it shows up or the user taps Done.
     @State private var waitingForBank = false
+    @State private var camera = CardCamera()
 
     var body: some View {
         ZStack {
@@ -30,9 +29,14 @@ struct CardScannerView: View {
                 deniedView
             } else if cameraAllowed == nil {
                 ProgressView().tint(.white)
-            } else if DataScannerViewController.isSupported {
-                CardDataScanner(onLines: handle)
+            } else if AVCaptureDevice.default(for: .video) != nil {
+                CardCameraPreview(session: camera.session)
                     .ignoresSafeArea()
+                    .task {
+                        camera.start()
+                        for await lines in camera.lines { handle(lines) }
+                    }
+                    .onDisappear { camera.stop() }
                 overlay
             } else {
                 unsupportedView
@@ -223,94 +227,5 @@ private struct CardFrame: View {
                     .fill(.white.opacity(0.04))
             )
             .animation(.easeOut(duration: 0.2), value: found)
-    }
-}
-
-/// VisionKit's live text scanner, reporting each update's text lines.
-private struct CardDataScanner: UIViewControllerRepresentable {
-    let onLines: ([String]) -> Void
-
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(
-            recognizedDataTypes: [.text()],
-            qualityLevel: .accurate,
-            recognizesMultipleItems: true,
-            isHighFrameRateTrackingEnabled: false,
-            isPinchToZoomEnabled: true,
-            isGuidanceEnabled: false,
-            isHighlightingEnabled: false
-        )
-        return scanner
-    }
-
-    /// Started here rather than in make: scanning needs the view on screen.
-    func updateUIViewController(_ uiViewController: DataScannerViewController, context: Context) {
-        context.coordinator.onLines = onLines
-        context.coordinator.start(uiViewController)
-    }
-
-    static func dismantleUIViewController(_ uiViewController: DataScannerViewController, coordinator: Coordinator) {
-        coordinator.stream?.cancel()
-        uiViewController.stopScanning()
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(onLines: onLines) }
-
-    @MainActor
-    final class Coordinator {
-        /// Text items in reading order: rows top to bottom (items within half a
-        /// line of each other share a row), then left to right. The scanner
-        /// reports items in the order it found them, which splits a printed
-        /// card number into groups out of order.
-        static func readingOrder(_ items: [RecognizedItem]) -> [String] {
-            let texts = items.compactMap { item -> (text: String, x: CGFloat, y: CGFloat, height: CGFloat)? in
-                guard case .text(let text) = item else { return nil }
-                let b = text.bounds
-                let y = min(b.topLeft.y, b.topRight.y)
-                return (text.transcript, min(b.topLeft.x, b.bottomLeft.x), y, max(b.bottomLeft.y, b.bottomRight.y) - y)
-            }
-            var rows: [[(text: String, x: CGFloat, y: CGFloat, height: CGFloat)]] = []
-            for item in texts.sorted(by: { $0.y < $1.y }) {
-                if let anchor = rows.last?.first, abs(item.y - anchor.y) < max(item.height, anchor.height) / 2 {
-                    rows[rows.count - 1].append(item)
-                } else {
-                    rows.append([item])
-                }
-            }
-            return rows.flatMap { row in row.sorted { $0.x < $1.x } }.map(\.text)
-        }
-
-        var onLines: ([String]) -> Void
-        var stream: Task<Void, Never>?
-
-        init(onLines: @escaping ([String]) -> Void) { self.onLines = onLines }
-
-        private var attempts = 0
-
-        func start(_ scanner: DataScannerViewController) {
-            guard stream == nil else { return }
-            if !scanner.isScanning {
-                do {
-                    try scanner.startScanning()
-                } catch {
-                    // Not on screen yet, or the camera is busy: try again shortly.
-                    attempts += 1
-                    guard attempts < 5 else { return }
-                    Task { [weak self] in
-                        try? await Task.sleep(for: .milliseconds(300))
-                        self?.start(scanner)
-                    }
-                    return
-                }
-            }
-            // Phone cameras can't focus closer than ~15–20 cm; at 2× the card fills
-            // the frame from a distance where it's sharp.
-            scanner.zoomFactor = min(max(2, scanner.minZoomFactor), scanner.maxZoomFactor)
-            stream = Task { [weak self] in
-                for await items in scanner.recognizedItems {
-                    self?.onLines(Self.readingOrder(items))
-                }
-            }
-        }
     }
 }
