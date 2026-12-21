@@ -48,28 +48,28 @@ nonisolated struct CardIssuer: Sendable, Equatable {
 
     /// More specific names come first ("state bank of india" before "bank of india").
     static let known: [CardIssuer] = [
-        CardIssuer(name: "HDFC Bank", keywords: ["hdfc"], colorHex: "#004C8F"),
-        CardIssuer(name: "ICICI Bank", keywords: ["icici"], colorHex: "#AE282E"),
-        CardIssuer(name: "SBI", keywords: ["sbi", "sbi card", "state bank of india", "state bank"], colorHex: "#22409A"),
-        CardIssuer(name: "Axis Bank", keywords: ["axis", "axis bank"], colorHex: "#97144D"),
-        CardIssuer(name: "Kotak", keywords: ["kotak"], colorHex: "#ED1C24"),
-        CardIssuer(name: "IDFC FIRST", keywords: ["idfc"], colorHex: "#9C1D26"),
-        CardIssuer(name: "IndusInd", keywords: ["indusind"], colorHex: "#98272A"),
-        CardIssuer(name: "Yes Bank", keywords: ["yes bank"], colorHex: "#00518F"),
-        CardIssuer(name: "RBL Bank", keywords: ["rbl"], colorHex: "#21409A"),
-        CardIssuer(name: "AU Bank", keywords: ["au bank", "au small finance"], colorHex: "#6C2C91"),
-        CardIssuer(name: "Federal Bank", keywords: ["federal bank"], colorHex: "#F7A800"),
-        CardIssuer(name: "IDBI Bank", keywords: ["idbi"], colorHex: "#00836C"),
-        CardIssuer(name: "Bank of Baroda", keywords: ["bank of baroda", "bob financial", "bobcard"], colorHex: "#F15A29"),
-        CardIssuer(name: "PNB", keywords: ["punjab national bank", "pnb"], colorHex: "#A20A3A"),
-        CardIssuer(name: "Canara Bank", keywords: ["canara"], colorHex: "#0091D5"),
-        CardIssuer(name: "Union Bank", keywords: ["union bank"], colorHex: "#E31E24"),
-        CardIssuer(name: "Indian Bank", keywords: ["indian bank"], colorHex: "#1D4E9A"),
-        CardIssuer(name: "Bank of India", keywords: ["bank of india"], colorHex: "#F58220"),
-        CardIssuer(name: "Standard Chartered", keywords: ["standard chartered"], colorHex: "#0072AA"),
+        CardIssuer(name: "HDFC Bank", keywords: ["hdfc", "hdfcbank", "regalia", "infinia", "moneyback", "tata neu"], colorHex: "#004C8F"),
+        CardIssuer(name: "ICICI Bank", keywords: ["icici", "icicibank", "rubyx", "sapphiro", "coral", "amazon pay"], colorHex: "#AE282E"),
+        CardIssuer(name: "SBI", keywords: ["sbi", "sbi card", "state bank of india", "state bank", "sbicard", "onlinesbi", "simplyclick", "simplysave"], colorHex: "#22409A"),
+        CardIssuer(name: "Axis Bank", keywords: ["axis", "axis bank", "axisbank", "magnus", "atlas"], colorHex: "#97144D"),
+        CardIssuer(name: "Kotak", keywords: ["kotak", "kotakbank", "kotak811"], colorHex: "#ED1C24"),
+        CardIssuer(name: "IDFC FIRST", keywords: ["idfc", "idfcfirstbank", "idfcfirst"], colorHex: "#9C1D26"),
+        CardIssuer(name: "IndusInd", keywords: ["indusind", "indusindbank"], colorHex: "#98272A"),
+        CardIssuer(name: "Yes Bank", keywords: ["yes bank", "yesbank"], colorHex: "#00518F"),
+        CardIssuer(name: "RBL Bank", keywords: ["rbl", "rblbank"], colorHex: "#21409A"),
+        CardIssuer(name: "AU Bank", keywords: ["au bank", "au small finance", "aubank", "au small finance bank"], colorHex: "#6C2C91"),
+        CardIssuer(name: "Federal Bank", keywords: ["federal bank", "federalbank"], colorHex: "#F7A800"),
+        CardIssuer(name: "IDBI Bank", keywords: ["idbi", "idbibank"], colorHex: "#00836C"),
+        CardIssuer(name: "Bank of Baroda", keywords: ["bank of baroda", "bob financial", "bobcard", "bankofbaroda"], colorHex: "#F15A29"),
+        CardIssuer(name: "PNB", keywords: ["punjab national bank", "pnb", "pnbindia"], colorHex: "#A20A3A"),
+        CardIssuer(name: "Canara Bank", keywords: ["canara", "canarabank"], colorHex: "#0091D5"),
+        CardIssuer(name: "Union Bank", keywords: ["union bank", "unionbankofindia", "union bank of india"], colorHex: "#E31E24"),
+        CardIssuer(name: "Indian Bank", keywords: ["indian bank", "indianbank"], colorHex: "#1D4E9A"),
+        CardIssuer(name: "Bank of India", keywords: ["bank of india", "bankofindia"], colorHex: "#F58220"),
+        CardIssuer(name: "Standard Chartered", keywords: ["standard chartered", "sc com", "standardchartered"], colorHex: "#0072AA"),
         CardIssuer(name: "HSBC", keywords: ["hsbc"], colorHex: "#DB0011"),
         CardIssuer(name: "Citi", keywords: ["citi", "citibank"], colorHex: "#003B70"),
-        CardIssuer(name: "American Express", keywords: ["american express"], colorHex: "#2E77BB"),
+        CardIssuer(name: "American Express", keywords: ["american express", "americanexpress", "amex"], colorHex: "#2E77BB"),
         CardIssuer(name: "OneCard", keywords: ["onecard"], colorHex: "#1C1C1E"),
     ]
 }
@@ -96,6 +96,10 @@ nonisolated enum CardTextReader {
         if let number = lines.lazy.compactMap(cardNumber(in:)).first ?? cardNumber(in: text) {
             reading.last4 = String(number.suffix(4))
             reading.network = CardNetwork.of(number)
+            // Amex issues its own cards.
+            if reading.network == .amex, reading.issuer == nil {
+                reading.issuer = CardIssuer.known.first { $0.name == "American Express" }
+            }
         }
         return reading
     }

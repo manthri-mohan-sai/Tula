@@ -19,6 +19,9 @@ struct CardScannerView: View {
     /// Nil until the camera permission is known.
     @State private var cameraAllowed: Bool?
     @State private var finished = false
+    /// The number is in but the bank isn't: keep reading (often the other side
+    /// names it) until it shows up or the user taps Done.
+    @State private var waitingForBank = false
 
     var body: some View {
         ZStack {
@@ -76,7 +79,7 @@ struct CardScannerView: View {
             Spacer()
 
             VStack(spacing: Spacing.sm) {
-                if offerFlip && !accumulator.isComplete {
+                if (offerFlip && !accumulator.isComplete) || waitingForBank {
                     Button(action: flip) {
                         Label(showingBack ? "Flip back to the front" : "Flip card", systemImage: "arrow.left.arrow.right")
                             .font(.headline)
@@ -86,7 +89,12 @@ struct CardScannerView: View {
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if accumulator.hasAnything && !accumulator.isComplete {
+                if waitingForBank {
+                    Button("Done") { finish() }
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(minHeight: 44)
+                } else if accumulator.hasAnything && !accumulator.isComplete {
                     Button("Fill without the number") { finish() }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white.opacity(0.85))
@@ -103,6 +111,7 @@ struct CardScannerView: View {
     }
 
     private var hint: String {
+        if waitingForBank { return "Got the number. Now show the side with the bank's name." }
         if accumulator.isComplete { return "Got it" }
         if showingBack { return "Now show the back of the card" }
         return offerFlip ? "Can't see the number? It may be on the back." : "Hold the card inside the frame"
@@ -159,14 +168,23 @@ struct CardScannerView: View {
     private func handle(_ lines: [String]) {
         guard !finished else { return }
         let wasComplete = accumulator.isComplete
+        let hadBank = accumulator.result.issuer != nil
         accumulator.add(CardTextReader.read(lines))
-        if accumulator.isComplete && !wasComplete {
-            Haptics.success()
-            Task {
-                // A beat to see "Got it" and the chips before closing.
-                try? await Task.sleep(for: .milliseconds(700))
-                finish()
-            }
+        guard accumulator.isComplete else { return }
+        if !wasComplete { Haptics.success() }
+        if accumulator.result.issuer != nil {
+            if !wasComplete || (waitingForBank && !hadBank) { finishSoon() }
+        } else if !wasComplete {
+            withAnimation { waitingForBank = true }
+        }
+    }
+
+    /// A beat to see "Got it" and the chips before closing.
+    private func finishSoon() {
+        waitingForBank = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            finish()
         }
     }
 

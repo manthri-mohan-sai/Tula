@@ -69,6 +69,14 @@ struct CardTextReaderTests {
         #expect(CardTextReader.read(["Taxis welcome"]).issuer == nil)
     }
 
+    @Test("the bank from its website or card name when the logo can't be read")
+    func issuerFallbacks() {
+        #expect(CardTextReader.read(["Visit www.hdfcbank.com"]).issuer?.name == "HDFC Bank")
+        #expect(CardTextReader.read(["sbicard.com/help"]).issuer?.name == "SBI")
+        #expect(CardTextReader.read(["MAGNUS"]).issuer?.name == "Axis Bank")
+        #expect(CardTextReader.read(["3782 822463 10005"]).issuer?.name == "American Express")
+    }
+
     @Test("credit or debit from the printed words")
     func kind() {
         #expect(CardTextReader.read(["ICICI Bank", "Credit Card"]).isCredit == true)
