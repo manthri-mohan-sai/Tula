@@ -132,6 +132,7 @@ struct ExportView: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 } footer: {
                     Text("CSV opens in Excel, Numbers, or any spreadsheet app. PDF is a paginated report you can save or print.")
+                        .font(.tula(.footnote))
                 }
             }
             .navigationTitle("Export")
@@ -205,8 +206,10 @@ struct ExportView: View {
             }
         } header: {
             Text("Privacy")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text(privacyFooter)
+                .font(.tula(.footnote))
         }
     }
 

@@ -71,9 +71,12 @@ struct PeopleView: View {
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     } footer: {
-                        if !unlocked {
-                            Text("Recording new lending or borrowing is part of Plus. Repayments still work on every plan.")
+                        Group {
+                            if !unlocked {
+                                Text("Recording new lending or borrowing is part of Plus. Repayments still work on every plan.")
+                            }
                         }
+                        .font(.tula(.footnote))
                     }
                     if !open.isEmpty {
                         Section("Open") {
@@ -86,17 +89,20 @@ struct PeopleView: View {
                                 ForEach(settled) { person in row(person) }
                             }
                         } header: {
-                            Button {
-                                withAnimation(.snappy) { showsSettled.toggle() }
-                            } label: {
-                                HStack {
-                                    Text("Settled · \(settled.count)")
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .rotationEffect(.degrees(showsSettled ? 90 : 0))
+                            Group {
+                                Button {
+                                    withAnimation(.snappy) { showsSettled.toggle() }
+                                } label: {
+                                    HStack {
+                                        Text("Settled · \(settled.count)")
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .rotationEffect(.degrees(showsSettled ? 90 : 0))
+                                    }
                                 }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                            .font(.tula(.subheadline, weight: .medium))
                         }
                     }
                 }
@@ -152,7 +158,6 @@ struct PeopleView: View {
                 .foregroundStyle(.secondary)
             Text(Currency.format(amount, code: currencyCode))
                 .font(.tula(.title3, weight: .bold))
-                .monospacedDigit()
                 .foregroundStyle(amount < DebtMath.epsilon ? Color.secondary : color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)

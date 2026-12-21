@@ -4035,7 +4035,6 @@ private struct QuickLogBar: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Currency.format(only.amount, code: currencyCode))
                             .font(.tula(.title3, weight: .heavy))
-                            .monospacedDigit()
                         let sub = previewSubtitle(only)
                         if !sub.isEmpty {
                             Text(sub)
@@ -4265,7 +4264,6 @@ private struct QuickLogBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Currency.format(debt.amount, code: currencyCode))
                     .font(.tula(.title3, weight: .heavy))
-                    .monospacedDigit()
                 Text(debt.kind == .principal && !DebtLedger.canAddPrincipal
                      ? "\(debt.summary) · part of Plus"
                      : "\(debt.summary) · not spending")

@@ -419,6 +419,7 @@ struct FilterSheet: View {
             }
         } header: {
             Text("Categories")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -449,11 +450,14 @@ struct FilterSheet: View {
             Toggle("Has a receipt photo", isOn: $draft.hasReceipt)
                 .disabled(!paidFiltersUnlocked)
         } header: {
-            HStack {
-                Text("More filters")
-                Spacer()
-                if !paidFiltersUnlocked { LockedPlanPill(plan: .plus) }
+            Group {
+                HStack {
+                    Text("More filters")
+                    Spacer()
+                    if !paidFiltersUnlocked { LockedPlanPill(plan: .plus) }
+                }
             }
+            .font(.tula(.subheadline, weight: .medium))
         } footer: {
             if !paidFiltersUnlocked {
                 Button("Merchant, how it was added and receipts are on Plus and Pro. See plans") {

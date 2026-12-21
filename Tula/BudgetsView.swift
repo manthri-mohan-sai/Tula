@@ -525,7 +525,6 @@ struct OverallBudgetCard: View {
                     .foregroundStyle(isOverBudget ? Color.red : Color.tulaBrandFallback)
                 Text(Currency.format(isOverBudget ? totalMonthlySpent - displayTotal : safeToSpendToday, code: currencyCode))
                     .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
-                    .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
@@ -560,7 +559,6 @@ struct OverallBudgetCard: View {
             VStack(spacing: 0) {
                 Text("\(Int((min(progress, 9.99) * 100).rounded()))%")
                     .font(.tulaSystem(size: 22, weight: .bold, design: .rounded))
-                    .monospacedDigit()
                 Text("spent")
                     .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
@@ -659,7 +657,6 @@ struct OverallBudgetCard: View {
                 Text(Currency.format(displayTotal, code: currencyCode))
                     .font(.tula(.title2, weight: .bold))
                     .foregroundStyle(displayTotal > 0 ? .primary : .secondary)
-                    .monospacedDigit()
                     .contentTransition(.numericText(value: displayTotal))
                     .animation(.snappy(duration: 0.35), value: displayTotal)
 
@@ -676,7 +673,6 @@ struct OverallBudgetCard: View {
                         Text(Currency.format(totalMonthlySpent - displayTotal, code: currencyCode))
                             .font(.tula(.title3, weight: .semibold))
                             .foregroundStyle(.red)
-                            .monospacedDigit()
                         Text("Over budget")
                             .font(.tula(.caption))
                             .foregroundStyle(.red)
@@ -685,7 +681,6 @@ struct OverallBudgetCard: View {
                         Text(Currency.format(remaining, code: currencyCode))
                             .font(.tula(.title3, weight: .semibold))
                             .foregroundStyle(progress >= 0.75 ? .orange : .primary)
-                            .monospacedDigit()
                         Text("Remaining")
                             .font(.tula(.caption))
                             .foregroundStyle(.secondary)
@@ -950,7 +945,6 @@ struct BudgetCard: View {
                     Text(percentText)
                         .font(.tulaSystem(size: 30, weight: .bold, design: .rounded))
                         .foregroundStyle(ringColor)
-                        .monospacedDigit()
                         .contentTransition(.numericText(value: progressValue))
                         .animation(.snappy(duration: 0.35), value: progressValue)
                     Text("\(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode))")
@@ -1281,7 +1275,6 @@ struct BudgetTransactionsView: View {
             VStack(spacing: 4) {
                 Text(Currency.format(spent, code: currencyCode))
                     .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
-                    .monospacedDigit()
                     .contentTransition(.numericText(value: spent))
 
                 Text("of \(Currency.format(budget.amount, code: currencyCode)) \(budget.period.shortLabel)")

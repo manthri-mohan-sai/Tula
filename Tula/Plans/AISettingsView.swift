@@ -42,6 +42,7 @@ struct AISettingsView: View {
                 .accessibilityElement(children: .combine)
             } header: {
                 Text("Always on")
+                    .font(.tula(.subheadline, weight: .medium))
             }
 
             Section {
@@ -69,6 +70,7 @@ struct AISettingsView: View {
                     .tint(Color.tulaBrandFallback)
                 } footer: {
                     Text("Sends what you type, say or scan to Google (Vertex AI) on Tula's behalf. Off keeps everything on this device.")
+                        .font(.tula(.footnote))
                 }
             }
 
@@ -90,8 +92,10 @@ struct AISettingsView: View {
                 }
             } header: {
                 Text("Unlimited")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
                 Text("Connect your own Google Gemini or OpenAI key for unlimited receipt scans and AI entries. Your provider bills you directly.")
+                    .font(.tula(.footnote))
             }
 
             Section {
@@ -105,6 +109,7 @@ struct AISettingsView: View {
                 }
             } header: {
                 Text("Privacy")
+                    .font(.tula(.subheadline, weight: .medium))
             }
         }
         .navigationTitle("AI")

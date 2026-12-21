@@ -131,11 +131,15 @@ struct DebtFormView: View {
                     }
                 } header: {
                     Text("Amount")
+                        .font(.tula(.subheadline, weight: .medium))
                 } footer: {
-                    if isRepayment, amount > outstanding + DebtMath.epsilon {
-                        Text("That's more than the \(Currency.format(outstanding, code: currencyCode)) left.")
-                            .foregroundStyle(.red)
+                    Group {
+                        if isRepayment, amount > outstanding + DebtMath.epsilon {
+                            Text("That's more than the \(Currency.format(outstanding, code: currencyCode)) left.")
+                                .foregroundStyle(.red)
+                        }
                     }
+                    .font(.tula(.footnote))
                 }
 
                 Section {
@@ -149,9 +153,12 @@ struct DebtFormView: View {
                     TextField("Note (optional)", text: $note, axis: .vertical)
                         .lineLimit(1...3)
                 } footer: {
-                    Text(accountID == nil
-                         ? "No account balance changes. Use this for cash you don't track in Tula."
-                         : "Moves the account balance. Never counted as spending.")
+                    Group {
+                        Text(accountID == nil
+                             ? "No account balance changes. Use this for cash you don't track in Tula."
+                             : "Moves the account balance. Never counted as spending.")
+                    }
+                    .font(.tula(.footnote))
                 }
 
                 if !isRepayment {
@@ -210,6 +217,7 @@ struct DebtFormView: View {
             }
         } header: {
             Text(direction == .lent ? "Lent to" : "Borrowed from")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 

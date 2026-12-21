@@ -457,7 +457,6 @@ struct ExpenseContextPreview: View {
 
             Text(Currency.format(expense.amount, code: currencyCode))
                 .font(.tulaSystem(.largeTitle, design: .rounded, weight: .bold))
-                .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
 

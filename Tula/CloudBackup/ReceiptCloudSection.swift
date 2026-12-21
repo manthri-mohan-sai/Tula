@@ -87,8 +87,10 @@ struct ReceiptCloudSection: View {
             }
         } header: {
             Text("Receipt photos")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text(receipts.isEnabled ? "Photos sync encrypted with your passphrase, up to \(Self.size(receipts.usage?.capBytes ?? ReceiptUsage.defaultCap)). Saving a ZIP downloads and decrypts them on this iPhone into Files › On My iPhone › Tula › Receipts, and keeps going if you leave Tula. Nothing is deleted unless you choose to." : "Off on this iPhone: photos stay here and are included in backups. Photos already in the cloud stay there, and you can still save them as a ZIP.")
+                .font(.tula(.footnote))
         }
         .task { await receipts.loadUsage() }
         .confirmationDialog("Which receipts?", isPresented: $choosingYear, titleVisibility: .visible) {

@@ -6,7 +6,8 @@ import UIKit
 /// onboarding headlines, the greeting). Both ship in the app (OFL).
 ///
 /// Manrope is a variable font, so every weight is exact. Its scale runs light,
-/// so each weight is set a step heavier than its name.
+/// so each weight is set a step heavier than its name; and it's wider than SF,
+/// so it's drawn at `sansScale` of each nominal size to sit at SF's size.
 ///
 /// Text styles keep Apple's default sizes and weights and scale with Dynamic
 /// Type through `UIFontMetrics`.
@@ -17,6 +18,8 @@ nonisolated enum TulaType {
     private static let manrope = "Manrope-ExtraLight" // the variable font's default instance
     private static let files = ["InstrumentSerif-Regular", "InstrumentSerif-Italic", "Manrope-Variable"]
     private static let wghtAxis = 0x7767_6874 // 'wght'
+    /// Manrope next to SF Pro at the same point size: x-height +3%, width +12%.
+    static let sansScale: CGFloat = 0.94
 
     /// Registers the bundled fonts for this process. Call once at launch.
     static func register() {
@@ -79,7 +82,7 @@ nonisolated enum TulaType {
 
     private static func manropeFont(size: CGFloat, wght: CGFloat) -> UIFont? {
         guard UIFont(name: manrope, size: size) != nil else { return nil }
-        return UIFont(descriptor: variable(manrope, wght: wght), size: size)
+        return UIFont(descriptor: variable(manrope, wght: wght), size: (size * sansScale).rounded(toPlaces: 1))
     }
 
     /// Navigation titles: large titles in the serif, inline ones in Manrope.
@@ -94,8 +97,10 @@ nonisolated enum TulaType {
 }
 
 extension Font {
-    /// A system text style in Tula's type, at Apple's size and (unless given) weight.
+    /// A system text style in Tula's type, at Apple's size and (unless given)
+    /// weight. Large titles are the display serif, which has one weight.
     static func tula(_ style: TextStyle, weight: Weight? = nil) -> Font {
+        if style == .largeTitle { return .tulaDisplay(size: 38, relativeTo: .largeTitle) }
         let m = TulaType.metrics(style)
         return Font(TulaType.scaledSans(size: m.size, weight: weight ?? m.weight, relativeTo: style))
     }
@@ -161,5 +166,12 @@ private extension Font.Weight {
         case .black: .black
         default: .regular
         }
+    }
+}
+
+private extension CGFloat {
+    func rounded(toPlaces places: Int) -> CGFloat {
+        let factor = pow(10, CGFloat(places))
+        return (self * factor).rounded() / factor
     }
 }

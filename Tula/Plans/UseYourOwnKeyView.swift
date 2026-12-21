@@ -171,6 +171,7 @@ struct UseYourOwnKeyView: View {
             }
         } header: {
             Text("Provider")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -218,12 +219,16 @@ struct UseYourOwnKeyView: View {
             }
         } header: {
             Text("Key")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if case .rejected = status {
-                Text("\(provider.companyName) didn't accept this key. Copy it again from \(provider == .gemini ? "Google AI Studio" : "your OpenAI account") and replace it.")
-            } else if !hasKey {
-                Text("Takes about a minute. Tula checks the key with \(provider.companyName) before saving it.")
+            Group {
+                if case .rejected = status {
+                    Text("\(provider.companyName) didn't accept this key. Copy it again from \(provider == .gemini ? "Google AI Studio" : "your OpenAI account") and replace it.")
+                } else if !hasKey {
+                    Text("Takes about a minute. Tula checks the key with \(provider.companyName) before saving it.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 
@@ -242,9 +247,12 @@ struct UseYourOwnKeyView: View {
             }
             .tint(Color.tulaBrandFallback)
         } footer: {
-            Text(sharingAllowed
-                 ? "What you type, say or scan goes straight from this iPhone to \(provider.companyName) under your account. Private items are never sent."
-                 : "Off: your key isn't used until you allow it.")
+            Group {
+                Text(sharingAllowed
+                     ? "What you type, say or scan goes straight from this iPhone to \(provider.companyName) under your account. Private items are never sent."
+                     : "Off: your key isn't used until you allow it.")
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -258,10 +266,14 @@ struct UseYourOwnKeyView: View {
             .onChange(of: overridesTulaAI) { _, on in ByokPreferences.overridesTulaAI = on }
         } header: {
             Text("When both are available")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text(overridesTulaAI
-                 ? "Your key handles everything; Tula AI steps in if it fails."
-                 : "Tula AI handles everything within your plan; your key takes over at the limit.")
+            Group {
+                Text(overridesTulaAI
+                     ? "Your key handles everything; Tula AI steps in if it fails."
+                     : "Tula AI handles everything within your plan; your key takes over at the limit.")
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -292,9 +304,12 @@ struct UseYourOwnKeyView: View {
                 }
             }
         } footer: {
-            Text(provider == .openAI
-                 ? "Leave these as they are unless you use a specific model or an OpenAI-compatible service."
-                 : "Leave this as it is unless you want a specific Gemini model.")
+            Group {
+                Text(provider == .openAI
+                     ? "Leave these as they are unless you use a specific model or an OpenAI-compatible service."
+                     : "Leave this as it is unless you want a specific Gemini model.")
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -381,12 +396,16 @@ private struct ByokKeySheet: View {
                     .labelStyle(.titleAndIcon)
                 } header: {
                     Text("\(provider.companyName) \(provider.productName) API key")
+                        .font(.tula(.subheadline, weight: .medium))
                 } footer: {
-                    if let problem {
-                        Text(problem).foregroundStyle(.red)
-                    } else {
-                        Text("Stored only in this iPhone's Keychain. Tula never sees it.")
+                    Group {
+                        if let problem {
+                            Text(problem).foregroundStyle(.red)
+                        } else {
+                            Text("Stored only in this iPhone's Keychain. Tula never sees it.")
+                        }
                     }
+                    .font(.tula(.footnote))
                 }
                 Section {
                     Button {

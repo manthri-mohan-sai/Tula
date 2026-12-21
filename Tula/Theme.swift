@@ -373,9 +373,10 @@ struct HeroAmountText: View {
             // when the amount changes. Pairing with an explicit
             // .animation(value:) ensures the rolling actually happens
             // (without it, transitions need an outer withAnimation).
+            // Proportional figures, tightened: tabular ones gap at this size.
+            .tracking(-size * 0.02)
             .contentTransition(.numericText(value: amount))
             .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: amount)
-            .monospacedDigit()
     }
 }
 

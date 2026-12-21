@@ -174,7 +174,6 @@ struct PersonLedgerView: View {
                         .foregroundStyle(.secondary)
                     Text(Currency.format(debt.outstanding, code: currencyCode))
                         .font(.tula(.title2, weight: .bold))
-                        .monospacedDigit()
                 }
                 Spacer()
                 if let remindAt = debt.remindAt, !debt.isSettled {

@@ -129,12 +129,14 @@ struct EMISetupSheet: View {
                         }
                     } footer: {
                         Text("Each payment is logged automatically on its due date, so your balance updates month by month.")
+                            .font(.tula(.footnote))
                     }
                 } else if let disabledReason {
                     Section {
                         EmptyView()
                     } footer: {
                         Label(disabledReason, systemImage: "info.circle")
+                            .font(.tula(.footnote))
                     }
                 }
             }

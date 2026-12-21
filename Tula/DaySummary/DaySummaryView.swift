@@ -153,8 +153,10 @@ struct DaySummaryView: View {
                         }
                     } header: {
                         Text("Lend & borrow")
+                            .font(.tula(.subheadline, weight: .medium))
                     } footer: {
                         Text("Moved money between you and others. Not counted as spending.")
+                            .font(.tula(.footnote))
                     }
                 }
 
@@ -191,7 +193,6 @@ struct DaySummaryView: View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.format(total, code: currencyCode))
                 .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
-                .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text(String(inflecting: "^[\(dayExpenses.count) expense](inflect: true)"))

@@ -52,6 +52,7 @@ struct VaultView: View {
                         Button("See Pro") { showingPaywall = true }
                     } footer: {
                         Text("The vault is read-only without Pro. Everything in it stays private, and you can move accounts out at any time.")
+                            .font(.tula(.footnote))
                     }
                 }
             }
@@ -111,7 +112,6 @@ struct VaultView: View {
                         .foregroundStyle(.secondary)
                     Text(Currency.format(monthTotal, code: currencyCode))
                         .font(.tula(.title2, weight: .bold))
-                        .monospacedDigit()
                 }
                 Spacer()
                 Image(systemName: "lock.rectangle.stack.fill")
@@ -121,6 +121,7 @@ struct VaultView: View {
             }
         } footer: {
             Text("Vault spend counts in your monthly total as part of \u{201C}Private\u{201D}. Parsing in the vault stays on this iPhone.")
+                .font(.tula(.footnote))
         }
     }
 

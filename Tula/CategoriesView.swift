@@ -80,6 +80,7 @@ struct CategoriesView: View {
                         }
                     } footer: {
                         Text("Unlock to show and edit private categories.")
+                            .font(.tula(.footnote))
                     }
                 }
 
@@ -303,9 +304,12 @@ struct CategoryFormView: View {
                             }
                         }
                     } footer: {
-                        Text(canDelete
-                             ? "Archive hides it from pickers; delete removes it entirely."
-                             : "This category has expenses — only archive is available.")
+                        Group {
+                            Text(canDelete
+                                 ? "Archive hides it from pickers; delete removes it entirely."
+                                 : "This category has expenses — only archive is available.")
+                        }
+                        .font(.tula(.footnote))
                     }
                 }
             }

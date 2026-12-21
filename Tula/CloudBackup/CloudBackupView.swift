@@ -49,6 +49,7 @@ struct CloudBackupView: View {
                     Button("Sign in to turn on") { showingAccount = true }
                 } footer: {
                     Text("Sign in with Apple or Google so your backups follow you to any iPhone or Android phone.")
+                        .font(.tula(.footnote))
                 }
             case .needsPlan, .ready:
                 if center.availability == .needsPlan {
@@ -56,15 +57,19 @@ struct CloudBackupView: View {
                         Section {
                             Button(center.automatic ? "Daily backups paused · See Plus" : "See Plus") { showingPaywall = true }
                         } footer: {
-                            Text(center.automatic
-                                 ? "They pick up again when Plus or Pro is back. Backups you already have can always be restored."
-                                 : "New backups need Plus or Pro. Backups you already have can always be restored.")
+                            Group {
+                                Text(center.automatic
+                                     ? "They pick up again when Plus or Pro is back. Backups you already have can always be restored."
+                                     : "New backups need Plus or Pro. Backups you already have can always be restored.")
+                            }
+                            .font(.tula(.footnote))
                         }
                     } else {
                         Section {
                             Button("Refresh my plan") { refreshPlan() }
                         } footer: {
                             Text("Your plan includes cloud backup, but this iPhone hasn't heard that from Tula's servers yet.")
+                                .font(.tula(.footnote))
                         }
                     }
                 } else if !center.hasPassphrase {
@@ -183,8 +188,10 @@ struct CloudBackupView: View {
             .disabled(newPassphrase.count < Self.minPassphrase || newPassphrase != confirmPassphrase)
         } header: {
             Text("Backup passphrase")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("At least \(Self.minPassphrase) characters. You'll need it to restore on a new phone. Tula can't read or reset it, so keep it in your Passwords app or somewhere safe.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -207,12 +214,16 @@ struct CloudBackupView: View {
             }
         } header: {
             Text("Backups")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if let last = center.lastBackupAt {
-                Text("Last backup \(last.formatted(.relative(presentation: .named))). The newest 7 are kept.")
-            } else {
-                Text("No cloud backup yet. The newest 7 are kept. Receipt photos make backups bigger.")
+            Group {
+                if let last = center.lastBackupAt {
+                    Text("Last backup \(last.formatted(.relative(presentation: .named))). The newest 7 are kept.")
+                } else {
+                    Text("No cloud backup yet. The newest 7 are kept. Receipt photos make backups bigger.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 
@@ -240,12 +251,16 @@ struct CloudBackupView: View {
             }
         } header: {
             Text("Sync across devices · Beta")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text(sync.pause == .plan
-                 ? "Your data stays here and in the cloud. Sync picks up again when Pro is back."
-                 : sync.canUse || sync.isEnabled
-                 ? "Keeps Tula in step on your iPhone and Android phones, private items included. Uses your backup passphrase; only your devices can read the data."
-                 : "Part of Pro. Keeps Tula in step on your iPhone and Android phones, encrypted end to end.")
+            Group {
+                Text(sync.pause == .plan
+                     ? "Your data stays here and in the cloud. Sync picks up again when Pro is back."
+                     : sync.canUse || sync.isEnabled
+                     ? "Keeps Tula in step on your iPhone and Android phones, private items included. Uses your backup passphrase; only your devices can read the data."
+                     : "Part of Pro. Keeps Tula in step on your iPhone and Android phones, encrypted end to end.")
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -323,8 +338,10 @@ struct CloudBackupView: View {
             }
         } header: {
             Text("Restore")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Restoring replaces everything on this iPhone. Backups made on Tula for Android restore here too.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -421,6 +438,7 @@ private struct ChangePassphraseSheet: View {
                     SecureField("Confirm new passphrase", text: $confirm).textContentType(.newPassword)
                 } footer: {
                     Text("New backups and sync use the new passphrase on every device. Backups made before now still need the old one, so keep it until they've been replaced.")
+                        .font(.tula(.footnote))
                 }
             }
             .navigationTitle("Change Passphrase")

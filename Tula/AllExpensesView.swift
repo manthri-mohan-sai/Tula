@@ -355,6 +355,7 @@ struct AllExpensesView: View {
                     }
                 } header: {
                     sectionHeader(section)
+                        .font(.tula(.subheadline, weight: .medium))
                 }
             }
         }

@@ -98,8 +98,10 @@ struct PrivacySettingsView: View {
             .onChange(of: shakeToHide) { _, value in PrivacySettings.shakeToHide = value }
         } header: {
             Text("Hide numbers")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Shows every amount as ₹ •••• — in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -162,8 +164,10 @@ struct PrivacySettingsView: View {
             }
         } header: {
             Text("App lock")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text(appLockFooter)
+                .font(.tula(.footnote))
         }
     }
 
@@ -279,8 +283,10 @@ struct PrivacySettingsView: View {
             }
         } header: {
             Text("Private expenses")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Mark an expense, category or merchant private from its menu, or add merchants under Private merchants. Private items are hidden until you unlock, count in totals as one \u{201C}Private\u{201D} line, never appear on the widget or watch, and never go to cloud AI.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -319,8 +325,10 @@ struct PrivacySettingsView: View {
             }
         } header: {
             Text("Monthly report")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Off: private items are left out of the report and its email. On: they're added as a single \u{201C}Private\u{201D} total, never itemised.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -355,8 +363,10 @@ struct PrivacySettingsView: View {
             }
         } header: {
             Text("Notifications")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text(notificationFooter)
+                .font(.tula(.footnote))
         }
         .onChange(of: notificationDetail) { _, detail in
             Haptics.selection()

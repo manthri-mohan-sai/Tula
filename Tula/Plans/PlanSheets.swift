@@ -63,7 +63,6 @@ struct TrialEndingSheet: View {
                         VStack(spacing: 2) {
                             Text("\(stat.value)")
                                 .font(.tula(.title3, weight: .bold))
-                                .monospacedDigit()
                             Text(stat.label)
                                 .font(.tula(.caption2))
                                 .foregroundStyle(.secondary)

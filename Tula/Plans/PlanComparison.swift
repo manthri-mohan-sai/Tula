@@ -111,6 +111,7 @@ struct PlanComparisonView: View {
                             .padding(.top, Spacing.lg)
                     } header: {
                         headerRow
+                            .font(.tula(.subheadline, weight: .medium))
                     }
                 }
                 .padding(.horizontal, Spacing.lg)

@@ -35,6 +35,7 @@ struct PlanSettingsView: View {
                     .listRowBackground(Color.clear)
             } header: {
                 Text("Your plan")
+                    .font(.tula(.subheadline, weight: .medium))
             }
 
             if store.current.plan == .free {
@@ -44,6 +45,7 @@ struct PlanSettingsView: View {
                     usageRow(.recurring, count: recurringRules.count)
                 } header: {
                     Text("Free limits")
+                        .font(.tula(.subheadline, weight: .medium))
                 }
             }
 
@@ -72,6 +74,7 @@ struct PlanSettingsView: View {
                 }
             } footer: {
                 Text("Your data is never locked. Logging, export and backup stay free on every plan.")
+                    .font(.tula(.footnote))
             }
 
             #if DEBUG
@@ -87,8 +90,10 @@ struct PlanSettingsView: View {
                 }
             } header: {
                 Text("Debug")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
                 Text("DEBUG builds only. Gating and AI routing follow the simulated plan; Tula AI calls still need the server to agree.")
+                    .font(.tula(.footnote))
             }
             #endif
         }

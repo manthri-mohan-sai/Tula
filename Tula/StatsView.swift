@@ -474,7 +474,6 @@ struct StatsView: View {
                             Spacer()
                             Text(Currency.format(total, code: currencyCode))
                                 .font(.tula(.title3, weight: .bold))
-                                .monospacedDigit()
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                     }
@@ -1124,7 +1123,6 @@ struct StatsView: View {
 
             Text(Currency.format(amount, code: currencyCode))
                 .font(.tula(.title3, weight: .bold))
-                .monospacedDigit()
                 .foregroundStyle(Color.tulaBrandFallback)
 
             Text(date, format: dateFormat)
@@ -1654,7 +1652,6 @@ struct StatsView: View {
 
             Text(Currency.format(item.total, code: currencyCode))
                 .font(.tula(.title3, weight: .bold))
-                .monospacedDigit()
                 .foregroundStyle(Color.tulaBrandFallback)
 
             Text(peakDayName(item.weekday))
@@ -1738,7 +1735,6 @@ struct StatsView: View {
                         .kerning(0.5)
                     Text(Currency.compact(totalThisPeriod, code: currencyCode))
                         .font(.tula(.title3, weight: .semibold))
-                        .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .contentTransition(.numericText(value: totalThisPeriod))

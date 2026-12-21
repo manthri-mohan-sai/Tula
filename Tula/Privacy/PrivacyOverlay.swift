@@ -574,6 +574,7 @@ struct ForgotPINView: View {
                             }
                         } footer: {
                             Text("Confirm it's you with the login linked to Tula, then choose a new PIN. Nothing is deleted.")
+                                .font(.tula(.footnote))
                         }
                     }
                     Section {
@@ -582,6 +583,7 @@ struct ForgotPINView: View {
                         }
                     } footer: {
                         Text("Permanently deletes your private expenses and everything in the vault, then turns the Tula PIN off. Other expenses are kept.")
+                            .font(.tula(.footnote))
                     }
                     if let errorMessage {
                         Section { Text(errorMessage).foregroundStyle(.red) }

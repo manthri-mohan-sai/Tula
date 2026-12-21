@@ -607,7 +607,6 @@ struct VoiceInputOverlay: View {
                 Text(Currency.format(data.amount, code: currencyCode))
                     .font(.tulaSystem(size: 32, weight: .heavy, design: .rounded))
                     .foregroundStyle(Color.tulaBrandFallback)
-                    .monospacedDigit()
 
                 // One-line summary — decodes in for the "locking on" beat.
                 // Prefer merchant, then the item list.

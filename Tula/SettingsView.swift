@@ -177,6 +177,7 @@ struct SettingsView: View {
             }
         } header: {
             Text("Appearance")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -250,6 +251,7 @@ struct SettingsView: View {
 
         } header: {
             Text("General")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -267,6 +269,7 @@ struct SettingsView: View {
             }
         } header: {
             Text("Data")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -299,8 +302,10 @@ struct SettingsView: View {
             .buttonStyle(.plain)
         } header: {
             Text("Voice")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Configure Tula's Siri phrases in iOS Settings. Say \"Hey Siri, log expense in Tula\" to log without opening the app.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -337,12 +342,16 @@ struct SettingsView: View {
             }
         } header: {
             Text("Tools")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if receiptAutoDeleteDays > 0 {
-                Text("Receipt images will be removed from expenses older than \(receiptAutoDeleteLabel.lowercased()). The expense record itself is kept.")
-            } else {
-                Text("Save your expenses as a CSV spreadsheet or PDF report.")
+            Group {
+                if receiptAutoDeleteDays > 0 {
+                    Text("Receipt images will be removed from expenses older than \(receiptAutoDeleteLabel.lowercased()). The expense record itself is kept.")
+                } else {
+                    Text("Save your expenses as a CSV spreadsheet or PDF report.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 
@@ -415,12 +424,16 @@ struct SettingsView: View {
 
         } header: {
             Text("Privacy")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if let lastDate = BackupManager.lastAutoBackupDate {
-                Text("Auto-backup: \(lastDate.formatted(.relative(presentation: .named))). Keeps last 7 days on device.")
-            } else {
-                Text("Auto-backup runs daily. Your data never leaves your device unless you share it.")
+            Group {
+                if let lastDate = BackupManager.lastAutoBackupDate {
+                    Text("Auto-backup: \(lastDate.formatted(.relative(presentation: .named))). Keeps last 7 days on device.")
+                } else {
+                    Text("Auto-backup runs daily. Your data never leaves your device unless you share it.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 
@@ -479,6 +492,7 @@ struct SettingsView: View {
             }
         } header: {
             Text("AI & reports")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -501,6 +515,7 @@ struct SettingsView: View {
             }
         } header: {
             Text("About")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             HStack {
                 Spacer()
@@ -615,6 +630,7 @@ struct CurrencyPickerView: View {
                     }
                 } footer: {
                     Text("Indian Rupee uses Indian-style grouping (1,25,000); other currencies use Western grouping (125,000).")
+                        .font(.tula(.footnote))
                 }
             }
             .navigationTitle("Currency")
@@ -693,6 +709,7 @@ struct ThemePickerView: View {
                     .padding(.vertical, 8)
                 } footer: {
                     Text("Applies across the entire app and all widgets. Themes and app icons other than Saffron are part of Plus.")
+                        .font(.tula(.footnote))
                 }
 
                 Section {

@@ -196,6 +196,7 @@ struct RecurringRulesView: View {
                     }
                 } header: {
                     Text(section.title)
+                        .font(.tula(.subheadline, weight: .medium))
                 }
             }
         }
@@ -253,10 +254,14 @@ struct RecurringRulesView: View {
                     }
                 } header: {
                     Text("How much was this?")
+                        .font(.tula(.subheadline, weight: .medium))
                 } footer: {
-                    if let rule = ruleToLog, rule.amount > 0 {
-                        Text("Last recorded: \(Currency.format(rule.amount, code: currencyCode))")
+                    Group {
+                        if let rule = ruleToLog, rule.amount > 0 {
+                            Text("Last recorded: \(Currency.format(rule.amount, code: currencyCode))")
+                        }
                     }
+                    .font(.tula(.footnote))
                 }
 
                 Section {
@@ -264,8 +269,10 @@ struct RecurringRulesView: View {
                     DatePicker("Time", selection: $sheetLogDate, displayedComponents: .hourAndMinute)
                 } header: {
                     Text("When")
+                        .font(.tula(.subheadline, weight: .medium))
                 } footer: {
                     Text("Defaults to the scheduled date. Change if you're logging late or backdating.")
+                        .font(.tula(.footnote))
                 }
             }
             .navigationTitle("Log Payment")
@@ -882,12 +889,16 @@ struct RecurringRuleFormView: View {
                 .lineLimit(2...4)
         } header: {
             Text("Details")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if isVariable {
-                Text("Amount varies each time (e.g. power bill, fuel). You'll enter the actual amount when logging.")
-            } else if !merchant.trimmingCharacters(in: .whitespaces).isEmpty {
-                Text("Expenses will be logged under \"\(merchant.trimmingCharacters(in: .whitespaces))\" as merchant.")
+            Group {
+                if isVariable {
+                    Text("Amount varies each time (e.g. power bill, fuel). You'll enter the actual amount when logging.")
+                } else if !merchant.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text("Expenses will be logged under \"\(merchant.trimmingCharacters(in: .whitespaces))\" as merchant.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 
@@ -923,10 +934,14 @@ struct RecurringRuleFormView: View {
             }
         } header: {
             Text("Bill")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if isBill {
-                Text("You'll receive a notification \(reminderDaysBefore) day\(reminderDaysBefore == 1 ? "" : "s") before day \(billDueDayOfMonth) each period.")
+            Group {
+                if isBill {
+                    Text("You'll receive a notification \(reminderDaysBefore) day\(reminderDaysBefore == 1 ? "" : "s") before day \(billDueDayOfMonth) each period.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 
@@ -950,6 +965,7 @@ struct RecurringRuleFormView: View {
             }
         } header: {
             Text("Type & Account")
+                .font(.tula(.subheadline, weight: .medium))
         }
     }
 
@@ -962,8 +978,10 @@ struct RecurringRuleFormView: View {
             endDateDatePickerRow
         } header: {
             Text("Schedule")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text(scheduleFooter)
+                .font(.tula(.footnote))
         }
     }
 
@@ -1017,10 +1035,14 @@ struct RecurringRuleFormView: View {
             }
         } header: {
             Text("Confirmation")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text(confirmationRequired
-                 ? "Notifications fire at the chosen time. Tap \"Log it\" to record the expense, or \"Skip\" to ignore that occurrence."
-                 : "Occurrences post automatically based on the schedule.")
+            Group {
+                Text(confirmationRequired
+                     ? "Notifications fire at the chosen time. Tap \"Log it\" to record the expense, or \"Skip\" to ignore that occurrence."
+                     : "Occurrences post automatically based on the schedule.")
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -1031,6 +1053,7 @@ struct RecurringRuleFormView: View {
             Toggle("Notify me", isOn: $notify)
         } footer: {
             Text(notifyFooter)
+                .font(.tula(.footnote))
         }
     }
 
@@ -1071,14 +1094,18 @@ struct RecurringRuleFormView: View {
             }
         } header: {
             Text("Pause")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            if isPaused && hasPauseEnd {
-                Text("The rule will skip occurrences until \(pauseUntil.formatted(.dateTime.day().month(.wide).year())), then auto-resume.")
-            } else if isPaused {
-                Text("The rule is paused indefinitely. Turn this off to resume.")
-            } else {
-                Text("Pause to stop generating expenses without deleting the rule.")
+            Group {
+                if isPaused && hasPauseEnd {
+                    Text("The rule will skip occurrences until \(pauseUntil.formatted(.dateTime.day().month(.wide).year())), then auto-resume.")
+                } else if isPaused {
+                    Text("The rule is paused indefinitely. Turn this off to resume.")
+                } else {
+                    Text("Pause to stop generating expenses without deleting the rule.")
+                }
             }
+            .font(.tula(.footnote))
         }
     }
 

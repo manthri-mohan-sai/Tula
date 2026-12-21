@@ -118,8 +118,10 @@ struct ReviewQueueView: View {
                     }
                 } header: {
                     Text("Repeat payees")
+                        .font(.tula(.subheadline, weight: .medium))
                 } footer: {
                     Text("A category picked here also covers this payee's future payments.")
+                        .font(.tula(.footnote))
                 }
             }
 
@@ -130,8 +132,10 @@ struct ReviewQueueView: View {
                     }
                 } header: {
                     Text("People")
+                        .font(.tula(.subheadline, weight: .medium))
                 } footer: {
                     Text("Lent it, or paid back what you borrowed? Pick that from the tag menu and it moves to Lend & Borrow, out of your spending.")
+                        .font(.tula(.footnote))
                 }
             }
 
@@ -140,6 +144,7 @@ struct ReviewQueueView: View {
                     smallRows(sections.small, quick: quick)
                 } header: {
                     Text("Under \(Currency.format(Self.smallLimit, code: currencyCode))")
+                        .font(.tula(.subheadline, weight: .medium))
                 }
             }
 
@@ -150,6 +155,7 @@ struct ReviewQueueView: View {
                     }
                 } header: {
                     Text(sections.isOnlyOther ? "To review" : "Everything else")
+                        .font(.tula(.subheadline, weight: .medium))
                 }
             }
         }

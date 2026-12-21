@@ -145,9 +145,12 @@ struct AccountSettingsView: View {
             }
             .accessibilityElement(children: .combine)
         } footer: {
-            Text(services.isOnlineServicesAvailable
-                 ? "Share your Tula ID with support if you ever need help with your plan."
-                 : "Tula's online services aren't set up in this build. Everything else works on this device.")
+            Group {
+                Text(services.isOnlineServicesAvailable
+                     ? "Share your Tula ID with support if you ever need help with your plan."
+                     : "Tula's online services aren't set up in this build. Everything else works on this device.")
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -175,10 +178,14 @@ struct AccountSettingsView: View {
                 }
             } header: {
                 Text(account.isSignedIn ? "Logins" : "Sign in")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Text(account.isSignedIn
-                     ? "Your plan and backups follow this account on any iPhone or Android phone. Link both logins to reach it either way."
-                     : "Optional. Keeps your plan and Tula ID if you reinstall or switch phones, and turns on cloud backup.")
+                Group {
+                    Text(account.isSignedIn
+                         ? "Your plan and backups follow this account on any iPhone or Android phone. Link both logins to reach it either way."
+                         : "Optional. Keeps your plan and Tula ID if you reinstall or switch phones, and turns on cloud backup.")
+                }
+                .font(.tula(.footnote))
             }
         }
     }
@@ -277,8 +284,10 @@ struct AccountSettingsView: View {
             }
         } header: {
             Text("Your data")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Export creates a ZIP with every expense (CSV and JSON), your receipt photos and what our servers hold about you. Export and delete are free on every plan.")
+                .font(.tula(.footnote))
         }
     }
 

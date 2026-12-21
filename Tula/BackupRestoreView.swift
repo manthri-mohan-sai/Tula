@@ -54,12 +54,14 @@ struct BackupRestoreView: View {
                     }
                 } footer: {
                     Text("Encrypted daily backups only you can read. Restore on any iPhone or Android phone.")
+                        .font(.tula(.footnote))
                 }
                 exportSection
                 importSection
 
                 Section {} footer: {
                     Text("Backups are encrypted with your passphrase using AES-GCM. If you forget the passphrase, the backup is unrecoverable — Tula has no way to read it.")
+                        .font(.tula(.footnote))
                 }
             }
             .navigationTitle("Backup & Restore")
@@ -188,8 +190,10 @@ struct BackupRestoreView: View {
             }
         } header: {
             Text("Export")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Pick a passphrase of at least 6 characters. You'll need it to restore.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -280,8 +284,10 @@ struct BackupRestoreView: View {
             }
         } header: {
             Text("Restore")
+                .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text("Restoring will replace all current data. Make a backup of current data first if needed.")
+                .font(.tula(.footnote))
         }
     }
 

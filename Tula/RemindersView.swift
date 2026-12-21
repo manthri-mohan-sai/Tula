@@ -94,12 +94,16 @@ struct RemindersView: View {
                 }
             } header: {
                 Text("Log Reminder")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                if reminderEnabled {
-                    Text("A gentle nudge to log any expenses you might have missed.")
-                } else {
-                    Text("Get reminded to log expenses at a specific time each day.")
+                Group {
+                    if reminderEnabled {
+                        Text("A gentle nudge to log any expenses you might have missed.")
+                    } else {
+                        Text("Get reminded to log expenses at a specific time each day.")
+                    }
                 }
+                .font(.tula(.footnote))
             }
 
             Section {
@@ -131,12 +135,16 @@ struct RemindersView: View {
                 }
             } header: {
                 Text("Daily Summary")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                if summaryEnabled {
-                    Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
-                } else {
-                    Text("Receive a daily summary of what you spent, with smart insights.")
+                Group {
+                    if summaryEnabled {
+                        Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
+                    } else {
+                        Text("Receive a daily summary of what you spent, with smart insights.")
+                    }
                 }
+                .font(.tula(.footnote))
             }
 
             Section {
@@ -147,8 +155,10 @@ struct RemindersView: View {
                 .disabled(permissionDenied)
             } header: {
                 Text("Budget Alerts")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
                 Text("Get notified when any budget reaches 75% or goes over.")
+                    .font(.tula(.footnote))
             }
 
             Section {
@@ -156,8 +166,10 @@ struct RemindersView: View {
                     .disabled(permissionDenied)
             } header: {
                 Text("Bank Alerts")
+                    .font(.tula(.subheadline, weight: .medium))
             } footer: {
                 Text("When a bank alert is logged without a category, Tula asks what it was. Press and hold the notification to pick one; Tula remembers the payee next time.")
+                    .font(.tula(.footnote))
             }
         }
         .navigationTitle("Notifications")

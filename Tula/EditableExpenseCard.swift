@@ -254,7 +254,6 @@ struct EditableExpenseCard: View {
                         Text(Currency.format(draft.amount, code: currencyCode))
                             .font(.tulaSystem(size: heroSize, weight: .heavy, design: .rounded))
                             .foregroundStyle(Color.tulaBrandFallback)
-                            .monospacedDigit()
                     }
                 }
                 .reviewRing(active: draft.confidence.amount < .high)

@@ -324,7 +324,6 @@ struct SerifAmount: View {
                 .foregroundStyle(symbolColor ?? .primary)
             Text(amount, format: .number.precision(.fractionLength(0...2)))
                 .font(.tulaDisplay(size: size, relativeTo: .title))
-                .monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Currency.format(amount, code: code))
@@ -372,7 +371,6 @@ struct BudgetStep: View {
                         .keyboardType(.numberPad)
                         .focused($editing)
                         .fixedSize()
-                        .monospacedDigit()
                         .foregroundStyle(OB.ink)
                 }
                 Text("per month").font(OB.sans(14)).foregroundStyle(OB.muted).padding(.top, 6)

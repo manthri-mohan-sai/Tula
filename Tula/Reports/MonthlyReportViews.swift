@@ -223,7 +223,6 @@ struct MonthlyReportDetailView: View {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
                 Text(money(report.total))
                     .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
-                    .monospacedDigit()
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 if let change = report.changePct, Int(abs(change).rounded()) != 0 {
@@ -704,6 +703,7 @@ struct MonthlyReportsListView: View {
                     }
                 } footer: {
                     Text("The last 12 months, kept on this iPhone.")
+                        .font(.tula(.footnote))
                 }
             }
         }
@@ -733,14 +733,17 @@ struct ReportSettingsView: View {
                 .tint(Color.tulaBrandFallback)
                 .disabled(!account.canReceiveReportEmail || isUpdating)
             } footer: {
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    if account.canReceiveReportEmail, let email = account.email {
-                        Text("Sent to \(email) on the 1st of each month.")
-                    } else {
-                        Text("Sign in with Apple in Settings › Account to get the report by email.")
+                Group {
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        if account.canReceiveReportEmail, let email = account.email {
+                            Text("Sent to \(email) on the 1st of each month.")
+                        } else {
+                            Text("Sign in with Apple in Settings › Account to get the report by email.")
+                        }
+                        Text("Only the summary numbers above are sent to Tula's server to email you. They're deleted after sending.")
                     }
-                    Text("Only the summary numbers above are sent to Tula's server to email you. They're deleted after sending.")
                 }
+                .font(.tula(.footnote))
             }
 
             Section {
@@ -751,6 +754,7 @@ struct ReportSettingsView: View {
                 }
             } footer: {
                 Text("Monthly reports are free on every plan and always available in the app.")
+                    .font(.tula(.footnote))
             }
         }
         .navigationTitle("Reports")

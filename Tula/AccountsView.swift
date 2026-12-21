@@ -365,6 +365,7 @@ struct AccountFormView: View {
                         }
                     } footer: {
                         Text("Fills in the bank, card type and last 4 digits. Read on your iPhone; only the last 4 are kept.")
+                            .font(.tula(.footnote))
                     }
                 }
 
@@ -389,8 +390,10 @@ struct AccountFormView: View {
                             }
                     } header: {
                         Text("Last 4 Digits")
+                            .font(.tula(.subheadline, weight: .medium))
                     } footer: {
                         Text("Optional. Helps auto-match this account when scanning receipts.")
+                            .font(.tula(.footnote))
                     }
                 }
 
@@ -436,8 +439,10 @@ struct AccountFormView: View {
                         }
                     } header: {
                         Text("Credit Limit")
+                            .font(.tula(.subheadline, weight: .medium))
                     } footer: {
                         Text("Optional. When set, the home screen shows what % of the limit is used.")
+                            .font(.tula(.footnote))
                     }
                 } else if kind == .cash {
                     Section {
@@ -452,8 +457,10 @@ struct AccountFormView: View {
                         }
                     } header: {
                         Text("Opening Balance")
+                            .font(.tula(.subheadline, weight: .medium))
                     } footer: {
                         Text("How much cash is in your wallet right now? Subsequent withdrawals and expenses will adjust this.")
+                            .font(.tula(.footnote))
                     }
                 }
 
@@ -479,11 +486,14 @@ struct AccountFormView: View {
                             }
                         }
                     } footer: {
-                        if canDelete {
-                            Text("Archive hides the account from pickers but keeps its history. Deleting permanently removes the account and all its transactions.")
-                        } else {
-                            Text("This account has transactions, so it can only be archived (hidden), not deleted.")
+                        Group {
+                            if canDelete {
+                                Text("Archive hides the account from pickers but keeps its history. Deleting permanently removes the account and all its transactions.")
+                            } else {
+                                Text("This account has transactions, so it can only be archived (hidden), not deleted.")
+                            }
                         }
+                        .font(.tula(.footnote))
                     }
                 }
             }

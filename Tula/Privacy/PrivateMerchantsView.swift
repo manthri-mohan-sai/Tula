@@ -36,6 +36,7 @@ struct PrivateMerchantsView: View {
                     }
                 } footer: {
                     Text("Expenses whose merchant contains this name become private, including ones you've already logged.")
+                        .font(.tula(.footnote))
                 }
 
                 Section("Private merchants") {

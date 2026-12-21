@@ -50,7 +50,6 @@ struct UpdateBalanceView: View {
                             .font(.tula(.caption)).foregroundStyle(.secondary)
                         Text(Currency.format(account.displayAmount, code: currencyCode))
                             .font(.tula(.title3, weight: .semibold))
-                            .monospacedDigit()
                         Text(account.displayLabel)
                             .font(.tula(.caption2))
                             .foregroundStyle(.secondary)
