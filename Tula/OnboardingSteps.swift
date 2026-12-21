@@ -69,16 +69,18 @@ struct MoneyStep: View {
                 .strokeBorder(on ? OB.ink : OB.hairline, lineWidth: on ? 2 : 1))
             .overlay(alignment: .topTrailing) {
                 ZStack {
+                    Circle().strokeBorder(Color(hex: "#CFC4B3"), lineWidth: 1.5)
                     if on {
                         Circle().fill(OB.accent)
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                    } else {
-                        Circle().strokeBorder(Color(hex: "#CFC4B3"), lineWidth: 1.5)
+                            .overlay(Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white))
+                            .transition(.scale(scale: 0.3).combined(with: .opacity))
                     }
                 }
                 .frame(width: 24, height: 24)
                 .padding(14)
             }
+            .scaleEffect(on ? 1 : 0.985)
+            .animation(OBMotion.pop, value: on)
         }
         .buttonStyle(PressableScaleStyle(scale: 0.97))
         .accessibilityLabel(option.name)
@@ -218,6 +220,7 @@ struct FirstSpendStep: View {
                             .font(OB.sans(13, relativeTo: .footnote))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(OB.soft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .transition(.scale(scale: 0.7).combined(with: .opacity))
                     }
                 } else {
                     ForEach(examples, id: \.self) { sample in
@@ -576,8 +579,9 @@ struct OnboardingFinish: View {
     let lockOn: Bool
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var tilt = 12.0
+    @State private var tilt = 0.0
     @State private var shown = false
+    @State private var coins = 0
 
     private static let paper = Color(hex: "#F6F1E9")
     private static let glow = Color(hex: "#F5A54A")
@@ -586,22 +590,21 @@ struct OnboardingFinish: View {
     var body: some View {
         VStack(spacing: 0) {
             BalanceScale(tilt: tilt, stroke: Self.paper, accent: Self.glow,
-                         leftReceipt: false, leftCoins: 2, rightCoins: 2)
+                         leftReceipt: false, leftCoins: (coins + 1) / 2, rightCoins: coins / 2)
                 .frame(width: 260, height: 200)
                 .frame(height: 210)
                 .padding(.top, 36)
             Self.headline
                 .padding(.top, 18)
-                .opacity(shown ? 1 : 0)
+                .onboardingEntrance(shown, delay: 0)
             Text("Here's what's ready. Change any of it in Settings.")
                 .font(OB.sans(15))
                 .foregroundStyle(Self.dim)
                 .multilineTextAlignment(.center)
                 .padding(.top, 12)
-                .opacity(shown ? 1 : 0)
+                .onboardingEntrance(shown, delay: 0.08)
             checklist
                 .padding(.top, 26)
-                .opacity(shown ? 1 : 0)
             Spacer(minLength: 16)
             OnboardingPrimaryButton(title: "Open Tula", inverted: true, action: onOpen)
                 .environment(\.colorScheme, .light)
@@ -612,10 +615,16 @@ struct OnboardingFinish: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: "#1C1A17").ignoresSafeArea())
         .task {
-            if reduceMotion { tilt = 0; shown = true; Haptics.success(); return }
-            withAnimation(.spring(response: 1.1, dampingFraction: 0.45)) { tilt = 0 }
-            try? await Task.sleep(for: .seconds(0.45))
-            withAnimation(AppAnimation.gentle) { shown = true }
+            if reduceMotion { tilt = 0; coins = 4; shown = true; Haptics.success(); return }
+            // Coins land alternately, the beam swinging after each, until it rests level.
+            for n in 1...4 {
+                try? await Task.sleep(for: .milliseconds(n == 1 ? 300 : 260))
+                coins = n
+                Haptics.selection()
+                withAnimation(OBMotion.wobble) { tilt = [-9, 6, -3, 0][n - 1] }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            shown = true
             Haptics.success()
         }
     }
@@ -647,6 +656,7 @@ struct OnboardingFinish: View {
                 }
                 .padding(.horizontal, 18).padding(.vertical, 13)
                 .accessibilityElement(children: .combine)
+                .onboardingEntrance(shown, delay: 0.16 + Double(index) * 0.07, distance: 12)
             }
         }
         .padding(.vertical, 4)

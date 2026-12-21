@@ -54,8 +54,8 @@ struct OnboardingView: View {
                 setup.transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : AppAnimation.gentle, value: inIntro)
-        .animation(reduceMotion ? nil : AppAnimation.gentle, value: finishing)
+        .animation(reduceMotion ? nil : OBMotion.spring, value: inIntro)
+        .animation(reduceMotion ? nil : OBMotion.spring, value: finishing)
         .interactiveDismissDisabled()
         .onAppear {
             isReplay = onboardingComplete
@@ -76,8 +76,8 @@ struct OnboardingView: View {
                 stepView(step)
                     .id(step)
                     .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                        removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
+                        insertion: .offset(x: forward ? 60 : -60).combined(with: .opacity),
+                        removal: .offset(x: forward ? -60 : 60).combined(with: .opacity).combined(with: .scale(scale: 0.98))))
             }
             .frame(maxHeight: .infinity)
         }
@@ -112,7 +112,7 @@ struct OnboardingView: View {
     private func advance() {
         forward = true
         if let next = Step(rawValue: step.rawValue + 1) {
-            withAnimation(reduceMotion ? nil : AppAnimation.gentle) { step = next }
+            withAnimation(reduceMotion ? nil : OBMotion.spring) { step = next }
             savedStep = next.rawValue
         } else {
             Haptics.success()
@@ -124,7 +124,7 @@ struct OnboardingView: View {
         Haptics.tap()
         forward = false
         if let previous = Step(rawValue: step.rawValue - 1) {
-            withAnimation(reduceMotion ? nil : AppAnimation.gentle) { step = previous }
+            withAnimation(reduceMotion ? nil : OBMotion.spring) { step = previous }
             savedStep = previous.rawValue
         } else {
             scene = OnboardingIntro.sceneCount - 1
@@ -244,7 +244,7 @@ struct OnboardingSetupHeader: View {
                     Capsule().fill(i <= index ? OB.ink : OB.track).frame(height: 4)
                 }
             }
-            .animation(reduceMotion ? nil : AppAnimation.gentle, value: index)
+            .animation(reduceMotion ? nil : OBMotion.spring, value: index)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Step \(index + 1) of \(count)")
 
@@ -276,14 +276,17 @@ struct StepScaffold<Content: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 AccentHeadline(text: title)
                     .padding(.top, 32)
+                    .onboardingEntrance(delay: 0.06)
                 Text(lead)
                     .font(OB.sans(15))
                     .foregroundStyle(OB.muted)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 10)
+                    .onboardingEntrance(delay: 0.12)
                 VStack(alignment: .leading, spacing: 14) { content }
                     .padding(.top, 24)
+                    .onboardingEntrance(delay: 0.2, distance: 24)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
@@ -330,9 +333,57 @@ struct OnboardingPrimaryButton: View {
     }
 }
 
-/// Tula's balance scale (तुला). `tilt` is in degrees; positive dips the right pan.
-struct BalanceScale: View {
+/// Onboarding's motion: one spring for entrances and step changes, and a
+/// looser one for physical things (the scale's beam, landing coins).
+enum OBMotion {
+    static let spring = Animation.spring(response: 0.55, dampingFraction: 0.84)
+    static let wobble = Animation.spring(response: 0.9, dampingFraction: 0.38)
+    static let pop = Animation.spring(response: 0.42, dampingFraction: 0.62)
+}
+
+/// Rises, fades and settles into place once `active`, after `delay`; resets
+/// when it goes inactive so a scene replays when it comes back. Still under
+/// Reduce Motion.
+struct OnboardingEntrance: ViewModifier {
+    let active: Bool
+    let delay: Double
+    var distance: CGFloat = 18
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : distance)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.97, anchor: .bottom)
+            .onAppear { update(active) }
+            .onChange(of: active) { _, now in update(now) }
+    }
+
+    private func update(_ now: Bool) {
+        guard !reduceMotion else { return }
+        if now {
+            withAnimation(OBMotion.spring.delay(delay)) { shown = true }
+        } else {
+            shown = false
+        }
+    }
+}
+
+extension View {
+    func onboardingEntrance(_ active: Bool = true, delay: Double = 0, distance: CGFloat = 18) -> some View {
+        modifier(OnboardingEntrance(active: active, delay: delay, distance: distance))
+    }
+}
+
+/// Tula's balance scale (तुला). `tilt` is in degrees; positive dips the right
+/// pan. Animatable, so the beam swings and settles under a spring.
+struct BalanceScale: View, Animatable {
     var tilt: Double = 0
+    var animatableData: Double {
+        get { tilt }
+        set { tilt = newValue }
+    }
     var stroke: Color = OB.ink
     var accent: Color = OB.accent
     var leftReceipt = true
