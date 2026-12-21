@@ -18,10 +18,10 @@ struct MoneyStep: View {
     }
 
     private let options = [
-        Option(kind: .bank, name: "Bank", icon: "building.columns.fill", color: "#4A90E2"),
-        Option(kind: .creditCard, name: "Credit card", icon: "creditcard.fill", color: "#FF6B6B"),
-        Option(kind: .cash, name: "Cash", icon: "banknote.fill", color: "#34C759"),
-        Option(kind: .wallet, name: "UPI wallet", icon: "wallet.bifold.fill", color: "#AF52DE"),
+        Option(kind: .bank, name: "Bank", icon: "building.columns", color: "#4A90E2"),
+        Option(kind: .creditCard, name: "Credit card", icon: "creditcard", color: "#FF6B6B"),
+        Option(kind: .cash, name: "Cash", icon: "banknote", color: "#34C759"),
+        Option(kind: .wallet, name: "UPI wallet", icon: "wallet.pass", color: "#AF52DE"),
     ]
 
     var body: some View {
