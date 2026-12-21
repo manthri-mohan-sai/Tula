@@ -719,7 +719,7 @@ struct HomeView: View {
             mainScrollView
         }
         // On the stack rather than the page so the toast sits just under the
-        // status bar instead of below the large "Tula" title.
+        // status bar instead of below the navigation bar.
         .overlay(alignment: .top) {
             if let toast = toastMessage {
                 Toast(
@@ -958,8 +958,9 @@ struct HomeView: View {
                 }
             }
         }
-        .navigationTitle("Tula")
-        .navigationBarTitleDisplayMode(.large)
+        // The greeting at the top of the page is Home's title.
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .task(id: homeKey) { await refreshHome() }
         .task(id: home?.recentIDs) {
             // Nil while a new snapshot computes: keep the rows on screen.
@@ -1005,6 +1006,8 @@ struct HomeView: View {
 
     private var scrollContent: some View {
         VStack(alignment: .leading, spacing: Spacing.xxl) {
+            HomeGreeting()
+                .padding(.bottom, -Spacing.md)
             heroSection
                 // Until this data's snapshot lands: no stale or zero totals.
                 .redacted(reason: home == nil && previousHome == nil ? .placeholder : [])

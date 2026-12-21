@@ -67,6 +67,7 @@ final class AppServices {
             await relayAppCheckToken()
         }
         account = backend.accountSummary
+        UserName.adopt(account.displayName)
         purchases.configureIfPossible(appUserID: uid)
         if let uid {
             await purchases.logIn(uid)
@@ -139,7 +140,9 @@ final class AppServices {
 
     func signInWithApple(idToken: String, rawNonce: String,
                          fullName: PersonNameComponents?) async throws -> SignInOutcome {
-        try await completeSignIn(backend.signInWithApple(idToken: idToken, rawNonce: rawNonce, fullName: fullName))
+        // Apple shares the name on the first sign-in only.
+        UserName.adopt(fullName?.givenName)
+        return try await completeSignIn(backend.signInWithApple(idToken: idToken, rawNonce: rawNonce, fullName: fullName))
     }
 
     func signInWithGoogle(idToken: String, accessToken: String) async throws -> SignInOutcome {
@@ -156,6 +159,7 @@ final class AppServices {
 
     private func completeSignIn(_ outcome: SignInOutcome) async -> SignInOutcome {
         account = backend.accountSummary
+        UserName.adopt(account.displayName)
         switch outcome {
         case .linked(let uid), .switchedToExisting(let uid):
             await purchases.logIn(uid)

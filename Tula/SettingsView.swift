@@ -38,6 +38,9 @@ struct SettingsView: View {
     @State private var showingRecurring = false
     @State private var showingCurrencyPicker = false
     @State private var showingReminders = false
+    @AppStorage(UserName.key) private var firstName: String = ""
+    @State private var editingName = false
+    @State private var nameDraft = ""
     @State private var showingBackup = false
     @State private var showingExport = false
     @State private var showingReceiptGallery = false
@@ -195,6 +198,25 @@ struct SettingsView: View {
 
     private var generalSection: some View {
         Section {
+            settingsLinkRow(
+                title: "Your Name",
+                icon: "person.crop.circle.fill",
+                color: .orange,
+                trailing: firstName.isEmpty ? "Add" : firstName
+            ) {
+                nameDraft = firstName
+                editingName = true
+            }
+            .alert("What should Tula call you?", isPresented: $editingName) {
+                TextField("First name", text: $nameDraft)
+                    .textContentType(.givenName)
+                    .textInputAutocapitalization(.words)
+                Button("Save") { firstName = UserName.firstName(from: nameDraft) ?? "" }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Used in Home's greeting. It stays on this phone.")
+            }
+
             settingsLinkRow(
                 title: "Currency",
                 icon: "indianrupeesign.circle.fill",

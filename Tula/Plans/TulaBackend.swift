@@ -33,6 +33,8 @@ nonisolated struct AccountSummary: Equatable, Sendable {
     var providerIDs: [String]
     /// Each linked login's own address (the Apple relay vs the Gmail address).
     var providerEmails: [String: String] = [:]
+    /// The name a linked login shared, when it did.
+    var displayName: String? = nil
 
     static let signedOut = AccountSummary(uid: nil, isAnonymous: true, email: nil, providerIDs: [])
 
@@ -156,7 +158,8 @@ final class FirebaseTulaBackend: TulaBackend {
             providerEmails: Dictionary(
                 user.providerData.compactMap { info in info.email.map { (info.providerID, $0) } },
                 uniquingKeysWith: { first, _ in first }
-            )
+            ),
+            displayName: user.displayName ?? user.providerData.lazy.compactMap(\.displayName).first
         )
     }
 
