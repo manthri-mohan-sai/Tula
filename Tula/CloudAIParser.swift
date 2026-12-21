@@ -216,7 +216,7 @@ enum CloudAIParser {
             - "200 paneer butter masala from haldiram" → amount 200, \
               merchant "Haldiram", item "Paneer Butter Masala", category "Food"
             - "swiggy 450" → amount 450, merchant "Swiggy", item null, category "Food"
-            - "petrol 500" → amount 500, merchant null, item "Petrol", category "Transport"
+            - "petrol 500" → amount 500, merchant null, item "Petrol", category "Fuel"
             - "two thousand rent" → amount 2000, merchant null, item "Rent", category "Bills"
             - "grocery 800 dmart" → amount 800, merchant "DMart", \
               item "Grocery", category "Groceries"
@@ -252,7 +252,7 @@ enum CloudAIParser {
             - merchant: where the money went (the place, vendor, or app).
             - item: what was bought, if mentioned separately from the merchant.
             - category: pick ONE — match the merchant/item to the parenthesized \
-              keywords (e.g. petrol/fuel → Transport, restaurants → Food):
+              keywords (e.g. petrol/fuel → Fuel, restaurants → Food):
             \(categoryList)
             - account: best fit from this exact list. Match by name, type \
               keywords, or last-4 digits. Return ONLY the account name \
@@ -274,7 +274,7 @@ enum CloudAIParser {
             - "560 for dinner at ramachandra restaurant" → amount 560, merchant "Ramachandra Restaurant", item "Dinner", category "Food"
             - "subzi ke liye 200 diye" → amount 200, merchant null, item "Subzi", category "Groceries"
             - "swiggy 450" → amount 450, merchant "Swiggy", item null, category "Food"
-            - "petrol 500" → amount 500, merchant null, item "Petrol", category "Transport"
+            - "petrol 500" → amount 500, merchant null, item "Petrol", category "Fuel"
             - "grocery 800 dmart" → amount 800, merchant "DMart", item "Grocery", category "Groceries"
 
             RESPOND WITH ONLY THE JSON OBJECT. NOTHING ELSE.
@@ -661,7 +661,7 @@ enum CloudAIParser {
 
         "category": Pick ONE from this list. \
         Decide by WHAT WAS PURCHASED, not where. Meals/food/dishes/drinks → "Food". \
-        Groceries/raw ingredients → "Groceries". Medicines → "Health". Fuel → "Transport". \
+        Groceries/raw ingredients → "Groceries". Medicines → "Health". Fuel → "Fuel" (or "Transport" if the list has no Fuel). \
         **In India, "Hotel" on a receipt almost always means restaurant = "Food".** \
         \(categoryList)
 
@@ -740,7 +740,7 @@ enum CloudAIParser {
                     "lunch", "auto fare") — these are STRONG signals
                   - Merchant name patterns:
                     * "stores", "kirana", "supermarket" → Groceries
-                    * "petrol", "fuel", "HP", "BPCL", "IOC" → Transport
+                    * "petrol", "fuel", "HP", "BPCL", "IOC" → Fuel (or Transport if the list has no Fuel)
                     * "restaurant", "cafe", "kitchen", "biryani", \
                       "dosa", food chain name → Food
                     * "pharmacy", "medical", "hospital", "clinic" → Health
@@ -856,7 +856,7 @@ enum CloudAIParser {
         - **category**: pick ONE from the list below. Decide by WHAT WAS \
           PURCHASED, not the business type. Meals/food/dishes/drinks → "Food". \
           Groceries/raw ingredients → "Groceries". Medicines → "Health". \
-          Fuel → "Transport". \
+          Fuel → "Fuel" (or "Transport" if the list has no Fuel). \
           **INDIAN CONTEXT**: "Hotel" in India usually means RESTAURANT, \
           not accommodation — e.g. "Subbaiah Gari Hotel", "Udupi Hotel" = Food. \
           NEVER invent a category not in this list. Prefer null over a bad guess.

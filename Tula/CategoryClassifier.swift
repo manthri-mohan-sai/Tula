@@ -186,8 +186,25 @@ enum CategoryClassifier {
         Lexicon(
             canonical: "Entertainment",
             synonyms: ["entertain", "leisure", "movie"],
-            tokens: ["movie", "cinema", "netflix", "spotify", "bookmyshow",
-                     "concert", "game", "pvr"]
+            tokens: ["movie", "cinema", "bookmyshow", "concert", "game", "pvr"]
+        ),
+        Lexicon(
+            canonical: "Subscriptions",
+            // Falls back to Entertainment for anyone without a Subscriptions category.
+            synonyms: ["subscription", "entertain"],
+            tokens: ["netflix", "spotify", "hotstar", "jiocinema", "zee5", "sonyliv",
+                     "youtube", "icloud", "chatgpt", "subscription", "membership", "ott"]
+        ),
+        Lexicon(
+            canonical: "Insurance",
+            // Falls back to Health, where insurance used to go.
+            synonyms: ["insurance", "health"],
+            tokens: ["insurance", "policy", "lic", "acko", "policybazaar", "mediclaim"]
+        ),
+        Lexicon(
+            canonical: "Gifts & Donations",
+            synonyms: ["gift", "donation", "charity"],
+            tokens: ["gift", "donation", "donate", "charity", "hundi", "offering"]
         ),
         Lexicon(
             canonical: "Personal Care",

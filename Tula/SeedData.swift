@@ -1,8 +1,9 @@
+import CryptoKit
 import Foundation
 import SwiftData
 
 /// First-launch seed data + ongoing default-rule installer. Populates:
-/// - 12 sensible default categories with icons + colors
+/// - 17 sensible default categories with icons + colors
 /// - 2 default accounts (Bank, Cash) — credit cards and wallets are
 ///   user-added since they vary per person
 /// - ~500 merchant rules covering Indian and global merchants/items
@@ -11,8 +12,10 @@ import SwiftData
 /// 1. `installIfNeeded` — first-launch only (gated by empty Category fetch).
 ///    Installs categories, accounts, and the full merchant-rule table.
 /// 2. `installMissingDefaultMerchantRules` — runs every launch. Idempotent.
-///    Adds any rules from the table that don't yet exist in the database,
-///    so existing users automatically get new rules when the app updates.
+///    Adds new default categories once (see `categoriesVersion`), adds any
+///    rules from the table that don't yet exist in the database, and moves
+///    default rules to the category the table now names, so existing users
+///    get new categorisation when the app updates.
 enum SeedData {
 
     static func installIfNeeded(into context: ModelContext) {
@@ -23,6 +26,7 @@ enum SeedData {
         // Accounts are created by the user during onboarding (page 3),
         // so we no longer seed defaults here to avoid duplicates.
         installMerchantRules(into: context, categories: categories)
+        UserDefaults.standard.set(categoriesVersion, forKey: categoriesVersionKey)
 
         context.safeSave()
     }
@@ -31,59 +35,124 @@ enum SeedData {
     /// Run on every app launch — cheap (one fetch + a set diff). Lets us ship
     /// new default categorizations to existing users without database migrations.
     nonisolated static func installMissingDefaultMerchantRules(into context: ModelContext) {
-        // Need category map by name to attach rules.
+        installMissingDefaultCategories(into: context)
+
+        // Need category map by name to attach rules. Names can repeat (a
+        // synced duplicate), so the first one wins rather than trapping.
         guard let allCategories = try? context.fetch(FetchDescriptor<Category>()),
               !allCategories.isEmpty else { return }
 
-        let categoryMap = Dictionary(uniqueKeysWithValues:
-            allCategories.map { ($0.name, $0) })
+        let categoryMap = Dictionary(allCategories.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
 
-        // Pull existing default-rule patterns. Don't touch user-defined rules
-        // — those represent the user's own learning and must be respected
-        // even if they conflict with a default rule we ship.
-        let existingDefaults = (try? context.fetch(FetchDescriptor<MerchantRule>()))?
+        // Default rules only. Don't touch user-defined rules — those represent
+        // the user's own learning and must be respected even if they conflict
+        // with a default rule we ship.
+        let existingDefaults = ((try? context.fetch(FetchDescriptor<MerchantRule>())) ?? [])
             .filter { !$0.isUserDefined }
-            .map { $0.pattern } ?? []
-        let existingSet = Set(existingDefaults)
+        let existingByPattern = Dictionary(existingDefaults.map { ($0.pattern, $0) }, uniquingKeysWith: { first, _ in first })
 
-        var inserted = 0
+        var changed = 0
         for rule in defaultMerchantRules {
-            guard !existingSet.contains(rule.pattern),
-                  let cat = categoryMap[rule.categoryName] else { continue }
-            context.insert(MerchantRule(pattern: rule.pattern,
-                                        category: cat,
-                                        isUserDefined: false))
-            inserted += 1
+            guard let cat = categoryMap[rule.categoryName] else { continue }
+            if let existing = existingByPattern[rule.pattern] {
+                // The table moved this pattern (petrol: Transport → Fuel).
+                if existing.category?.name != rule.categoryName {
+                    existing.category = cat
+                    changed += 1
+                }
+            } else {
+                context.insert(MerchantRule(pattern: rule.pattern,
+                                            category: cat,
+                                            isUserDefined: false))
+                changed += 1
+            }
         }
 
-        if inserted > 0 {
+        if changed > 0 {
             context.safeSave()
         }
     }
 
+    // MARK: Category versions
+
+    /// Bumped when the default category list grows. Each new category is
+    /// added once; one the user later deletes isn't brought back.
+    nonisolated static let categoriesVersion = 2
+    nonisolated static let categoriesVersionKey = "seed.categoriesVersion"
+
+    /// Categories added after the first release, by the version that added them.
+    nonisolated private static let addedCategories: [Int: [String]] = [
+        2: ["Fuel", "Subscriptions", "Insurance", "Gifts & Donations"],
+    ]
+
+    /// Adds default categories introduced since this install last checked,
+    /// skipping any the user already has under the same name.
+    nonisolated static func installMissingDefaultCategories(into context: ModelContext) {
+        let defaults = UserDefaults.standard
+        let installed = defaults.integer(forKey: categoriesVersionKey)
+        guard installed < categoriesVersion else { return }
+        let existing = (try? context.fetch(FetchDescriptor<Category>())) ?? []
+        // Before first launch has seeded anything there is nothing to add to.
+        guard !existing.isEmpty else { return }
+
+        let names = Set(existing.map { $0.name.lowercased() })
+        let ids = Set(existing.map(\.id))
+        var nextOrder = (existing.map(\.sortOrder).max() ?? 0) + 1
+        let wanted = addedCategories.filter { $0.key > max(installed, 1) }.flatMap(\.value)
+        for def in defaultCategories where wanted.contains(def.name) {
+            let id = stableCategoryID(def.name)
+            guard !names.contains(def.name.lowercased()), !ids.contains(id) else { continue }
+            let cat = Category(name: def.name, iconKey: def.icon, colorHex: def.color, sortOrder: nextOrder)
+            cat.id = id
+            context.insert(cat)
+            nextOrder += 1
+        }
+        context.safeSave()
+        defaults.set(categoriesVersion, forKey: categoriesVersionKey)
+    }
+
+    /// The same id on every device for a default category, so two synced
+    /// phones adding "Fuel" on their own end up with one category, not two.
+    /// SHA-256 of a fixed prefix and the lowercased name, shaped as a version 5
+    /// style UUID. Android computes the same value (SeedCategories.stableId).
+    nonisolated static func stableCategoryID(_ name: String) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data("tula.category.\(name.lowercased())".utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
     // MARK: Categories
 
-    private static func installCategories(into context: ModelContext) -> [String: Category] {
-        let defaults: [(name: String, icon: String, color: String)] = [
-            ("Food",             "fork.knife",            "#FF6B6B"),
-            ("Groceries",        "cart.fill",             "#51CF66"),
-            ("Transport",        "car.fill",              "#339AF0"),
-            ("Shopping",         "bag.fill",              "#F783AC"),
-            ("Entertainment",    "popcorn.fill",          "#9775FA"),
-            ("Bills & Utilities","bolt.fill",             "#FFD43B"),
-            ("Rent",             "house.fill",            "#A18072"),
-            ("Health",           "cross.case.fill",       "#FF8787"),
-            ("Education",        "book.fill",             "#20C997"),
-            ("Travel",           "airplane",              "#22B8CF"),
-            ("Personal Care",    "drop.fill",             "#CC5DE8"),
-            ("Repayment",        "arrow.uturn.left",      "#4DABF7"),
-            ("Other",            "ellipsis.circle.fill",  "#868E96"),
-        ]
+    /// The default list, in display order. Icon keys must exist in Android's
+    /// IconCatalog too (SF Symbol names are stored as-is and synced).
+    nonisolated static let defaultCategories: [(name: String, icon: String, color: String)] = [
+        ("Food",              "fork.knife",                  "#FF6B6B"),
+        ("Groceries",         "cart.fill",                   "#51CF66"),
+        ("Transport",         "car.fill",                    "#339AF0"),
+        ("Fuel",              "fuelpump.fill",               "#FD7E14"),
+        ("Shopping",          "bag.fill",                    "#F783AC"),
+        ("Entertainment",     "popcorn.fill",                "#9775FA"),
+        ("Subscriptions",     "arrow.clockwise.circle.fill", "#845EF7"),
+        ("Bills & Utilities", "bolt.fill",                   "#FFD43B"),
+        ("Rent",              "house.fill",                  "#A18072"),
+        ("Health",            "cross.case.fill",             "#FF8787"),
+        ("Insurance",         "shield.fill",                 "#15AABF"),
+        ("Education",         "book.fill",                   "#20C997"),
+        ("Travel",            "airplane",                    "#22B8CF"),
+        ("Personal Care",     "drop.fill",                   "#CC5DE8"),
+        ("Gifts & Donations", "gift.fill",                   "#E64980"),
+        ("Repayment",         "arrow.uturn.left",            "#4DABF7"),
+        ("Other",             "ellipsis.circle.fill",        "#868E96"),
+    ]
 
+    private static func installCategories(into context: ModelContext) -> [String: Category] {
         var map: [String: Category] = [:]
-        for (index, def) in defaults.enumerated() {
+        for (index, def) in defaultCategories.enumerated() {
             let cat = Category(name: def.name, iconKey: def.icon,
                                colorHex: def.color, sortOrder: index)
+            cat.id = stableCategoryID(def.name)
             context.insert(cat)
             map[def.name] = cat
         }
@@ -295,14 +364,17 @@ enum SeedData {
         ("air france", "Transport"), ("turkish airlines", "Transport"),
         ("cathay pacific", "Transport"), ("thai airways", "Transport"),
 
-        // ── TRANSPORT: Fuel ──────────────────────────────────────────
-        ("petrol", "Transport"), ("diesel", "Transport"), ("fuel", "Transport"),
-        ("gas station", "Transport"), ("petrol pump", "Transport"),
-        ("hp petrol", "Transport"), ("iocl", "Transport"),
-        ("bpcl", "Transport"), ("indian oil", "Transport"),
-        ("indianoil", "Transport"), ("shell petrol", "Transport"),
-        ("essar", "Transport"), ("nayara", "Transport"),
-        ("reliance petrol", "Transport"),
+        // ── FUEL ─────────────────────────────────────────────────────
+        ("petrol", "Fuel"), ("diesel", "Fuel"), ("fuel", "Fuel"),
+        ("gas station", "Fuel"), ("petrol pump", "Fuel"),
+        ("hp petrol", "Fuel"), ("iocl", "Fuel"),
+        ("bpcl", "Fuel"), ("indian oil", "Fuel"),
+        ("indianoil", "Fuel"), ("shell petrol", "Fuel"),
+        ("essar", "Fuel"), ("nayara", "Fuel"),
+        ("reliance petrol", "Fuel"), ("hpcl", "Fuel"),
+        ("hindustan petroleum", "Fuel"), ("bharat petroleum", "Fuel"),
+        ("jio bp", "Fuel"), ("jio-bp", "Fuel"), ("filling station", "Fuel"),
+        ("cng", "Fuel"), ("ev charging", "Fuel"),
 
         // ── TRANSPORT: Tolls & parking ───────────────────────────────
         ("fastag", "Transport"), ("toll", "Transport"),
@@ -399,26 +471,26 @@ enum SeedData {
         ("watch", "Shopping"), ("jewellery", "Shopping"),
         ("jewelry", "Shopping"), ("accessories", "Shopping"),
 
-        // ── ENTERTAINMENT: Video streaming ───────────────────────────
-        ("netflix", "Entertainment"), ("prime video", "Entertainment"),
-        ("primevideo", "Entertainment"), ("amazon prime", "Entertainment"),
-        ("hotstar", "Entertainment"), ("disney+", "Entertainment"),
-        ("disney plus", "Entertainment"), ("jio cinema", "Entertainment"),
-        ("jiocinema", "Entertainment"), ("zee5", "Entertainment"),
-        ("sony liv", "Entertainment"), ("sonyliv", "Entertainment"),
-        ("voot", "Entertainment"), ("mx player", "Entertainment"),
-        ("alt balaji", "Entertainment"), ("altbalaji", "Entertainment"),
-        ("hoichoi", "Entertainment"), ("eros now", "Entertainment"),
-        ("erosnow", "Entertainment"), ("apple tv", "Entertainment"),
-        ("appletv", "Entertainment"), ("youtube premium", "Entertainment"),
-        ("youtube", "Entertainment"),
+        // ── SUBSCRIPTIONS: Video streaming ───────────────────────────
+        ("netflix", "Subscriptions"), ("prime video", "Subscriptions"),
+        ("primevideo", "Subscriptions"), ("amazon prime", "Subscriptions"),
+        ("hotstar", "Subscriptions"), ("disney+", "Subscriptions"),
+        ("disney plus", "Subscriptions"), ("jio cinema", "Subscriptions"),
+        ("jiocinema", "Subscriptions"), ("zee5", "Subscriptions"),
+        ("sony liv", "Subscriptions"), ("sonyliv", "Subscriptions"),
+        ("voot", "Subscriptions"), ("mx player", "Subscriptions"),
+        ("alt balaji", "Subscriptions"), ("altbalaji", "Subscriptions"),
+        ("hoichoi", "Subscriptions"), ("eros now", "Subscriptions"),
+        ("erosnow", "Subscriptions"), ("apple tv", "Subscriptions"),
+        ("appletv", "Subscriptions"), ("youtube premium", "Subscriptions"),
+        ("youtube", "Subscriptions"),
 
-        // ── ENTERTAINMENT: Music ─────────────────────────────────────
-        ("spotify", "Entertainment"), ("apple music", "Entertainment"),
-        ("amazon music", "Entertainment"), ("gaana", "Entertainment"),
-        ("jiosaavn", "Entertainment"), ("jio saavn", "Entertainment"),
-        ("saavn", "Entertainment"), ("wynk", "Entertainment"),
-        ("youtube music", "Entertainment"), ("tidal", "Entertainment"),
+        // ── SUBSCRIPTIONS: Music ─────────────────────────────────────
+        ("spotify", "Subscriptions"), ("apple music", "Subscriptions"),
+        ("amazon music", "Subscriptions"), ("gaana", "Subscriptions"),
+        ("jiosaavn", "Subscriptions"), ("jio saavn", "Subscriptions"),
+        ("saavn", "Subscriptions"), ("wynk", "Subscriptions"),
+        ("youtube music", "Subscriptions"), ("tidal", "Subscriptions"),
 
         // ── ENTERTAINMENT: Cinema ────────────────────────────────────
         ("bookmyshow", "Entertainment"), ("book my show", "Entertainment"),
@@ -490,27 +562,27 @@ enum SeedData {
         ("bharatgas", "Bills & Utilities"), ("hp gas", "Bills & Utilities"),
         ("hpgas", "Bills & Utilities"),
 
-        // ── BILLS: App stores / cloud ────────────────────────────────
-        ("app store", "Bills & Utilities"), ("appstore", "Bills & Utilities"),
-        ("google play", "Bills & Utilities"), ("playstore", "Bills & Utilities"),
-        ("icloud", "Bills & Utilities"), ("apple one", "Bills & Utilities"),
-        ("google one", "Bills & Utilities"), ("dropbox", "Bills & Utilities"),
-        ("onedrive", "Bills & Utilities"), ("google drive", "Bills & Utilities"),
+        // ── SUBSCRIPTIONS: App stores / cloud ────────────────────────
+        ("app store", "Subscriptions"), ("appstore", "Subscriptions"),
+        ("google play", "Subscriptions"), ("playstore", "Subscriptions"),
+        ("icloud", "Subscriptions"), ("apple one", "Subscriptions"),
+        ("google one", "Subscriptions"), ("dropbox", "Subscriptions"),
+        ("onedrive", "Subscriptions"), ("google drive", "Subscriptions"),
 
-        // ── BILLS: Software subscriptions ────────────────────────────
-        ("zoom", "Bills & Utilities"), ("microsoft 365", "Bills & Utilities"),
-        ("office 365", "Bills & Utilities"),
-        ("google workspace", "Bills & Utilities"),
-        ("slack", "Bills & Utilities"), ("notion", "Bills & Utilities"),
-        ("figma", "Bills & Utilities"), ("adobe", "Bills & Utilities"),
-        ("creative cloud", "Bills & Utilities"),
-        ("github", "Bills & Utilities"), ("gitlab", "Bills & Utilities"),
-        ("chatgpt", "Bills & Utilities"), ("openai", "Bills & Utilities"),
-        ("claude", "Bills & Utilities"), ("anthropic", "Bills & Utilities"),
-        ("perplexity", "Bills & Utilities"), ("canva", "Bills & Utilities"),
-        ("grammarly", "Bills & Utilities"), ("1password", "Bills & Utilities"),
-        ("nordvpn", "Bills & Utilities"), ("expressvpn", "Bills & Utilities"),
-        ("vpn", "Bills & Utilities"),
+        // ── SUBSCRIPTIONS: Software ──────────────────────────────────
+        ("zoom", "Subscriptions"), ("microsoft 365", "Subscriptions"),
+        ("office 365", "Subscriptions"),
+        ("google workspace", "Subscriptions"),
+        ("slack", "Subscriptions"), ("notion", "Subscriptions"),
+        ("figma", "Subscriptions"), ("adobe", "Subscriptions"),
+        ("creative cloud", "Subscriptions"),
+        ("github", "Subscriptions"), ("gitlab", "Subscriptions"),
+        ("chatgpt", "Subscriptions"), ("openai", "Subscriptions"),
+        ("claude", "Subscriptions"), ("anthropic", "Subscriptions"),
+        ("perplexity", "Subscriptions"), ("canva", "Subscriptions"),
+        ("grammarly", "Subscriptions"), ("1password", "Subscriptions"),
+        ("nordvpn", "Subscriptions"), ("expressvpn", "Subscriptions"),
+        ("vpn", "Subscriptions"),
 
         // ── RENT ─────────────────────────────────────────────────────
         ("rent", "Rent"), ("maintenance", "Rent"), ("society", "Rent"),
@@ -561,14 +633,14 @@ enum SeedData {
         ("therapist", "Health"), ("counselling", "Health"),
         ("counseling", "Health"),
 
-        // ── HEALTH: Insurance ────────────────────────────────────────
-        ("lic", "Health"), ("icici lombard", "Health"),
-        ("hdfc ergo", "Health"), ("hdfc life", "Health"),
-        ("star health", "Health"), ("max bupa", "Health"),
-        ("niva bupa", "Health"), ("religare", "Health"),
-        ("acko", "Health"), ("digit insurance", "Health"),
-        ("policybazaar", "Health"), ("policy bazaar", "Health"),
-        ("insurance", "Health"), ("mediclaim", "Health"),
+        // ── INSURANCE ────────────────────────────────────────────────
+        ("lic", "Insurance"), ("icici lombard", "Insurance"),
+        ("hdfc ergo", "Insurance"), ("hdfc life", "Insurance"),
+        ("star health", "Insurance"), ("max bupa", "Insurance"),
+        ("niva bupa", "Insurance"), ("religare", "Insurance"),
+        ("acko", "Insurance"), ("digit insurance", "Insurance"),
+        ("policybazaar", "Insurance"), ("policy bazaar", "Insurance"),
+        ("insurance", "Insurance"), ("mediclaim", "Insurance"),
 
         // ── HEALTH: Generic ──────────────────────────────────────────
         ("medicine", "Health"), ("tablets", "Health"),
@@ -641,15 +713,17 @@ enum SeedData {
         ("wework", "Other"), ("awfis", "Other"), ("91springboard", "Other"),
         ("coworking", "Other"),
 
-        // ── OTHER: Donations / religion ──────────────────────────────
-        ("donation", "Other"), ("donate", "Other"), ("charity", "Other"),
-        ("temple", "Other"), ("mosque", "Other"), ("church", "Other"),
-        ("gurudwara", "Other"), ("red cross", "Other"),
-        ("give india", "Other"), ("giveindia", "Other"),
-        ("akshay patra", "Other"),
+        // ── GIFTS & DONATIONS: Donations / religion ──────────────────
+        ("donation", "Gifts & Donations"), ("donate", "Gifts & Donations"), ("charity", "Gifts & Donations"),
+        ("temple", "Gifts & Donations"), ("mosque", "Gifts & Donations"), ("church", "Gifts & Donations"),
+        ("gurudwara", "Gifts & Donations"), ("red cross", "Gifts & Donations"),
+        ("give india", "Gifts & Donations"), ("giveindia", "Gifts & Donations"),
+        ("akshay patra", "Gifts & Donations"),
 
-        // ── OTHER: Gifts ─────────────────────────────────────────────
-        ("gift", "Other"), ("present", "Other"),
+        // ── GIFTS & DONATIONS: Gifts ─────────────────────────────────
+        ("gift", "Gifts & Donations"), ("present", "Gifts & Donations"),
+        ("fnp", "Gifts & Donations"), ("ferns n petals", "Gifts & Donations"),
+        ("igp", "Gifts & Donations"), ("archies", "Gifts & Donations"),
 
         // ── OTHER: Pets ──────────────────────────────────────────────
         ("pet ", "Other"), ("vet ", "Other"), ("veterinary", "Other"),

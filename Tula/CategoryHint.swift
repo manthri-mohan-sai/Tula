@@ -62,7 +62,7 @@ enum CategoryHint {
         // Entertainment / leisure
         case "film.fill", "ticket.fill", "music.note", "gamecontroller.fill",
              "popcorn.fill":
-            return "movies, concerts, streaming, games, theatre, events, movie, tickets, netflix, spotify, gaming, popcorn, arcade, bowling, paintball, cricket, football, badminton, swimming, match, show, standup, comedy, drama, musical"
+            return "movies, concerts, games, theatre, events, movie, tickets, gaming, popcorn, arcade, bowling, paintball, cricket, football, badminton, swimming, match, show, standup, comedy, drama, musical"
         // Utilities & bills
         case "bolt.fill", "lightbulb.fill", "wifi", "drop.fill",
              "flame.fill", "phone.fill":
@@ -78,8 +78,11 @@ enum CategoryHint {
         case "scissors", "comb.fill", "drop.degreesign.fill":
             return "salon, haircut, spa, cosmetics, personal care, parlour, beauty, facial, barber"
         // Subscriptions
-        case "repeat.circle.fill", "arrow.clockwise":
-            return "netflix, spotify, recurring subscriptions, memberships, gym, subscription"
+        case "repeat.circle.fill", "arrow.clockwise", "arrow.clockwise.circle.fill":
+            return "netflix, spotify, prime video, hotstar, youtube premium, icloud, google one, chatgpt, app store, streaming, recurring subscriptions, memberships, gym, subscription"
+        // Insurance
+        case "shield.fill", "shield.lefthalf.filled", "umbrella.fill":
+            return "insurance, premium, policy, LIC, health insurance, car insurance, bike insurance, term plan, mediclaim, acko, policybazaar"
         // Travel
         case "suitcase.fill", "map.fill", "globe":
             return "hotels, tours, travel bookings, vacations, flight, hotel, resort, airbnb"
@@ -91,7 +94,7 @@ enum CategoryHint {
             return "toys, school supplies, kids clothing, daycare, diapers, baby"
         // Gifts
         case "gift.fill":
-            return "gifts, donations, charity"
+            return "gifts, presents, donations, charity, temple, offering, flowers, fnp, igp"
         default:
             return nil
         }
