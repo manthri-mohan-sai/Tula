@@ -690,6 +690,12 @@ final class RecurringRule {
     /// How many days before the due date to send the first reminder.
     var reminderDaysBefore: Int = 3
 
+    /// "Notify me". On: a notification at each occurrence (the Log/Skip
+    /// question, an "added for you" note for auto-logged items, or a bill's
+    /// reminders). Off: no notification, only the Home card on the day; a
+    /// bill still gets its due-day reminder. Synced.
+    var notify: Bool = true
+
     /// When this bill was last paid/logged. Used to determine if the
     /// current period's bill is overdue.
     var lastPaidDate: Date? = nil
@@ -743,6 +749,14 @@ final class RecurringRule {
     var customUnit: CustomIntervalUnit {
         get { CustomIntervalUnit(rawValue: customUnitRaw) ?? .month }
         set { customUnitRaw = newValue.rawValue }
+    }
+
+    /// Every day: weekly on all seven days, or custom every 1 day. Such items
+    /// show on Home on the day only, and start with "Notify me" off when
+    /// migrated or synced from a version without the switch.
+    var isDaily: Bool {
+        (frequency == .weekly && weekdaysSet.count == 7)
+            || (frequency == .custom && customUnit == .day && customInterval == 1)
     }
 
     /// The set of weekdays this rule should fire on, derived from

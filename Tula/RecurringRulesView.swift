@@ -674,6 +674,7 @@ struct RecurringRuleFormView: View {
     @State private var isBill: Bool
     @State private var billDueDayOfMonth: Int
     @State private var reminderDaysBefore: Int
+    @State private var notify: Bool
     @State private var showingDeleteConfirm = false
 
     init(rule: RecurringRule? = nil) {
@@ -709,6 +710,7 @@ struct RecurringRuleFormView: View {
             _isBill = State(initialValue: r.isBill)
             _billDueDayOfMonth = State(initialValue: max(r.dueDayOfMonth, 1))
             _reminderDaysBefore = State(initialValue: r.reminderDaysBefore)
+            _notify = State(initialValue: r.notify)
         } else {
             _name = State(initialValue: "")
             _amount = State(initialValue: 0)
@@ -736,6 +738,7 @@ struct RecurringRuleFormView: View {
             _isBill = State(initialValue: false)
             _billDueDayOfMonth = State(initialValue: Calendar.current.component(.day, from: .now))
             _reminderDaysBefore = State(initialValue: 3)
+            _notify = State(initialValue: true)
         }
     }
 
@@ -769,6 +772,7 @@ struct RecurringRuleFormView: View {
         _isBill = State(initialValue: false)
         _billDueDayOfMonth = State(initialValue: suggestion.dayOfMonth)
         _reminderDaysBefore = State(initialValue: 3)
+        _notify = State(initialValue: true)
     }
 
     private var isEditing: Bool { existingRule != nil }
@@ -822,6 +826,7 @@ struct RecurringRuleFormView: View {
                 routingSection
                 scheduleSection
                 confirmationSection
+                notifySection
                 if isEditing {
                     pauseSection
                     deleteSection
@@ -1016,6 +1021,29 @@ struct RecurringRuleFormView: View {
             Text(confirmationRequired
                  ? "Notifications fire at the chosen time. Tap \"Log it\" to record the expense, or \"Skip\" to ignore that occurrence."
                  : "Occurrences post automatically based on the schedule.")
+        }
+    }
+
+    /// "Notify me". Off keeps the item on Home on its day, without a
+    /// notification; a bill still gets its due-day reminder.
+    private var notifySection: some View {
+        Section {
+            Toggle("Notify me", isOn: $notify)
+        } footer: {
+            Text(notifyFooter)
+        }
+    }
+
+    private var notifyFooter: String {
+        switch (notify, isBill, confirmationRequired) {
+        case (true, true, _):
+            reminderDaysBefore > 1
+                ? "Reminders \(reminderDaysBefore) days before, the day before and on the due day."
+                : "Reminders the day before and on the due day."
+        case (true, false, true): "A notification at each due time with Log and Skip."
+        case (true, false, false): "A notification when it's added for you."
+        case (false, true, _): "Only a reminder on the due day, and the card on Home."
+        case (false, false, _): "No notifications. It still shows on Home on the day."
         }
     }
 
@@ -1366,6 +1394,7 @@ struct RecurringRuleFormView: View {
         rule.isBill = isBill
         rule.dueDayOfMonth = isBill ? billDueDayOfMonth : 0
         rule.reminderDaysBefore = isBill ? reminderDaysBefore : 3
+        rule.notify = notify
 
         // Always wipe pending confirmations on save. If the user edited
         // the time-of-day, amount, or name, the old notifications carry

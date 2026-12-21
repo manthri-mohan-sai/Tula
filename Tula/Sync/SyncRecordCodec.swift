@@ -179,6 +179,7 @@ enum SyncRecordCodec {
             m.lastPaidDate = d.lastPaidDate
             m.isEMI = d.isEMI ?? false
             m.installmentTotal = d.installmentTotal ?? 0
+            m.notify = d.notify ?? !m.isDaily
         case "merchantRule":
             let d = try decoder.decode(MerchantRuleDTO.self, from: json)
             let m = try one(MerchantRule.self, d.id, context)

@@ -146,6 +146,7 @@ struct RecurringRuleDTO: Codable {
     let lastPaidDate: Date?
     var isEMI: Bool? = nil
     var installmentTotal: Int? = nil
+    var notify: Bool? = nil
 }
 
 struct MerchantRuleDTO: Codable {
@@ -510,6 +511,7 @@ enum BackupManager {
             rule.lastPaidDate = dto.lastPaidDate
             rule.isEMI = dto.isEMI ?? false
             rule.installmentTotal = dto.installmentTotal ?? 0
+            rule.notify = dto.notify ?? !rule.isDaily
             context.insert(rule)
             ruleByID[dto.id] = rule
         }
@@ -836,7 +838,7 @@ extension RecurringRuleDTO {
             confirmationRequired: r.confirmationRequired, isVariable: r.isVariable,
             isBill: r.isBill, dueDayOfMonth: r.dueDayOfMonth,
             reminderDaysBefore: r.reminderDaysBefore, lastPaidDate: r.lastPaidDate,
-            isEMI: r.isEMI, installmentTotal: r.installmentTotal
+            isEMI: r.isEMI, installmentTotal: r.installmentTotal, notify: r.notify
         )
     }
 }

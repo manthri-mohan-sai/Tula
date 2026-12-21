@@ -123,7 +123,13 @@ struct HomeView: View {
     @AppStorage("insightsSnoozedDay") private var insightsSnoozedDay: String = ""
     @AppStorage("dismissedInsightIDs") private var dismissedInsightIDsRaw:
         String = ""
-    @State private var dismissedUpcomingKeys: Set<String> = []
+    /// Upcoming cards closed with X, as `ruleID_dueEpoch` joined by commas.
+    /// Saved so a dismissed occurrence stays gone after relaunch; the next
+    /// occurrence has a new key and shows as usual. Pruned after a week.
+    @AppStorage("dismissedUpcomingKeys") private var dismissedUpcomingRaw: String = ""
+    private var dismissedUpcomingKeys: Set<String> {
+        Set(dismissedUpcomingRaw.split(separator: ",").map(String.init))
+    }
     @State private var recurringSuggestionToCreate: RecurringSuggestion?
     @State private var merchantRuleConfirmInsight: Insight?
     @State private var appeared = false
@@ -167,8 +173,7 @@ struct HomeView: View {
     @AppStorage("noSpendDaysRaw") private var noSpendDaysRaw: String = ""
     /// Timestamp of the newest unlogged day the user dismissed. Stored as a
     /// watermark rather than a flag so a *new* gap re-surfaces the card
-    /// automatically — and unlike `dismissedUpcomingKeys`, it survives
-    /// relaunch.
+    /// automatically.
     @AppStorage("catchUpDismissedThrough") private var catchUpDismissedThrough:
         Double = 0
     /// Floor set by dismissing the "older days" row.
@@ -360,12 +365,11 @@ struct HomeView: View {
     private var upcomingRecurring: [(rule: RecurringRule, date: Date)] {
         let calendar = Calendar.current
         let now = Date.now
-        let tomorrow =
-            calendar.date(
-                byAdding: .day,
-                value: 2,
-                to: calendar.startOfDay(for: now)
-            ) ?? now
+        let today = calendar.startOfDay(for: now)
+        // Today and tomorrow; daily items only on the day, or they'd be
+        // "due tomorrow" on every launch.
+        let tomorrow = calendar.date(byAdding: .day, value: 2, to: today) ?? now
+        let endOfToday = calendar.date(byAdding: .day, value: 1, to: today) ?? now
 
         return
             allRecurringRules
@@ -374,7 +378,7 @@ struct HomeView: View {
             .filter { !$0.isPaused && $0.amount > 0 }
             .compactMap { rule -> (RecurringRule, Date)? in
                 guard let next = cachedNextDueDates[rule.id],
-                    next < tomorrow
+                    next < (rule.isDaily ? endOfToday : tomorrow)
                 else { return nil }
                 if isRuleFulfilled(rule, forDueDate: next, calendar: calendar) {
                     return nil
@@ -384,6 +388,15 @@ struct HomeView: View {
                 return (rule, next)
             }
             .sorted { $0.1 < $1.1 }
+    }
+
+    private func dismissUpcoming(_ key: String) {
+        let weekAgo = Date.now.addingTimeInterval(-7 * 24 * 3600).timeIntervalSince1970
+        let kept = dismissedUpcomingKeys.filter { existing in
+            guard let epoch = existing.split(separator: "_").last.flatMap({ Double($0) }) else { return false }
+            return epoch >= weekAgo
+        }
+        dismissedUpcomingRaw = (kept.union([key])).sorted().joined(separator: ",")
     }
 
     /// Overdue recurring items — past-due occurrences that were never
@@ -2154,7 +2167,7 @@ struct HomeView: View {
                         let key =
                             "\(rule.id)_\(Int(date.timeIntervalSince1970))"
                         withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
-                            _ = dismissedUpcomingKeys.insert(key)
+                            dismissUpcoming(key)
                         }
                     }
                 )

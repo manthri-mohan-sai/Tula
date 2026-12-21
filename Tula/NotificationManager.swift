@@ -748,15 +748,20 @@ enum NotificationManager {
     nonisolated static func scheduleConfirmation(ruleID: UUID, ruleName: String,
                                        amount: Double, currencyCode: String,
                                        dueDate: Date, isBill: Bool = false,
-                                       isPrivate: Bool = false) {
+                                       isPrivate: Bool = false, autoLogged: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = ruleName
         let amountStr = Currency.format(amount, code: currencyCode)
-        content.body = isBill
-            ? "\(amountStr) · Due — tap to log payment"
-            : "\(amountStr) · Did you have this?"
+        if autoLogged {
+            // Nothing to answer: Tula logs it. No Log/Skip actions.
+            content.body = "\(amountStr) · Added to today's spending"
+        } else {
+            content.body = isBill
+                ? "\(amountStr) · Due — tap to log payment"
+                : "\(amountStr) · Did you have this?"
+            content.categoryIdentifier = confirmCategoryID
+        }
         content.sound = .default
-        content.categoryIdentifier = confirmCategoryID
         NotificationPrivacy.apply(to: content, kind: isBill ? .bill : .expense, containsPrivate: isPrivate)
 
         content.userInfo = [

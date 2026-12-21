@@ -15,14 +15,16 @@ enum RecurringEngine {
     nonisolated static func generateMissing(in context: ModelContext) {
         let descriptor = FetchDescriptor<RecurringRule>()
         guard let rules = try? context.fetch(descriptor) else { return }
+        applyNotifyDefaultsOnce(rules, in: context)
 
         let now = Date.now
         let calendar = Calendar.current
         var didGenerateAnything = false
 
-        // Count active confirmation-required rules to compute a per-rule
-        // notification cap that stays within iOS's 64-notification limit.
-        let confirmRuleCount = rules.filter { !$0.isPaused && $0.confirmationRequired && $0.amount > 0 }.count
+        // Count the rules that queue per-occurrence notifications (Log/Skip
+        // questions and "added for you" notes) to compute a per-rule cap that
+        // stays within iOS's 64-notification limit.
+        let confirmRuleCount = rules.filter { !$0.isPaused && $0.amount > 0 && queuesOccurrenceNotices($0) }.count
 
         for rule in rules {
             // Auto-resume: if rule is paused but its `pausedUntil` has
@@ -59,12 +61,21 @@ enum RecurringEngine {
                 // the alert would read "₹0 · Did you have this?". Skip
                 // scheduling and clear any alerts queued before the
                 // amount was zeroed out.
-                if rule.amount <= 0 {
+                // "Notify me" off: no alerts; the Home card still asks.
+                if rule.amount <= 0 || !rule.notify {
                     NotificationManager.cancelConfirmations(for: rule.id)
                     continue
                 }
                 scheduleUpcomingConfirmations(for: rule, calendar: calendar, totalConfirmRules: confirmRuleCount)
                 continue
+            }
+
+            // Auto-logged items with "Notify me" on get an "added for you"
+            // note at each occurrence. Bills have their own reminders.
+            if queuesOccurrenceNotices(rule), rule.amount > 0 {
+                scheduleUpcomingConfirmations(for: rule, calendar: calendar, totalConfirmRules: confirmRuleCount)
+            } else {
+                NotificationManager.cancelConfirmations(for: rule.id)
             }
 
             let startFrom = rule.lastGeneratedDate ?? rule.startDate
@@ -102,6 +113,28 @@ enum RecurringEngine {
     /// The per-rule cap is dynamic: 60 (leaving headroom from iOS's 64
     /// limit) divided among all active confirmation rules, with a floor
     /// of 7 (one week of daily notifications minimum).
+    /// Rules from before "Notify me" existed keep notifying, except daily
+    /// ones (milk, the mess), which start quiet. Runs once per install.
+    nonisolated private static func applyNotifyDefaultsOnce(_ rules: [RecurringRule], in context: ModelContext) {
+        let key = "recurring.notifyDefaultsApplied"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        var changed = false
+        for rule in rules where rule.isDaily && rule.notify {
+            rule.notify = false
+            changed = true
+        }
+        if changed { context.safeSave() }
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    /// Whether a rule queues a notification per occurrence: the Log/Skip
+    /// question, or an "added for you" note for an auto-logged item. Bills
+    /// that auto-log are reminded by BillReminderEngine instead.
+    nonisolated static func queuesOccurrenceNotices(_ rule: RecurringRule) -> Bool {
+        guard rule.notify else { return false }
+        return rule.confirmationRequired || !rule.isBill
+    }
+
     nonisolated private static func scheduleUpcomingConfirmations(
         for rule: RecurringRule,
         calendar: Calendar,
@@ -154,7 +187,8 @@ enum RecurringEngine {
                     currencyCode: code,
                     dueDate: nextDate,
                     isBill: rule.isBill,
-                    isPrivate: PrivacyScopeStore.load().isPrivate(rule)
+                    isPrivate: PrivacyScopeStore.load().isPrivate(rule),
+                    autoLogged: !rule.confirmationRequired
                 )
                 scheduled += 1
             }

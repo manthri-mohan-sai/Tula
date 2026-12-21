@@ -103,6 +103,8 @@ enum BillReminderEngine {
 
             // Schedule reminders: N days before, 1 day before, and on due day
             let reminderOffsets: [Int] = {
+                // "Notify me" off: only the due-day reminder; a missed bill costs money.
+                guard rule.notify else { return [0] }
                 var offsets = [0, 1]  // Due day and 1 day before
                 if rule.reminderDaysBefore > 1 {
                     offsets.append(rule.reminderDaysBefore)
