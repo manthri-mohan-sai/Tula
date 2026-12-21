@@ -251,9 +251,15 @@ private struct CardDataScanner: UIViewControllerRepresentable {
                 let y = min(b.topLeft.y, b.topRight.y)
                 return (text.transcript, min(b.topLeft.x, b.bottomLeft.x), y, max(b.bottomLeft.y, b.bottomRight.y) - y)
             }
-            return texts.sorted { a, b in
-                abs(a.y - b.y) < max(a.height, b.height) / 2 ? a.x < b.x : a.y < b.y
-            }.map(\.text)
+            var rows: [[(text: String, x: CGFloat, y: CGFloat, height: CGFloat)]] = []
+            for item in texts.sorted(by: { $0.y < $1.y }) {
+                if let anchor = rows.last?.first, abs(item.y - anchor.y) < max(item.height, anchor.height) / 2 {
+                    rows[rows.count - 1].append(item)
+                } else {
+                    rows.append([item])
+                }
+            }
+            return rows.flatMap { row in row.sorted { $0.x < $1.x } }.map(\.text)
         }
 
         var onLines: ([String]) -> Void
