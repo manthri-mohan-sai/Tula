@@ -159,6 +159,7 @@ final class CloudSyncCenter {
                 } else {
                     try wipeLocal(in: context)
                 }
+                refreshSurfaces(context)
             } else {
                 resetState()
                 let key = SyncCrypto.newDataKey()
@@ -508,9 +509,16 @@ final class CloudSyncCenter {
                 ledger.markSynced(id: item.id, at: item.modifiedAt)
             }
             ledger.save()
+            refreshSurfaces(context)
         }
         defaults.set(Int(cursor), forKey: Keys.lastPulled)
         return unreadable
+    }
+
+    /// Records written by sync didn't go through ExpenseWriter, so the
+    /// widgets (and the watch, via WidgetRefresh) are told here.
+    private func refreshSurfaces(_ context: ModelContext) {
+        WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
     }
 
     // MARK: Merge

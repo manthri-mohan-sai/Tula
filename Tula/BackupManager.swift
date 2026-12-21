@@ -614,6 +614,7 @@ enum BackupManager {
         }
 
         try context.save()
+        WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
     }
 
     // MARK: - Wipe (used by restore)

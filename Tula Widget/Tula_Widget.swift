@@ -126,9 +126,11 @@ struct TulaWidgetProvider: TimelineProvider {
 
     /// Two entries: now, and the next midnight with today's figures zeroed
     /// so the widget never shows yesterday's total after the day rolls
-    /// over. Data changes are pushed by the app via `reloadAllTimelines()`,
-    /// so there is no need to burn the reload budget on quarter-hour
-    /// entries.
+    /// over. The stored snapshot may be from an earlier day (the reload at
+    /// midnight, or a day without opening Tula), so both entries are rolled
+    /// forward to their own date. Data changes are pushed by the app via
+    /// `reloadAllTimelines()`, so there is no need to burn the reload budget
+    /// on quarter-hour entries.
     func getTimeline(
         in context: Context,
         completion: @escaping (Timeline<TulaWidgetEntry>) -> Void
@@ -138,7 +140,7 @@ struct TulaWidgetProvider: TimelineProvider {
         let cal = Calendar.current
 
         var entries: [TulaWidgetEntry] = [
-            TulaWidgetEntry(date: now, snapshot: snapshot)
+            TulaWidgetEntry(date: now, snapshot: snapshot.asOf(now, calendar: cal))
         ]
 
         let nextMidnight = cal.nextDate(
@@ -147,16 +149,7 @@ struct TulaWidgetProvider: TimelineProvider {
             matchingPolicy: .nextTime
         ) ?? cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now
 
-        var midnightSnapshot = snapshot
-        midnightSnapshot.todayTotal = 0
-        midnightSnapshot.dailyTotals = Array(midnightSnapshot.dailyTotals.dropFirst()) + [0]
-        if !cal.isDate(nextMidnight, equalTo: now, toGranularity: .month) {
-            // A new month starts from zero too.
-            midnightSnapshot.monthTotal = 0
-            midnightSnapshot.categoryBreakdown = []
-        }
-        midnightSnapshot.generatedAt = nextMidnight
-        entries.append(TulaWidgetEntry(date: nextMidnight, snapshot: midnightSnapshot))
+        entries.append(TulaWidgetEntry(date: nextMidnight, snapshot: snapshot.asOf(nextMidnight, calendar: cal)))
 
         completion(Timeline(entries: entries, policy: .after(nextMidnight)))
     }

@@ -208,3 +208,28 @@ enum WidgetStorage {
     }
 }
 
+// MARK: - Day rollover
+
+extension WidgetSnapshot {
+    /// The figures as they stand on `date`. A snapshot written on an earlier
+    /// day has nothing spent "today" yet: today starts at zero and the
+    /// sparkline moves along by the days passed. In a new month the month's
+    /// totals start at zero too. Comparisons with last month stay as they
+    /// were until the app writes a fresh snapshot.
+    func asOf(_ date: Date, calendar: Calendar = .current) -> WidgetSnapshot {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: generatedAt),
+                                           to: calendar.startOfDay(for: date)).day ?? 0
+        guard days > 0 else { return self }
+        var rolled = self
+        rolled.todayTotal = 0
+        let shift = min(days, dailyTotals.count)
+        rolled.dailyTotals = Array(dailyTotals.dropFirst(shift)) + Array(repeating: 0, count: shift)
+        if !calendar.isDate(date, equalTo: generatedAt, toGranularity: .month) {
+            rolled.monthTotal = 0
+            rolled.categoryBreakdown = []
+            rolled.topBudgets = topBudgets.map { var entry = $0; entry.spent = 0; return entry }
+        }
+        rolled.generatedAt = date
+        return rolled
+    }
+}
