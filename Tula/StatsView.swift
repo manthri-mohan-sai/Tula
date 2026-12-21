@@ -382,12 +382,7 @@ struct StatsView: View {
                     }
                 }
             }
-            // Stats is a data-dense screen — the large-title bar (iOS 26
-            // makes this ~100pt tall) eats real estate the period picker
-            // and hero card should own. Inline keeps "Stats" visible as
-            // a header chip at the top while the content gets the prime
-            // visual space.
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .task(id: statsKey) { await refreshStats() }
             .navigationDestination(for: ExpenseFilter.self) { filter in
                 AllExpensesView(presetFilter: filter)
@@ -553,27 +548,8 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             heroDateNav
 
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(Currency.format(totalThisPeriod, code: currencyCode))
-                    .font(.tulaSystem(size: 36, weight: .bold, design: .rounded))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .contentTransition(.numericText(value: totalThisPeriod))
-                    .animation(.snappy(duration: 0.35), value: totalThisPeriod)
-
-                if hasAnySpend {
-                    HStack(spacing: Spacing.xs) {
-                        Text(Currency.format(averagePerDay, code: currencyCode))
-                            .font(.tula(.caption, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .contentTransition(.numericText(value: averagePerDay))
-                            .animation(.snappy(duration: 0.35), value: averagePerDay)
-                        Text("avg / day")
-                            .font(.tula(.caption))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
+            // The per-day average is its own card below.
+            HeroAmountText(amount: totalThisPeriod, currencyCode: currencyCode, size: 36)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.lg)
@@ -724,7 +700,7 @@ struct StatsView: View {
             insightCardButton(
                 label: "Transactions",
                 value: "\(transactionCount)",
-                detail: transactionCount == 1 ? "logged" : "logged",
+                detail: "logged",
                 icon: "list.bullet",
                 color: .purple,
                 drillDown: periodRangeFilter

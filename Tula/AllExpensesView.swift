@@ -189,7 +189,7 @@ struct AllExpensesView: View {
         }
         .navigationTitle("Activity")
         .tulaNavigationSubtitle(subtitleText(for: snapshot))
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .searchable(
             text: $searchText,
             isPresented: $isSearchPresented,

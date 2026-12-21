@@ -113,8 +113,8 @@ struct PlansPaywallView: View {
             Text("Spend less time tracking.")
                 .font(.tula(.largeTitle))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Logging, bank alerts and Catch Up stay free forever. Plus and Pro add Tula AI and encrypted cloud backup; Pro keeps your iPhone and Android in sync.")
-                .font(.tula(.body))
+            Text("Logging, bank alerts and Catch Up stay free forever. Plus and Pro add Tula AI and encrypted backup; Pro also syncs your phones.")
+                .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -135,7 +135,7 @@ struct PlansPaywallView: View {
         Text(plan == .pro
              ? "For people on more than one phone who scan most bills and keep some spending private."
              : "The full picture, backed up, with Tula AI for the odd receipt.")
-            .font(.tula(.subheadline, weight: .medium))
+            .font(.tula(.callout))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -203,7 +203,7 @@ struct PlansPaywallView: View {
                             Text(benefit.title)
                                 .font(.tula(.subheadline, weight: .semibold))
                             Text(benefit.detail)
-                                .font(.tula(.caption))
+                                .font(.tula(.footnote))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -246,7 +246,7 @@ struct PlansPaywallView: View {
                         }
                     }
                     Text(package.map { termSubtitle($0) } ?? "")
-                        .font(.tula(.caption))
+                        .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

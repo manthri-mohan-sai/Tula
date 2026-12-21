@@ -33,9 +33,6 @@ struct PlanSettingsView: View {
                 statusCard
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
-            } header: {
-                Text("Your plan")
-                    .font(.tula(.subheadline, weight: .medium))
             }
 
             if store.current.plan == .free {
@@ -58,12 +55,17 @@ struct PlanSettingsView: View {
             }
 
             Section {
-                row("Compare plans", icon: "arrow.left.arrow.right") {
-                    paywallPlan = store.current.plan == .plus ? .pro : .plus
-                    showingPaywall = true
+                // The card's button already compares plans in those states.
+                if status.ctaAction != .comparePlans {
+                    row("Compare plans", icon: "arrow.left.arrow.right") {
+                        paywallPlan = store.current.plan == .plus ? .pro : .plus
+                        showingPaywall = true
+                    }
                 }
-                row("Manage subscription", icon: "arrow.up.forward.app") {
-                    manageSubscription()
+                if status.ctaAction != .manage {
+                    row("Manage subscription", icon: "arrow.up.forward.app") {
+                        manageSubscription()
+                    }
                 }
                 row("Restore purchases", icon: "arrow.clockwise", trailing: isRestoring ? AnyView(ProgressView()) : nil) {
                     restore()
@@ -114,11 +116,22 @@ struct PlanSettingsView: View {
 
     // MARK: Status card
 
+    private struct Meter: Identifiable {
+        let label: String
+        let used: Int
+        let cap: Int          // < 0: no monthly cap
+        let todayUsed: Int
+        let todayCap: Int     // <= 0: no daily cap
+        var id: String { label }
+    }
+
     private struct Status {
-        var title: String
+        var plan: String
+        var badge: String?
         var subtitle: String
         var progress: Double?
-        var body: String
+        var meters: [Meter] = []
+        var note: String?
         var cta: String
         var ctaIsPrimary: Bool
         var ctaAction: CTA
@@ -134,54 +147,56 @@ struct PlanSettingsView: View {
             let end = current.timeBoxedGrantEnd ?? .now
             let daysLeft = max(0, Calendar.current.dateComponents([.day], from: .now, to: end).day ?? 0)
             let isPromo = current.source == .promo
-            let total = 14.0
             let filled = counters.expensesFilled
             return Status(
-                title: isPromo ? "Tula \(current.plan.displayName) · launch code" : "Tula Pro · free trial",
+                plan: isPromo ? current.plan.displayName : "Pro",
+                badge: isPromo ? "Launch code" : "Free trial",
                 subtitle: isPromo
                     ? "Until \(end.formatted(.dateTime.day().month(.abbreviated))) · no card needed"
                     : "\(daysLeft) of 14 days left · no card needed",
-                progress: isPromo ? nil : min(1, max(0, 1 - Double(daysLeft) / total)),
-                body: (filled > 0 ? "Tula AI filled \(filled) expenses for you so far. " : "")
-                    + "When it ends you move to Free — nothing is lost.",
+                progress: isPromo ? nil : min(1, max(0, 1 - Double(daysLeft) / 14)),
+                meters: meters(current),
+                note: (filled > 0 ? "Tula AI filled \(filled) expenses for you so far. " : "")
+                    + "When it ends you move to Free. Nothing is lost.",
                 cta: "Keep Pro · \(AppServices.proYearlyPriceLine())",
                 ctaIsPrimary: true,
                 ctaAction: .keepPro
             )
         case .free:
             return Status(
-                title: "Tula Free",
-                subtitle: "Logging, bank alerts and Catch Up included",
-                progress: nil,
-                body: "Plus adds unlimited budgets, full history, PDF reports and Tula AI for receipts and entries. Pro adds up to \(PlanLimits.pro.scanPerMonth) scans a month and private expenses.",
-                cta: "Compare plans",
-                ctaIsPrimary: false,
+                plan: "Free",
+                badge: nil,
+                subtitle: "Logging, bank alerts and Catch Up, always",
+                note: "Plus adds unlimited budgets, full history, PDF reports and Tula AI. Pro adds sync between phones, more scans and private spending.",
+                cta: "See Plus and Pro",
+                ctaIsPrimary: true,
                 ctaAction: .comparePlans
             )
         case .override:
             return Status(
-                title: "Tula \(current.plan.displayName) · granted",
+                plan: current.plan.displayName,
+                badge: "Granted",
                 subtitle: current.expiresAt.map { "Until \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "No end date",
-                progress: nil,
-                body: usageLine(current),
+                meters: meters(current),
+                note: AILimitCopy.fairUseLine(current),
                 cta: "Compare plans",
                 ctaIsPrimary: false,
                 ctaAction: .comparePlans
             )
         case .store:
-            let term = (purchases.activeProductID?.contains("yearly") ?? false) ? "yearly" : "monthly"
+            let yearly = purchases.activeProductID?.contains("yearly") ?? false
             let renewal: String
             if let date = purchases.expirationDate ?? current.expiresAt {
-                let verb = purchases.willRenew ? "Renews" : "Ends"
-                renewal = "\(verb) \(date.formatted(date: .abbreviated, time: .omitted))"
+                renewal = "\(purchases.willRenew ? "Renews" : "Ends") \(date.formatted(date: .abbreviated, time: .omitted))"
             } else {
                 renewal = "Active"
             }
             return Status(
-                title: "Tula \(current.plan.displayName) · \(term)",
+                plan: current.plan.displayName,
+                badge: yearly ? "Yearly" : "Monthly",
                 subtitle: renewal,
-                progress: nil,
-                body: usageLine(current) + "\nManage or cancel any time in the App Store.",
+                meters: meters(current),
+                note: AILimitCopy.fairUseLine(current),
                 cta: "Manage subscription",
                 ctaIsPrimary: false,
                 ctaAction: .manage
@@ -189,42 +204,46 @@ struct PlanSettingsView: View {
         }
     }
 
-    private func usageLine(_ current: Entitlements) -> String {
-        guard current.plan > .free else { return "" }
-        let lines = ["Receipts: " + AILimitCopy.scansLine(current),
-                     "AI entries: " + AILimitCopy.entriesLine(current),
-                     AILimitCopy.fairUseLine(current)]
-        return lines.compactMap { $0 }.joined(separator: "\n")
+    private func meters(_ e: Entitlements) -> [Meter] {
+        guard e.plan > .free else { return [] }
+        return [
+            Meter(label: "Receipt scans", used: e.usage.scans, cap: e.limits.scanPerMonth,
+                  todayUsed: e.usage.today.scans, todayCap: e.limits.scanPerDay),
+            Meter(label: "AI entries", used: e.usage.aiCredits, cap: e.limits.aiCreditsPerMonth,
+                  todayUsed: e.usage.today.aiCredits, todayCap: e.limits.aiPerDay),
+        ]
     }
 
     private var statusCard: some View {
         let status = self.status
         return Card {
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                HStack(alignment: .top, spacing: Spacing.md) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.tulaBrandFallback.opacity(0.14))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: "crown.fill")
-                            .foregroundStyle(Color.tulaBrandFallback)
+            VStack(alignment: .leading, spacing: Spacing.lg) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                        planName(status.plan)
+                        if let badge = status.badge {
+                            Text(badge)
+                                .font(.tula(.caption, weight: .semibold))
+                                .foregroundStyle(Color.tulaBrandFallback)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.tulaBrandFallback.opacity(0.14), in: Capsule())
+                        }
                     }
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(status.title).font(.tula(.headline))
-                        Text(status.subtitle)
-                            .font(.tula(.subheadline))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(status.subtitle)
+                        .font(.tula(.subheadline))
+                        .foregroundStyle(.secondary)
                 }
                 if let progress = status.progress {
                     ProgressView(value: progress)
                         .tint(Color.tulaBrandFallback)
                         .accessibilityLabel("Trial progress")
                 }
-                if !status.body.isEmpty {
-                    Text(status.body)
-                        .font(.tula(.subheadline))
+                ForEach(status.meters) { meter in meterView(meter) }
+                if let note = status.note, !note.isEmpty {
+                    Text(note)
+                        .font(.tula(.footnote))
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button {
@@ -252,6 +271,38 @@ struct PlanSettingsView: View {
                 .buttonStyle(PressableScaleStyle(scale: 0.98))
             }
         }
+    }
+
+    /// "Tula *Pro*" in the display serif, the plan word in italic brand colour.
+    private func planName(_ plan: String) -> some View {
+        var tula = AttributedString("Tula ")
+        tula.font = .tulaDisplay(size: 32, relativeTo: .title)
+        var name = AttributedString(plan)
+        name.font = .tulaDisplay(size: 32, relativeTo: .title, italic: true)
+        name.foregroundColor = Color.tulaBrandFallback
+        return Text(tula + name).accessibilityAddTraits(.isHeader)
+    }
+
+    private func meterView(_ meter: Meter) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(meter.label).font(.tula(.subheadline, weight: .medium))
+                Spacer()
+                Text(meter.cap < 0 ? "\(meter.used) this month" : "\(meter.used) of \(meter.cap)")
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .monospacedDigit()
+            }
+            if meter.cap > 0 {
+                ProgressView(value: min(1, Double(meter.used) / Double(meter.cap)))
+                    .tint(Double(meter.used) / Double(meter.cap) >= 0.9 ? Color.orange : Color.tulaBrandFallback)
+            }
+            if meter.todayCap > 0 {
+                Text("\(meter.todayUsed) of \(meter.todayCap) today · resets on the 1st")
+                    .font(.tula(.caption))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Usage

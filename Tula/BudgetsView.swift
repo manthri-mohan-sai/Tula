@@ -1140,6 +1140,7 @@ struct BudgetTransactionsView: View {
 
     @State private var showingEdit = false
     @State private var editingExpense: Expense?
+    @State private var rowHeights: [PersistentIdentifier: CGFloat] = [:]
     @State private var expenseToDelete: Expense?
 
 
@@ -1385,6 +1386,9 @@ struct BudgetTransactionsView: View {
                                 .padding(.horizontal, 14)
                         }
                         .buttonStyle(.plain)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            rowHeights[expense.persistentModelID] = height
+                        }
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.tulaCardSurface)
                         .listRowSeparator(idx == periodExpenses.count - 1 ? .hidden : .visible, edges: .bottom)
@@ -1410,7 +1414,9 @@ struct BudgetTransactionsView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)
-                .frame(height: CGFloat(periodExpenses.count) * 72)
+                // The list doesn't scroll inside the page, so it's sized to its
+                // rows as measured (they change with Dynamic Type and long names).
+                .frame(height: periodExpenses.reduce(0) { $0 + (rowHeights[$1.persistentModelID] ?? 64) })
                 .background(Color.tulaCardSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }

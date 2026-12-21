@@ -80,35 +80,52 @@ struct OnboardingIntro: View {
                 }
                 Spacer()
             }
-            .animation(reduceMotion ? nil : AppAnimation.gentle, value: scene)
+            .animation(reduceMotion ? nil : OBMotion.spring, value: scene)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Scene \(scene + 1) of \(Self.sceneCount)")
             .padding(.bottom, 24)
 
-            switch scene {
-            case 0:
-                OnboardingPrimaryButton(title: "Get started") { go(to: 1) }
-                Button("I already use Tula · Restore") { showingRestore = true }
-                    .font(OB.sans(15, .medium))
-                    .foregroundStyle(OB.ink)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.top, 10)
-                Text(termsLine)
-                    .font(OB.sans(12, relativeTo: .caption))
-                    .foregroundStyle(OB.muted)
-                    .tint(OB.accent)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 6)
-            case Self.sceneCount - 1:
-                OnboardingPrimaryButton(title: "Set up Tula", action: onStart)
+            // The button never moves between scenes: only its label changes,
+            // and the line under it cross-fades in a fixed-height slot.
+            OnboardingPrimaryButton(title: primaryTitle, action: primaryAction)
+                .contentTransition(.opacity)
+            ZStack(alignment: .top) {
+                VStack(spacing: 6) {
+                    Button("I already use Tula · Restore") { showingRestore = true }
+                        .font(OB.sans(15, .medium))
+                        .foregroundStyle(OB.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Text(termsLine)
+                        .font(OB.sans(12, relativeTo: .caption))
+                        .foregroundStyle(OB.muted)
+                        .tint(OB.accent)
+                        .multilineTextAlignment(.center)
+                }
+                .opacity(scene == 0 ? 1 : 0)
+                .allowsHitTesting(scene == 0)
+                .accessibilityHidden(scene != 0)
                 Text("Takes about a minute")
                     .font(OB.sans(13, relativeTo: .footnote))
                     .foregroundStyle(OB.muted)
-                    .padding(.top, 12)
-            default:
-                OnboardingPrimaryButton(title: "Next") { go(to: scene + 1) }
+                    .frame(minHeight: 44)
+                    .opacity(scene == Self.sceneCount - 1 ? 1 : 0)
+                    .accessibilityHidden(scene != Self.sceneCount - 1)
             }
+            .padding(.top, 10)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: scene)
         }
+    }
+
+    private var primaryTitle: String {
+        switch scene {
+        case 0: "Get started"
+        case Self.sceneCount - 1: "Set up Tula"
+        default: "Next"
+        }
+    }
+
+    private func primaryAction() {
+        if scene == Self.sceneCount - 1 { onStart() } else { go(to: scene + 1) }
     }
 
     private func go(to index: Int) {
@@ -160,35 +177,31 @@ private struct WeighingScale: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilt: Double = -14
     @State private var coins = 0
-    @State private var breathe = false
 
     var body: some View {
         ZStack {
             Circle().fill(OB.soft).frame(width: 256, height: 256)
-                .scaleEffect(breathe ? 1.03 : 0.97)
             BalanceScale(tilt: tilt, rightCoins: coins).frame(width: 280, height: 243)
         }
         .accessibilityElement()
         .accessibilityLabel("A balance scale, level, with a receipt on one pan and coins on the other")
         .task(id: active) {
             if reduceMotion { coins = 3; tilt = 0; return }
-            guard active else { return }
-            coins = 0
-            withAnimation(OBMotion.wobble) { tilt = -14 }
+            // Reset off screen, so coming back replays from the start without a jump.
+            guard active else { coins = 0; tilt = -14; return }
             for landed in 1...3 {
                 try? await Task.sleep(for: .milliseconds(landed == 1 ? 650 : 380))
                 guard !Task.isCancelled else { return }
                 coins = landed
                 Haptics.selection()
-                withAnimation(OBMotion.wobble) { tilt = [-7, -1, 0][landed - 1] + (landed == 3 ? 0 : 3) }
+                withAnimation(OBMotion.wobble) { tilt = [-4, 2, 0][landed - 1] }
             }
-            withAnimation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true)) { breathe = true }
         }
     }
 }
 
 /// Three ways in, as slightly tilted cards; the shared one is in ink. They
-/// drop in one after another and land with a little give.
+/// fall from above one at a time, bottom card first, and land with a bounce.
 private struct CaptureCards: View {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -197,37 +210,36 @@ private struct CaptureCards: View {
     var body: some View {
         VStack(spacing: 12) {
             card(icon: "mic", caption: "“chai forty at Sharma's”", title: "Sharma's · Food", amount: "₹40")
-                .modifier(Landing(shown: landed > 0, rotation: -1.5, from: 40))
+                .modifier(Falling(shown: landed > 2, rotation: -1.5, spin: 6))
             card(icon: "doc.viewfinder", caption: "Receipt photo", title: "D-Mart · Groceries", amount: "₹1,284")
-                .modifier(Landing(shown: landed > 1, rotation: 1, from: -40))
+                .modifier(Falling(shown: landed > 1, rotation: 1, spin: -5))
                 .padding(.leading, 12)
             card(icon: "square.and.arrow.up", caption: "UPI screenshot, shared", title: "Uber · Transport", amount: "₹236", dark: true)
-                .modifier(Landing(shown: landed > 2, rotation: -0.5, from: 40))
+                .modifier(Falling(shown: landed > 0, rotation: -0.5, spin: 4))
         }
         .task(id: active) {
             if reduceMotion { landed = 3; return }
-            guard active else { return }
-            landed = 0
+            guard active else { landed = 0; return }
             for n in 1...3 {
-                try? await Task.sleep(for: .milliseconds(n == 1 ? 250 : 220))
+                try? await Task.sleep(for: .milliseconds(n == 1 ? 200 : 260))
                 guard !Task.isCancelled else { return }
-                withAnimation(OBMotion.pop) { landed = n }
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.58)) { landed = n }
                 Haptics.selection()
             }
         }
     }
 
-    /// A card arriving from the side, overshooting its tilt slightly.
-    private struct Landing: ViewModifier {
+    /// A card dropped from above the scene: it falls tilted, bounces on
+    /// landing and straightens to its resting angle.
+    private struct Falling: ViewModifier {
         let shown: Bool
         let rotation: Double
-        let from: CGFloat
+        let spin: Double
         func body(content: Content) -> some View {
             content
-                .rotationEffect(.degrees(shown ? rotation : rotation * 4))
-                .offset(x: shown ? 0 : from, y: shown ? 0 : -12)
+                .rotationEffect(.degrees(shown ? rotation : rotation + spin))
+                .offset(y: shown ? 0 : -320)
                 .opacity(shown ? 1 : 0)
-                .scaleEffect(shown ? 1 : 0.92)
         }
     }
 
@@ -257,20 +269,17 @@ private struct CaptureCards: View {
     }
 }
 
-/// A vault that locks shut, then three promises pop out around it while the
-/// dashed ring turns slowly.
+/// An open vault that locks shut, then three promises pop out around it.
 private struct PrivateVault: View {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var locked = false
     @State private var badges = 0
-    @State private var spin = false
 
     var body: some View {
         ZStack {
             Circle().strokeBorder(Color(hex: "#CFC4B3"), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 .frame(width: 256, height: 256)
-                .rotationEffect(.degrees(spin ? 360 : 0))
             Circle().fill(OB.soft).frame(width: 196, height: 196)
                 .scaleEffect(locked ? 1 : 0.9)
             Image(systemName: locked ? "lock" : "lock.open")
@@ -294,9 +303,8 @@ private struct PrivateVault: View {
         }
         .task(id: active) {
             if reduceMotion { locked = true; badges = 3; return }
-            guard active else { return }
-            locked = false
-            badges = 0
+            // Reset off screen, so it always opens on an unlocked vault.
+            guard active else { locked = false; badges = 0; return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
             withAnimation(OBMotion.pop) { locked = true }
@@ -306,7 +314,6 @@ private struct PrivateVault: View {
                 guard !Task.isCancelled else { return }
                 withAnimation(OBMotion.pop) { badges = n }
             }
-            withAnimation(.linear(duration: 40).repeatForever(autoreverses: false)) { spin = true }
         }
     }
 

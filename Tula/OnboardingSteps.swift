@@ -605,6 +605,7 @@ struct OnboardingFinish: View {
                 .onboardingEntrance(shown, delay: 0.08)
             checklist
                 .padding(.top, 26)
+                .onboardingEntrance(shown, delay: 0.14, distance: 14)
             Spacer(minLength: 16)
             OnboardingPrimaryButton(title: "Open Tula", inverted: true, action: onOpen)
                 .environment(\.colorScheme, .light)
@@ -616,15 +617,16 @@ struct OnboardingFinish: View {
         .background(Color(hex: "#1C1A17").ignoresSafeArea())
         .task {
             if reduceMotion { tilt = 0; coins = 4; shown = true; Haptics.success(); return }
-            // Coins land alternately, the beam swinging after each, until it rests level.
+            // The text rises while coins land alternately; the beam keeps
+            // swinging after the last and settles level by itself.
+            try? await Task.sleep(for: .milliseconds(120))
+            shown = true
             for n in 1...4 {
-                try? await Task.sleep(for: .milliseconds(n == 1 ? 300 : 260))
                 coins = n
                 Haptics.selection()
                 withAnimation(OBMotion.wobble) { tilt = [-9, 6, -3, 0][n - 1] }
+                try? await Task.sleep(for: .milliseconds(140))
             }
-            try? await Task.sleep(for: .milliseconds(250))
-            shown = true
             Haptics.success()
         }
     }
@@ -656,7 +658,6 @@ struct OnboardingFinish: View {
                 }
                 .padding(.horizontal, 18).padding(.vertical, 13)
                 .accessibilityElement(children: .combine)
-                .onboardingEntrance(shown, delay: 0.16 + Double(index) * 0.07, distance: 12)
             }
         }
         .padding(.vertical, 4)

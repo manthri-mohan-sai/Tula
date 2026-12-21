@@ -1236,8 +1236,9 @@ struct HomeView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 6) {
+                    // The greeting above carries today's date; the month is implied.
                     HStack(spacing: 6) {
-                        Text(Date.now, format: .dateTime.month(.wide).year())
+                        Text("Spent this month")
                             .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -1250,10 +1251,6 @@ struct HomeView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Spent this month")
-                            .font(.tula(.caption))
-                            .foregroundStyle(.secondary)
-
                         HeroAmountText(
                             amount: totalThisMonth,
                             currencyCode: currencyCode,

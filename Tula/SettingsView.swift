@@ -275,36 +275,16 @@ struct SettingsView: View {
 
     private var voiceSection: some View {
         Section {
-            // Tappable row that opens iOS Settings → Siri & Search → Tula.
-            // We can't query Siri's authorization state from the app
-            // (no public Apple API), so this row is explicitly a
-            // navigation link to where the real toggle lives. The
-            // trailing "iOS Settings" label + chevron remove any
-            // ambiguity about it being a toggle vs a deep-link.
-            Button {
-                Haptics.tap()
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
+            NavigationLink {
+                SiriShortcutsView()
             } label: {
-                HStack {
-                    settingsLabel("Siri & Shortcuts", icon: "mic.fill", color: .indigo)
-                    Spacer()
-                    Text("iOS Settings")
-                        .font(.tula(.subheadline))
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.tula(.caption, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
+                settingsLabel("Siri & Shortcuts", icon: "mic.fill", color: .indigo)
             }
-            .buttonStyle(.plain)
         } header: {
             Text("Voice")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text("Configure Tula's Siri phrases in iOS Settings. Say \"Hey Siri, log expense in Tula\" to log without opening the app.")
+            Text("Say \"Hey Siri, log expense in Tula\" to log without opening the app.")
                 .font(.tula(.footnote))
         }
     }
