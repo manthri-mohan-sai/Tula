@@ -171,7 +171,7 @@ struct CardsCarousel: View {
 ///
 ///     ┌──────────────────────────────────┐
 ///     │ HDFC Regalia              )))    │  issuer · contactless
-///     │ CREDIT                    तुला   │  type · watermark
+///     │ CREDIT                    mark   │  type · watermark
 ///     │                                  │
 ///     │ ₹12,340                          │  balance / amount owed
 ///     │ OUTSTANDING                      │
@@ -429,9 +429,8 @@ private struct UtilizationPill: View {
 /// area. Decorative, so it stays out of the way of the figures.
 private struct TulaWatermark: View {
     var body: some View {
-        Text("तुला")
-            .font(.system(size: 40, weight: .bold))
-            .foregroundStyle(.white.opacity(0.10))
+        TulaMark(style: .mono(.white.opacity(0.10)))
+            .frame(height: 30)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .padding(.trailing, Spacing.lg)
             .offset(y: -14)

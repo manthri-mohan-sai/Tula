@@ -96,10 +96,8 @@ struct PrivacyCoverView: View {
     var body: some View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
-            Text("तुला")
-                .font(.system(size: watermarkSize, weight: .bold))
-                .foregroundStyle(Color.tulaBrandFallback.opacity(0.3))
-                .accessibilityLabel("Tula")
+            TulaMark()
+                .frame(width: watermarkSize)
         }
     }
 }

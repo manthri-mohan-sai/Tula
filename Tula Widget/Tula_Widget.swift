@@ -31,7 +31,7 @@ import AppIntents
 //     only on hero amounts.
 //   • Rings are `Gauge`s; bars are `WidgetBar`s with an explicit
 //     accessibility value (linear Gauges render their label in widgets).
-//   • The decorative "तु" watermark lives in the container background and
+//   • The decorative mark watermark lives in the container background and
 //     is hidden from VoiceOver.
 
 // MARK: - Change Formatting
@@ -176,34 +176,30 @@ struct TulaWidgetBundle: WidgetBundle {
 
 // MARK: - Shared chrome
 
-/// Brand-tinted container background with the decorative "तु" watermark.
+/// Brand-tinted container background with the decorative mark watermark.
 /// Lives in the `containerBackground` so it is never part of the content
 /// accessibility tree and so the system can drop it in accented/tinted
 /// rendering and on the Lock Screen.
 private struct TulaWidgetBackground: View {
     var watermarkOpacity: Double = 0.10
-    /// Vertical offset of the glyph. The default lifts its head bar above
-    /// the top edge (it read as a flat band behind header text in the
-    /// medium widgets); the Today widget passes a lower value so the full
-    /// "तु", head bar included, is visible.
-    var watermarkYOffset: CGFloat = -62
+    /// Vertical offset of the mark. The default lifts it partly above the
+    /// top edge so it stays clear of header text; the Today widget passes a
+    /// lower value so more of the mark shows.
+    var watermarkYOffset: CGFloat = -40
 
     var body: some View {
-        // Overlay (not a ZStack sibling): the 150pt glyph is taller than a
-        // small widget, and as a ZStack child it would grow the stack past
-        // the widget bounds and shift the tinted fill off-centre.
+        // Overlay (not a ZStack sibling): the mark is large next to a small
+        // widget, and as a ZStack child it would grow the stack past the
+        // widget bounds and shift the tinted fill off-centre.
         Rectangle()
             .fill(Color.tulaBrandFallback.opacity(0.08).gradient)
             .overlay(alignment: .topTrailing) {
-                // Lifted far enough that the glyph's horizontal head bar sits
-                // above the top edge: at this size, in a small/medium widget,
-                // that bar otherwise read as a flat tinted rectangle behind
-                // the top-right text.
-                Text("तु")
-                    .font(.system(size: 150, weight: .bold))
+                Image("TulaMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 150)
                     .foregroundStyle(Color.tulaBrandFallback.opacity(watermarkOpacity))
-                    .fixedSize()
-                    .offset(x: 34, y: watermarkYOffset)
+                    .offset(x: 40, y: watermarkYOffset)
                     .accessibilityHidden(true)
             }
             .clipped()
@@ -294,7 +290,7 @@ struct TulaTodayWidget: Widget {
         ) { entry in
             TodayWidgetEntryView(snapshot: entry.snapshot)
                 .containerBackground(for: .widget) {
-                    TulaWidgetBackground(watermarkOpacity: 0.12, watermarkYOffset: -26)
+                    TulaWidgetBackground(watermarkOpacity: 0.12, watermarkYOffset: -10)
                 }
         }
         .configurationDisplayName("Today")

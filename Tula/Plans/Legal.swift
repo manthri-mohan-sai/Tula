@@ -9,7 +9,7 @@ import Foundation
 
 enum TulaLegal {
     /// Change here to move the legal pages.
-    static let baseURLString = "https://tula.app"
+    static let baseURLString = "https://tula-balance-spend.web.app"
     /// Bump when the Terms change; users who accepted an older version see
     /// a one-time "We've updated our Terms" sheet.
     static let currentTermsVersion = "2026-12-11"

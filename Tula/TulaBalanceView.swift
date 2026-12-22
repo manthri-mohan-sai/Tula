@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Reusable two-dot-and-beam balance animation — the visual soul of
-/// तुला (scales/balance). Used across the app:
+/// Tula (scales/balance). Used across the app:
 ///
 /// - **Empty states**: breathing animation, scales in perfect balance
 /// - **Budget balance**: tilt reflects spent vs remaining
@@ -16,7 +16,7 @@ struct TulaBalanceView: View {
     var breathing: Bool = false
     /// Size scaling factor. Default produces ~140pt wide balance.
     var scale: CGFloat = 1.0
-    /// Show the तुला label below the beam.
+    /// Show the Tula mark below the beam.
     var showLabel: Bool = false
     /// Optional labels for the two sides (e.g. "Spent" / "Left").
     var leftLabel: String? = nil
@@ -47,9 +47,9 @@ struct TulaBalanceView: View {
         VStack(spacing: 4) {
             balanceGraphic
             if showLabel {
-                Text("तुला")
-                    .font(.tula(.caption, weight: .medium))
-                    .foregroundStyle(.secondary)
+                TulaMark(style: .mono(.secondary))
+                    .frame(height: 12)
+                    .accessibilityHidden(true)
             }
         }
         .scaleEffect(scale * (breathePhase ? 1.04 : 1.0))

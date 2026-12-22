@@ -3,8 +3,9 @@ import SwiftData
 import UniformTypeIdentifiers
 
 /// Encrypted backup and restore UI. Two flows:
-/// 1. Export: user types a passphrase, the database is serialized + AES-GCM
-///    encrypted into a .tulabackup file, then surfaced via the share sheet.
+/// 1. Export: user taps Create, types and confirms a passphrase in a sheet,
+///    the database is serialized + AES-GCM encrypted into a .tulabackup
+///    file, then surfaced via the share sheet.
 /// 2. Restore: user picks a .tulabackup file, types the passphrase, the
 ///    backup is decrypted and replaces the current database.
 struct BackupRestoreView: View {
@@ -18,6 +19,11 @@ struct BackupRestoreView: View {
     @State private var includeAttachments = true
     @State private var exportShareItem: ExportShareItem?
     @State private var exportError: String?
+    @State private var showingExportPassphrase = false
+    @State private var showingBackupFolderPicker = false
+    @State private var customBackupFolderName: String? = BackupManager.customBackupDirectoryName
+    @State private var lastBackup: Date? = BackupManager.lastAutoBackupDate
+    @State private var backupNowMessage: String?
 
     @State private var isRestoring = false
 
@@ -46,28 +52,20 @@ struct BackupRestoreView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    NavigationLink {
-                        CloudBackupView()
-                    } label: {
-                        Label("Cloud Backup", systemImage: "icloud.and.arrow.up")
-                    }
-                } footer: {
-                    Text("Encrypted daily backups only you can read. Restore on any iPhone or Android phone.")
-                        .font(.tula(.footnote))
-                }
-                exportSection
-                importSection
+                statusSection
+                cloudSection
+                fileSection
+                autoBackupSection
 
                 Section {} footer: {
-                    Text("Backups are encrypted with your passphrase using AES-GCM. If you forget the passphrase, the backup is unrecoverable — Tula has no way to read it.")
+                    Text("Backup files are encrypted with AES-256 and your passphrase. Forget it and the file can't be opened, not even by Tula.")
                         .font(.tula(.footnote))
                 }
             }
             .navigationTitle("Backup & Restore")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -99,6 +97,9 @@ struct BackupRestoreView: View {
             }
             .sheet(item: $exportShareItem) { item in
                 ShareSheetView(data: item.data)
+            }
+            .sheet(isPresented: $showingExportPassphrase, onDismiss: clearPassphrases) {
+                exportPassphraseSheet
             }
             .fileImporter(
                 isPresented: $showingImportPicker,
@@ -135,65 +136,255 @@ struct BackupRestoreView: View {
         }
     }
 
-    // MARK: - Export Section
+    // MARK: - Status
 
-    private var exportSection: some View {
+    /// Where things stand: when the last backup ran, where it went, and a
+    /// way to run one now.
+    private var statusSection: some View {
         Section {
-            // `.password` rather than `.newPassword`: this is an app-level
-            // backup passphrase, not an account credential, so the system
-            // strong-password suggestion UI is noise here.
-            SecureField("Passphrase", text: $passphrase)
-                .textContentType(.password)
-            SecureField("Confirm passphrase", text: $confirmPassphrase)
-                .textContentType(.password)
-
-            // Live validation hint — replaces the silent "button is
-            // disabled, why?" puzzle with an explicit reason. Only
-            // shown when the user has typed something but the rules
-            // aren't satisfied yet.
-            if let hint = validationHint {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle")
-                        .font(.tula(.caption))
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                HStack(alignment: .top, spacing: Spacing.md) {
+                    Image(systemName: backedUpRecently ? "checkmark.shield.fill" : "clock.arrow.circlepath")
+                        .font(.tula(.title3, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(backedUpRecently ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .accessibilityHidden(true)
-                    Text(hint)
-                        .font(.tula(.caption))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(statusTitle)
+                            .font(.tula(.headline))
+                        Text("Daily on this phone · last 7 kept · \(customBackupFolderName ?? "Tula's folder")")
+                            .font(.tula(.subheadline))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .foregroundStyle(.secondary)
-                .accessibilityElement(children: .combine)
-            }
-
-            Toggle(isOn: $includeAttachments) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Include receipt photos")
-                    Text("Larger file size when enabled")
-                        .font(.tula(.caption))
+                Button {
+                    backUpNow()
+                } label: {
+                    Label("Back up now", systemImage: "arrow.clockwise")
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(Color.tulaBrandFallback)
+                if let message = backupNowMessage {
+                    Text(message)
+                        .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
                 }
             }
+            .padding(.vertical, Spacing.xs)
+        }
+    }
 
-            Button {
-                runExport()
+    private var backedUpRecently: Bool {
+        guard let lastBackup else { return false }
+        return Date.now.timeIntervalSince(lastBackup) < 2 * 24 * 3600
+    }
+
+    private var statusTitle: String {
+        guard let lastBackup else { return "No backup yet" }
+        return "Backed up \(lastBackup.formatted(.relative(presentation: .named)))"
+    }
+
+    private func backUpNow() {
+        Haptics.tap()
+        do {
+            try BackupManager.autoBackupNow(context: context)
+            lastBackup = BackupManager.lastAutoBackupDate
+            backupNowMessage = nil
+            Haptics.success()
+        } catch {
+            backupNowMessage = "Couldn't back up: \(error.localizedDescription)"
+            Haptics.error()
+        }
+    }
+
+    // MARK: - Cloud
+
+    private var cloudSection: some View {
+        Section {
+            NavigationLink {
+                CloudBackupView()
             } label: {
-                HStack {
-                    Image(systemName: "arrow.up.doc.fill")
-                    Text("Create Encrypted Backup")
-                }
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .foregroundStyle(canExport ? Color.tulaBrandFallback : .secondary)
+                rowLabel("Cloud Backup", subtitle: "Encrypted, restore on any iPhone or Android phone",
+                         icon: "icloud.and.arrow.up.fill", color: .blue)
             }
-            .disabled(!canExport || isExporting)
+        }
+    }
 
+    // MARK: - Backup file
+
+    private var fileSection: some View {
+        Section {
+            Button {
+                exportError = nil
+                showingExportPassphrase = true
+            } label: {
+                rowLabel("Create Encrypted Backup", subtitle: "A passphrase-protected file you can keep anywhere",
+                         icon: "arrow.up.doc.fill", color: Color.tulaBrandFallback)
+            }
+            .buttonStyle(.plain)
+            .disabled(isExporting)
             if let error = exportError {
                 errorRow(error)
             }
+
+            Button {
+                Haptics.tap()
+                showingImportPicker = true
+            } label: {
+                rowLabel("Restore from a File", subtitle: "Replaces everything in Tula with the backup",
+                         icon: "arrow.down.doc.fill", color: .orange)
+            }
+            .buttonStyle(.plain)
+            if let error = restoreError {
+                errorRow(error)
+            }
         } header: {
-            Text("Export")
+            Text("Backup file")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text("Pick a passphrase of at least 6 characters. You'll need it to restore.")
+            Text("Backups from Tula on Android work too. Make a fresh backup before restoring if you want to keep what's here now.")
                 .font(.tula(.footnote))
+        }
+    }
+
+    // MARK: - Auto-backup
+
+    private var autoBackupSection: some View {
+        Section {
+            Button {
+                showingBackupFolderPicker = true
+            } label: {
+                HStack {
+                    rowLabel("Auto-Backup Location", subtitle: nil, icon: "folder.fill", color: .gray)
+                    Text(customBackupFolderName ?? "Default")
+                        .font(.tula(.subheadline))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            // On the row, not the Form: the Form already hosts the restore file picker,
+            // and two file importers on one view clash.
+            .fileImporter(isPresented: $showingBackupFolderPicker, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result, BackupManager.setCustomBackupDirectory(url) {
+                    customBackupFolderName = url.lastPathComponent
+                }
+            }
+            if customBackupFolderName != nil {
+                Button {
+                    BackupManager.clearCustomBackupDirectory()
+                    customBackupFolderName = nil
+                } label: {
+                    rowLabel("Use Default Location", subtitle: nil, icon: "arrow.counterclockwise", color: .red)
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("Auto-backup")
+                .font(.tula(.subheadline, weight: .medium))
+        } footer: {
+            Text("Auto-backups stay on this phone, or in the folder you pick, unless you share them.")
+                .font(.tula(.footnote))
+        }
+    }
+
+    // MARK: - Export passphrase
+
+    /// Asks for the backup passphrase twice, and whether to include photos,
+    /// before exporting.
+    private var exportPassphraseSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    // `.password` rather than `.newPassword`: this is an app-level
+                    // backup passphrase, not an account credential, so the system
+                    // strong-password suggestion UI is noise here.
+                    SecureField("Passphrase", text: $passphrase)
+                        .textContentType(.password)
+                    SecureField("Confirm passphrase", text: $confirmPassphrase)
+                        .textContentType(.password)
+                        .onSubmit { if canExport { startExport() } }
+                    if let hint = validationHint {
+                        HStack(spacing: 6) {
+                            Image(systemName: "info.circle")
+                                .font(.tula(.caption))
+                                .accessibilityHidden(true)
+                            Text(hint)
+                                .font(.tula(.caption))
+                        }
+                        .foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
+                    }
+                } footer: {
+                    Text("At least 6 characters. If you forget it, this backup can't be opened, not even by Tula.")
+                        .font(.tula(.footnote))
+                }
+                Section {
+                    Toggle(isOn: $includeAttachments) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Include receipt photos")
+                            Text("Larger file")
+                                .font(.tula(.caption))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Set a passphrase")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showingExportPassphrase = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") { startExport() }
+                        .fontWeight(.semibold)
+                        .disabled(!canExport)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// Icon tile, title and optional subtitle, as on the Settings rows.
+    private func rowLabel(_ title: String, subtitle: String?, icon: String, color: Color) -> some View {
+        HStack(spacing: Spacing.md) {
+            Image(systemName: icon)
+                .font(.tula(.subheadline, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.tula(.body))
+                    .foregroundStyle(.primary)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.tula(.footnote))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .frame(minHeight: 44)
+    }
+
+    private func startExport() {
+        guard canExport else { return }
+        showingExportPassphrase = false
+        runExport()
+    }
+
+    private func clearPassphrases() {
+        // Keep them only while the export that uses them is running.
+        if !isExporting {
+            passphrase = ""
+            confirmPassphrase = ""
         }
     }
 
@@ -201,9 +392,8 @@ struct BackupRestoreView: View {
         passphrase.count >= 6 && passphrase == confirmPassphrase
     }
 
-    /// Why the export button is disabled, or nil when it's ready to go.
-    /// We only return a hint once the user has started typing — empty
-    /// fields show no hint (they're self-explanatory from the placeholders).
+    /// Why Create is disabled, or nil when it's ready. Empty fields show no
+    /// hint; the placeholders explain themselves.
     private var validationHint: String? {
         if passphrase.isEmpty && confirmPassphrase.isEmpty {
             return nil
@@ -242,6 +432,8 @@ struct BackupRestoreView: View {
             // and the vault included, so a restore loses nothing); it still
             // needs the same unlock as any export.
             guard await PrivacySession.shared.requireUnlock(reason: "Unlock to create a backup") else {
+                passphrase = ""
+                confirmPassphrase = ""
                 isExporting = false
                 return
             }
@@ -256,38 +448,9 @@ struct BackupRestoreView: View {
                 exportError = error.localizedDescription
                 Haptics.error()
             }
+            passphrase = ""
+            confirmPassphrase = ""
             isExporting = false
-        }
-    }
-
-    // MARK: - Import Section
-
-    private var importSection: some View {
-        Section {
-            Button {
-                Haptics.tap()
-                showingImportPicker = true
-            } label: {
-                HStack {
-                    Image(systemName: "arrow.down.doc.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                    Text("Restore from Backup")
-                        .foregroundStyle(.primary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-            }
-
-            if let error = restoreError {
-                errorRow(error)
-            }
-        } header: {
-            Text("Restore")
-                .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Text("Restoring will replace all current data. Make a backup of current data first if needed.")
-                .font(.tula(.footnote))
         }
     }
 

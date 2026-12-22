@@ -1,15 +1,39 @@
 import SwiftUI
 
-/// The first name Tula greets you by. Set in Settings, or taken from the
-/// first sign-in that offers one (Apple shares the name only once).
+/// The user's name. Home greets them by the first name; Settings shows the
+/// full name on the Account row. Edited in Settings › Account, or taken from
+/// the first sign-in that offers one (Apple shares the name only once).
 enum UserName {
     static let key = "profile.firstName"
+    static let lastKey = "profile.lastName"
 
-    /// Keeps a first name from a sign-in unless one is already set.
+    /// Keeps the name from a sign-in ("Mohan Manthri") unless one is already
+    /// set: the first word as the first name, the rest as the last name.
     static func adopt(_ name: String?) {
         let defaults = UserDefaults.standard
-        guard (defaults.string(forKey: key) ?? "").isEmpty, let first = firstName(from: name) else { return }
-        defaults.set(first, forKey: key)
+        if (defaults.string(forKey: key) ?? "").isEmpty, let first = firstName(from: name) {
+            defaults.set(first, forKey: key)
+        }
+        adoptLast(name?.split(whereSeparator: \.isWhitespace).dropFirst().joined(separator: " "))
+    }
+
+    /// Keeps a last name from a sign-in unless one is already set.
+    static func adoptLast(_ name: String?) {
+        let defaults = UserDefaults.standard
+        guard (defaults.string(forKey: lastKey) ?? "").isEmpty, let last = cleaned(name) else { return }
+        defaults.set(last, forKey: lastKey)
+    }
+
+    /// "First Last", whichever parts are set; nil when neither is.
+    static func fullName(first: String, last: String) -> String? {
+        let parts = [cleaned(first), cleaned(last)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private static func cleaned(_ name: String?) -> String? {
+        let trimmed = (name ?? "").replacingOccurrences(of: "*", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(TextLimits.name))
     }
 
     static func firstName(from name: String?) -> String? {

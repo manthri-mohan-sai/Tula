@@ -44,16 +44,14 @@ struct OnboardingIntro: View {
                 .padding(.bottom, 8)
         }
         .background(OB.ground.ignoresSafeArea())
-        .sheet(isPresented: $showingRestore) { BackupRestoreView() }
+        .sheet(isPresented: $showingRestore) { WelcomeBackView() }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             if scene == 0 { Spacer() }
-            Text("तुला")
-                .font(.tulaDisplay(size: 26, relativeTo: .title3))
-                .foregroundStyle(OB.accent)
-                .accessibilityLabel("Tula")
+            TulaMark()
+                .frame(height: 22)
             if scene == 0 {
                 Text("TULA")
                     .font(OB.sans(13, .semibold, relativeTo: .footnote))
@@ -100,6 +98,7 @@ struct OnboardingIntro: View {
                         .foregroundStyle(OB.muted)
                         .tint(OB.accent)
                         .multilineTextAlignment(.center)
+                        .opensLegalPagesInApp()
                 }
                 .opacity(scene == 0 ? 1 : 0)
                 .allowsHitTesting(scene == 0)

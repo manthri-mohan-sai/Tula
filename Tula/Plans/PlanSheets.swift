@@ -280,7 +280,7 @@ struct UpdatedTermsSheet: View {
     }
 
     private func legalRow(_ title: String, systemImage: String, url: URL) -> some View {
-        Button { openURL(url) } label: {
+        Link(destination: url) {
             HStack(spacing: Spacing.md) {
                 Image(systemName: systemImage)
                     .font(.tula(.body))
@@ -290,7 +290,7 @@ struct UpdatedTermsSheet: View {
                     .font(.tula(.body))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.right")
+                Image(systemName: "chevron.right")
                     .font(.tula(.footnote, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
@@ -299,7 +299,7 @@ struct UpdatedTermsSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens in your browser")
+        .opensLegalPagesInApp()
     }
 }
 

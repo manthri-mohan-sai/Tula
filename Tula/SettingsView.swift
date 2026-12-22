@@ -6,13 +6,13 @@ import UniformTypeIdentifiers
 
 /// Top-level settings screen reached from the Home toolbar.
 ///
-/// Reorganized into clear groups:
-///   - **General**: currency, daily reminder
-///   - **Alerts**: budget threshold notifications
-///   - **Data**: accounts, categories, recurring
-///   - **Privacy**: backup/restore
-///   - **Tools**: export
-///   - **About**: version footer
+/// Groups, top to bottom:
+///   - Account and Plan
+///   - **General**: accounts, currency, categories, recurring
+///   - **Data**: reports, backup, export, import, receipts
+///   - **AI & Privacy**: AI, privacy and app lock, privacy policy
+///   - **App**: notifications, Siri, haptics, launch animation
+///   - **About**: version, onboarding, terms
 struct SettingsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -39,16 +39,12 @@ struct SettingsView: View {
     @State private var showingCurrencyPicker = false
     @State private var showingReminders = false
     @AppStorage(UserName.key) private var firstName: String = ""
-    @State private var editingName = false
-    @State private var nameDraft = ""
+    @AppStorage(UserName.lastKey) private var lastName: String = ""
     @State private var showingBackup = false
     @State private var showingExport = false
     @State private var showingReceiptGallery = false
-    @State private var showingTransfer = false
     @State private var showingImport = false
     @State private var showingOnboarding = false
-    @State private var showingBackupFolderPicker = false
-    @State private var customBackupFolderName: String? = BackupManager.customBackupDirectoryName
 
     private var notificationSummary: String {
         let count = [reminderEnabled, summaryEnabled, budgetAlertsEnabled].filter { $0 }.count
@@ -72,13 +68,11 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 // themeSection — parked for now
-                planSection
+                accountSection
                 generalSection
                 dataSection
-                voiceSection
-                aiSection
-                toolsSection
-                privacySection
+                aiPrivacySection
+                appSection
                 aboutSection
             }
             .navigationTitle("Settings")
@@ -96,19 +90,6 @@ struct SettingsView: View {
             .sheet(isPresented: $showingBackup) { BackupRestoreView() }
             .sheet(isPresented: $showingExport) { ExportView() }
             .sheet(isPresented: $showingImport) { ImportView() }
-            .fileImporter(
-                isPresented: $showingBackupFolderPicker,
-                allowedContentTypes: [.folder]
-            ) { result in
-                switch result {
-                case .success(let url):
-                    if BackupManager.setCustomBackupDirectory(url) {
-                        customBackupFolderName = url.lastPathComponent
-                    }
-                case .failure:
-                    break
-                }
-            }
             .sheet(isPresented: $showingCurrencyPicker) {
                 CurrencyPickerView(selectedCode: $primaryCurrencyCode)
             }
@@ -116,9 +97,6 @@ struct SettingsView: View {
                 NavigationStack {
                     ReceiptGalleryView()
                 }
-            }
-            .sheet(isPresented: $showingTransfer) {
-                TransferFormView()
             }
         }
     }
@@ -183,7 +161,7 @@ struct SettingsView: View {
 
     private func scheduleReopenAndExit() {
         let content = UNMutableNotificationContent()
-        content.title = "तुला"
+        content.title = "Tula"
         content.body = "Tap to reopen with your new theme."
         content.sound = nil
 
@@ -197,70 +175,58 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: Account and plan
+
+    private var accountSection: some View {
+        Section {
+            NavigationLink {
+                AccountSettingsView(onAccountDeleted: { dismiss() })
+            } label: {
+                HStack {
+                    settingsLabel("Account", icon: "person.crop.circle.fill", color: .gray)
+                    Spacer()
+                    Text(UserName.fullName(first: firstName, last: lastName) ?? "Add your name")
+                        .font(.tula(.subheadline))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            NavigationLink {
+                PlanSettingsView()
+            } label: {
+                HStack {
+                    settingsLabel("Plan", icon: "crown.fill", color: Color.tulaBrandFallback)
+                    Spacer()
+                    Text(planSummary)
+                        .font(.tula(.subheadline))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var planSummary: String {
+        let current = EntitlementsStore.shared.current
+        switch current.source {
+        case .trial: return "Pro trial"
+        case .promo: return "\(current.plan.displayName) · code"
+        default: return current.plan.displayName
+        }
+    }
+
+    // MARK: General
+
     private var generalSection: some View {
         Section {
-            settingsLinkRow(
-                title: "Your Name",
-                icon: "person.crop.circle.fill",
-                color: .orange,
-                trailing: firstName.isEmpty ? "Add" : firstName
-            ) {
-                nameDraft = firstName
-                editingName = true
+            settingsLinkRow(title: "Accounts", icon: "creditcard.fill", color: .blue) {
+                showingAccounts = true
             }
-            .alert("What should Tula call you?", isPresented: $editingName) {
-                TextField("First name", text: $nameDraft)
-                    .textContentType(.givenName)
-                    .textInputAutocapitalization(.words)
-                Button("Save") { firstName = UserName.firstName(from: nameDraft) ?? "" }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Used in Home's greeting. It stays on this phone.")
-            }
-
             settingsLinkRow(
                 title: "Currency",
                 icon: "indianrupeesign.circle.fill",
                 color: .green,
                 trailing: "\(Currency.symbol(for: primaryCurrencyCode)) \(primaryCurrencyCode)"
             ) { showingCurrencyPicker = true }
-
-            NavigationLink {
-                // Pushed onto Settings' stack — don't nest another one.
-                RemindersView(embedInNavigationStack: false)
-            } label: {
-                HStack {
-                    settingsLabel("Notifications", icon: "bell.badge.fill", color: .red)
-                    Spacer()
-                    Text(notificationSummary)
-                        .font(.tula(.subheadline))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            // The तु calligraphy intro that plays on cold launch.
-            // First-time users get the brand moment; long-time users
-            // can opt out if they've seen it enough times.
-            Toggle(isOn: $launchAnimationEnabled) {
-                settingsLabel("Launch Animation", icon: "sparkles", color: Color.tulaBrandFallback)
-            }
-
-            Toggle(isOn: $hapticsEnabled) {
-                settingsLabel("Haptics", icon: "iphone.radiowaves.left.and.right", color: .indigo)
-            }
-
-        } header: {
-            Text("General")
-                .font(.tula(.subheadline, weight: .medium))
-        }
-    }
-
-
-    private var dataSection: some View {
-        Section {
-            settingsLinkRow(title: "Accounts", icon: "creditcard.fill", color: .blue) {
-                showingAccounts = true
-            }
             settingsLinkRow(title: "Categories", icon: "tag.fill", color: .pink) {
                 showingCategories = true
             }
@@ -268,32 +234,32 @@ struct SettingsView: View {
                 showingRecurring = true
             }
         } header: {
-            Text("Data")
+            Text("General")
                 .font(.tula(.subheadline, weight: .medium))
         }
     }
 
-    private var voiceSection: some View {
+    // MARK: Data
+
+    private var dataSection: some View {
         Section {
             NavigationLink {
-                SiriShortcutsView()
+                ReportSettingsView()
             } label: {
-                settingsLabel("Siri & Shortcuts", icon: "mic.fill", color: .indigo)
+                settingsLabel("Reports", icon: "calendar.badge.checkmark", color: .teal)
             }
-        } header: {
-            Text("Voice")
-                .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Text("Say \"Hey Siri, log expense in Tula\" to log without opening the app.")
-                .font(.tula(.footnote))
-        }
-    }
 
-    /// Tools section is for one-shot actions that act *on* the data —
-    /// exports, deep links, etc. Backups stay in Privacy since they're
-    /// about data safety, not data export.
-    private var toolsSection: some View {
-        Section {
+            settingsLinkRow(title: "Backup & Restore", icon: "externaldrive.fill", color: .gray) {
+                showingBackup = true
+            }
+
+            settingsLinkRow(title: "Export", icon: "square.and.arrow.up.fill", color: .teal) {
+                showingExport = true
+            }
+            settingsLinkRow(title: "Import", icon: "square.and.arrow.down.fill", color: .indigo) {
+                showingImport = true
+            }
+
             settingsLinkRow(title: "Receipt Gallery", icon: "photo.on.rectangle", color: .orange) {
                 showingReceiptGallery = true
             }
@@ -304,34 +270,19 @@ struct SettingsView: View {
                 Text("6 months").tag(180)
                 Text("1 year").tag(365)
             } label: {
-                settingsLabel("Auto-Delete Receipts",
-                              icon: "clock.badge.xmark",
-                              color: .orange)
+                settingsLabel("Auto-Delete Receipts", icon: "clock.badge.xmark", color: .orange)
             }
             // Menu style keeps the selected value compact on the trailing edge
             // so a long label + value don't wrap to a second line.
             .pickerStyle(.menu)
-            settingsLinkRow(title: "Transfer", icon: "arrow.left.arrow.right", color: .blue) {
-                showingTransfer = true
-            }
-            settingsLinkRow(title: "Export", icon: "square.and.arrow.up.fill", color: .teal) {
-                showingExport = true
-            }
-            settingsLinkRow(title: "Import CSV", icon: "square.and.arrow.down.fill", color: .indigo) {
-                showingImport = true
-            }
         } header: {
-            Text("Tools")
+            Text("Data")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Group {
-                if receiptAutoDeleteDays > 0 {
-                    Text("Receipt images will be removed from expenses older than \(receiptAutoDeleteLabel.lowercased()). The expense record itself is kept.")
-                } else {
-                    Text("Save your expenses as a CSV spreadsheet or PDF report.")
-                }
+            if receiptAutoDeleteDays > 0 {
+                Text("Receipt images are removed from expenses older than \(receiptAutoDeleteLabel.lowercased()); the expenses themselves are kept.")
+                    .font(.tula(.footnote))
             }
-            .font(.tula(.footnote))
         }
     }
 
@@ -350,17 +301,15 @@ struct SettingsView: View {
         }
     }
 
-    private var privacySummary: String {
-        switch PrivacySession.shared.lockMode {
-        case .off: return PrivacyDisplay.shared.hideNumbers ? "Numbers hidden" : "Off"
-        case .device: return AppLockManager.biometricTypeName
-        case .pinOnly: return "PIN"
-        case .pinAndBiometrics: return "PIN + \(AppLockManager.biometricTypeName)"
-        }
-    }
+    // MARK: AI and privacy
 
-    private var privacySection: some View {
+    private var aiPrivacySection: some View {
         Section {
+            NavigationLink {
+                AISettingsView()
+            } label: {
+                settingsLabel("AI", icon: "sparkles", color: .indigo)
+            }
             NavigationLink {
                 PrivacySettingsView()
             } label: {
@@ -372,109 +321,60 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-
-            settingsLinkRow(title: "Backup & Restore", icon: "externaldrive.fill", color: .gray) {
-                showingBackup = true
-            }
-
-            Button {
-                showingBackupFolderPicker = true
-            } label: {
-                HStack {
-                    settingsLabel("Auto-Backup Location", icon: "folder.fill", color: .orange)
-                    Spacer()
-                    Text(customBackupFolderName ?? "Default")
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.tula(.caption, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .buttonStyle(.plain)
-
-            if customBackupFolderName != nil {
-                Button {
-                    BackupManager.clearCustomBackupDirectory()
-                    customBackupFolderName = nil
-                } label: {
-                    settingsLabel("Reset to Default Location", icon: "arrow.counterclockwise", color: .red)
-                }
-            }
-
+            legalRow(title: "Privacy Policy", icon: "doc.text.magnifyingglass", color: .blue, url: TulaLegal.privacyURL)
         } header: {
-            Text("Privacy")
+            Text("AI & Privacy")
                 .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Group {
-                if let lastDate = BackupManager.lastAutoBackupDate {
-                    Text("Auto-backup: \(lastDate.formatted(.relative(presentation: .named))). Keeps last 7 days on device.")
-                } else {
-                    Text("Auto-backup runs daily. Your data never leaves your device unless you share it.")
-                }
-            }
-            .font(.tula(.footnote))
         }
     }
 
+    private var privacySummary: String {
+        switch PrivacySession.shared.lockMode {
+        case .off: return PrivacyDisplay.shared.hideNumbers ? "Numbers hidden" : "Off"
+        case .device: return AppLockManager.biometricTypeName
+        case .pinOnly: return "PIN"
+        case .pinAndBiometrics: return "PIN + \(AppLockManager.biometricTypeName)"
+        }
+    }
 
-    // MARK: - Plan, account, AI
+    // MARK: App
 
-    private var planSection: some View {
+    private var appSection: some View {
         Section {
             NavigationLink {
-                PlanSettingsView()
+                // Pushed onto Settings' stack — don't nest another one.
+                RemindersView(embedInNavigationStack: false)
             } label: {
                 HStack {
-                    settingsLabel("Plan", icon: "crown.fill", color: Color.tulaBrandFallback)
+                    settingsLabel("Notifications", icon: "bell.badge.fill", color: .red)
                     Spacer()
-                    Text(planSummary)
+                    Text(notificationSummary)
                         .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
             }
             NavigationLink {
-                AccountSettingsView(onAccountDeleted: { dismiss() })
+                SiriShortcutsView()
             } label: {
-                HStack {
-                    settingsLabel("Account", icon: "person.crop.circle.fill", color: .gray)
-                    Spacer()
-                    if let tulaID = AppServices.shared.tulaID {
-                        Text(tulaID)
-                            .font(.tula(.subheadline).monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                settingsLabel("Siri & Shortcuts", icon: "mic.fill", color: .indigo)
             }
-        }
-    }
-
-    private var planSummary: String {
-        let current = EntitlementsStore.shared.current
-        switch current.source {
-        case .trial: return "Pro trial"
-        case .promo: return "\(current.plan.displayName) · code"
-        default: return current.plan.displayName
-        }
-    }
-
-    private var aiSection: some View {
-        Section {
-            NavigationLink {
-                AISettingsView()
-            } label: {
-                settingsLabel("AI", icon: "sparkles", color: .indigo)
+            Toggle(isOn: $hapticsEnabled) {
+                settingsLabel("Haptics", icon: "iphone.radiowaves.left.and.right", color: .indigo)
             }
-            NavigationLink {
-                ReportSettingsView()
-            } label: {
-                settingsLabel("Reports", icon: "calendar.badge.checkmark", color: .teal)
+            // The intro that plays on cold launch; long-time users can turn it off.
+            Toggle(isOn: $launchAnimationEnabled) {
+                settingsLabel("Launch Animation", icon: "sparkles", color: Color.tulaBrandFallback)
             }
         } header: {
-            Text("AI & reports")
+            Text("App")
                 .font(.tula(.subheadline, weight: .medium))
+        } footer: {
+            Text("Say \"Hey Siri, log expense in Tula\" to log without opening the app.")
+                .font(.tula(.footnote))
         }
     }
+
+    // MARK: About
 
     private var aboutSection: some View {
         Section {
@@ -487,27 +387,20 @@ struct SettingsView: View {
             settingsLinkRow(title: "Replay Onboarding", icon: "arrow.counterclockwise.circle.fill", color: .purple) {
                 showingOnboarding = true
             }
-            settingsLinkRow(title: "Terms of Service", icon: "doc.text.fill", color: .gray) {
-                openURL(TulaLegal.termsURL)
-            }
-            settingsLinkRow(title: "Privacy Policy", icon: "hand.raised.fill", color: .blue) {
-                openURL(TulaLegal.privacyURL)
-            }
+            legalRow(title: "Terms of Service", icon: "doc.text.fill", color: .gray, url: TulaLegal.termsURL)
         } header: {
             Text("About")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            HStack {
-                Spacer()
-                // Tagline. Previously .tertiary which was barely
-                // readable — at the bottom of a scroll where the
-                // user has visually "arrived," the brand line
-                // deserves to be legible, not whispered.
-                Text("तुला · Balance your spend")
+            HStack(spacing: 6) {
+                TulaMark()
+                    .frame(height: 12)
+                    .accessibilityHidden(true)
+                Text("Tula · Money, in balance.")
                     .font(.tula(.caption, weight: .medium))
                     .foregroundStyle(.secondary)
-                Spacer()
             }
+            .frame(maxWidth: .infinity)
             .padding(.top, Spacing.md)
         }
     }
@@ -524,6 +417,22 @@ struct SettingsView: View {
     }
 
     // MARK: - Row Builders
+
+    /// A row that opens one of Tula's pages in the in-app browser.
+    private func legalRow(title: String, icon: String, color: Color, url: URL) -> some View {
+        Link(destination: url) {
+            HStack {
+                settingsLabel(title, icon: icon, color: color)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.tula(.caption2, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opensLegalPagesInApp()
+    }
 
     private func settingsLinkRow(
         title: String,
@@ -702,9 +611,8 @@ struct ThemePickerView: View {
                             .fill(TulaTheme.presets.first { $0.id == selectedID }?.color ?? Color.tulaBrandFallback)
                             .frame(width: 80, height: 32)
                             .overlay {
-                                Text("तुला")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                TulaMark(style: .mono(.white))
+                                    .frame(height: 16)
                             }
                     }
                 }

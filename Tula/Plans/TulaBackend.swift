@@ -77,6 +77,8 @@ protocol TulaBackend: AnyObject, Sendable {
     func reauthenticateApple(idToken: String, rawNonce: String) async -> Bool
     func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool
     func signOut() throws
+    /// Saves the name on the signed-in account so other devices pick it up. No-op when anonymous.
+    func setDisplayName(_ name: String?) async throws
     /// Monthly report email opt-in (CONTRACT.md v1.3).
     func setReportEmail(enabled: Bool) async throws
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws
@@ -123,6 +125,7 @@ final class UnavailableTulaBackend: TulaBackend {
     func reauthenticateApple(idToken: String, rawNonce: String) async -> Bool { false }
     func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool { false }
     func signOut() throws {}
+    func setDisplayName(_ name: String?) async throws {}
     func setReportEmail(enabled: Bool) async throws { throw BackendError.notConfigured }
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws {
         throw BackendError.notConfigured
@@ -159,7 +162,9 @@ final class FirebaseTulaBackend: TulaBackend {
                 user.providerData.compactMap { info in info.email.map { (info.providerID, $0) } },
                 uniquingKeysWith: { first, _ in first }
             ),
-            displayName: user.displayName ?? user.providerData.lazy.compactMap(\.displayName).first
+            // A login can leave an empty name rather than none; skip those.
+            displayName: [user.displayName].compactMap { $0 }.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
+                ?? user.providerData.lazy.compactMap(\.displayName).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
         )
     }
 
@@ -298,6 +303,17 @@ final class FirebaseTulaBackend: TulaBackend {
             } catch {
                 throw Self.map(error)
             }
+        }
+    }
+
+    func setDisplayName(_ name: String?) async throws {
+        guard isConfigured, let user = Auth.auth().currentUser, !user.isAnonymous else { return }
+        let change = user.createProfileChangeRequest()
+        change.displayName = name
+        do {
+            try await change.commitChanges()
+        } catch {
+            throw Self.map(error)
         }
     }
 

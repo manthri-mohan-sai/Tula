@@ -1216,7 +1216,7 @@ struct HomeView: View {
 
     // MARK: - Hero
 
-    /// Hero card with full gradient and the prominent Devanagari watermark
+    /// Hero card with full gradient and the prominent mark watermark
     /// to the right side. The 7-day spend wave lives at the bottom. Tappable
     /// to drill into Stats — pulses on tap as a visual handshake before
     /// the tab transition.
@@ -1228,10 +1228,9 @@ struct HomeView: View {
 
         return Button(action: tapHero) {
             ZStack(alignment: .topTrailing) {
-                Text("तुला")
-                    .font(.system(size: 130, weight: .bold))
-                    .foregroundStyle(Color.tulaBrandFallback.opacity(0.10))
-                    .offset(x: 20, y: -26)
+                TulaMark(style: .mono(Color.tulaBrandFallback.opacity(0.10)))
+                    .frame(height: 110)
+                    .offset(x: 24, y: -18)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
 
@@ -4338,9 +4337,14 @@ private struct SpendingCardView: View {
 
             HStack {
                 Spacer()
-                Text("तुला")
-                    .font(.tula(.caption, weight: .bold))
-                    .foregroundStyle(foreground.opacity(0.5))
+                HStack(spacing: 5) {
+                    TulaMark(style: .mono(foreground.opacity(0.5)))
+                        .frame(height: 11)
+                        .accessibilityHidden(true)
+                    Text("Tula")
+                        .font(.tula(.caption, weight: .bold))
+                        .foregroundStyle(foreground.opacity(0.5))
+                }
             }
         }
         .padding(24)

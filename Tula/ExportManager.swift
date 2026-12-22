@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import PDFKit
+import SwiftUI
 import UIKit
 
 // MARK: - Export Range
@@ -437,43 +438,22 @@ enum ExportManager {
         pageStr.draw(at: CGPoint(x: pageRect.width - PDF.margin - size.width, y: footerY))
     }
 
-    /// Large Devanagari "तुला" rotated 30° across the center of the page,
-    /// drawn at very low opacity so it reads as a watermark behind the
-    /// content rather than competing with it. Called BEFORE any text or
-    /// charts on each page so subsequent draws layer on top.
-    ///
-    /// Visual goal: a quiet brand mark that gives the PDF a sense of
-    /// origin — like the faded "PAID" stamp on a statement. Anchored at
-    /// the page center, sized large enough to feel intentional but
-    /// muted enough to never compete with the data.
+    /// The Tula mark, large and centred, at very low opacity so it reads as
+    /// a watermark behind the content. Called before any text or charts on
+    /// each page so later draws layer on top.
     private static func drawWatermark(_ ctx: UIGraphicsPDFRendererContext,
                                         pageRect: CGRect) {
+        let width = pageRect.width * 0.62
+        let height = width / TulaMark.aspectRatio
+        let rect = CGRect(x: pageRect.midX - width / 2, y: pageRect.midY - height / 2,
+                          width: width, height: height)
         let cg = ctx.cgContext
-        // Try Devanagari-capable fonts in order. Most modern iOS builds
-        // have Kohinoor Devanagari or Noto Sans Devanagari; we also
-        // fall back to system font which on iOS still renders Devanagari
-        // glyphs reasonably via fallback chain.
-        let font = UIFont(name: "KohinoorDevanagari-Bold", size: 220)
-            ?? UIFont(name: "Kohinoor Devanagari Bold", size: 220)
-            ?? UIFont(name: "NotoSansDevanagari-Bold", size: 220)
-            ?? UIFont.systemFont(ofSize: 220, weight: .bold)
-
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            // Very low opacity — perceptible but not distracting. The
-            // brand amber at 6-8% reads as a warm tint rather than a
-            // legible word, which is exactly what watermarks should do.
-            .foregroundColor: brandColor.withAlphaComponent(0.07)
-        ]
-
-        let str = NSAttributedString(string: "तुला", attributes: attrs)
-        let textSize = str.size()
-
-        // Save state, rotate around page center, draw, restore.
         cg.saveGState()
-        cg.translateBy(x: pageRect.midX, y: pageRect.midY)
-        cg.rotate(by: -.pi / 6) // -30 degrees — runs lower-left to upper-right
-        str.draw(at: CGPoint(x: -textSize.width / 2, y: -textSize.height / 2))
+        cg.setFillColor(brandColor.withAlphaComponent(0.07).cgColor)
+        for part in [TulaMarkPart.upper, .lower] {
+            cg.addPath(part.path(in: rect).cgPath)
+            cg.fillPath()
+        }
         cg.restoreGState()
     }
 

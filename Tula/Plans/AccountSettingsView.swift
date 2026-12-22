@@ -2,7 +2,7 @@
 //  AccountSettingsView.swift
 //  Tula
 //
-//  Settings › Account: Tula ID, optional Sign in with Apple (links the
+//  Settings › Account: name, Tula ID, optional Sign in with Apple (links the
 //  anonymous account, keeping the uid), sign out, export all data, delete
 //  account.
 //
@@ -19,6 +19,8 @@ struct AccountSettingsView: View {
 
     @Environment(\.modelContext) private var context
     @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
+    @AppStorage(UserName.key) private var firstName: String = ""
+    @AppStorage(UserName.lastKey) private var lastName: String = ""
 
     @State private var currentNonce: String?
     @State private var isWorking = false
@@ -38,11 +40,14 @@ struct AccountSettingsView: View {
 
     var body: some View {
         List {
+            nameSection
             tulaIDSection
             signInSection
             dataSection
         }
         .navigationTitle("Account")
+        // Names save on every keystroke here; the account copy is written once, on leaving.
+        .onDisappear { Task { await services.saveNameToAccount() } }
         .navigationBarTitleDisplayMode(.inline)
         .disabled(isWorking)
         .overlay {
@@ -113,6 +118,25 @@ struct AccountSettingsView: View {
     }
 
     // MARK: Sections
+
+    private var nameSection: some View {
+        Section {
+            TextField("First name", text: $firstName)
+                .textContentType(.givenName)
+                .textInputAutocapitalization(.words)
+                .onChange(of: firstName) { _, new in firstName = String(new.prefix(TextLimits.name)) }
+            TextField("Last name", text: $lastName)
+                .textContentType(.familyName)
+                .textInputAutocapitalization(.words)
+                .onChange(of: lastName) { _, new in lastName = String(new.prefix(TextLimits.name)) }
+        } header: {
+            Text("Name")
+                .font(.tula(.subheadline, weight: .medium))
+        } footer: {
+            Text("Home greets you by your first name. Signed in, your name is saved to your account so your other phones get it too.")
+                .font(.tula(.footnote))
+        }
+    }
 
     private var tulaIDSection: some View {
         Section {

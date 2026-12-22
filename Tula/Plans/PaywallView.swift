@@ -415,14 +415,15 @@ struct PlansPaywallView: View {
 
     private var footer: some View {
         HStack(spacing: Spacing.sm) {
-            Button("Terms") { openURL(TulaLegal.termsURL) }
+            Link("Terms", destination: TulaLegal.termsURL)
             Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
-            Button("Privacy") { openURL(TulaLegal.privacyURL) }
+            Link("Privacy", destination: TulaLegal.privacyURL)
             Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
             Button("Have a code?") { showingRedeem = true }
         }
         .font(.tula(.footnote, weight: .medium))
         .foregroundStyle(Color.tulaBrandFallback)
+        .opensLegalPagesInApp()
         .frame(maxWidth: .infinity)
     }
 

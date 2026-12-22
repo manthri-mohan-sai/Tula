@@ -261,25 +261,32 @@ enum BackupManager {
     static func autoBackupIfNeeded(context: ModelContext) {
         let lastBackup = UserDefaults.standard.object(forKey: lastAutoBackupKey) as? Date ?? .distantPast
         guard !Calendar.current.isDateInToday(lastBackup) else { return }
+        // Best-effort: a failed daily backup is retried on the next launch.
+        try? writeAutoBackup(from: context)
+    }
 
-        do {
-            let dir = try autoBackupDirectory()
-            let bundle = try buildBundle(from: context)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(bundle)
+    /// Writes today's auto-backup now, whether or not one already ran today
+    /// (Backup & Restore › Back up now).
+    @MainActor
+    static func autoBackupNow(context: ModelContext) throws {
+        try writeAutoBackup(from: context)
+    }
 
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy-MM-dd"
-            let filename = "tula-auto-\(formatter.string(from: .now)).json"
-            let fileURL = dir.appendingPathComponent(filename)
-            try data.write(to: fileURL, options: .atomic)
+    @MainActor
+    private static func writeAutoBackup(from context: ModelContext) throws {
+        let dir = try autoBackupDirectory()
+        let bundle = try buildBundle(from: context)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(bundle)
 
-            UserDefaults.standard.set(Date.now, forKey: lastAutoBackupKey)
-            pruneOldBackups(in: dir)
-        } catch {
-            // Silent failure — auto-backup is best-effort
-        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let filename = "tula-auto-\(formatter.string(from: .now)).json"
+        try data.write(to: dir.appendingPathComponent(filename), options: .atomic)
+
+        UserDefaults.standard.set(Date.now, forKey: lastAutoBackupKey)
+        pruneOldBackups(in: dir)
     }
 
     static var lastAutoBackupDate: Date? {

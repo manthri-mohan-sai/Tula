@@ -39,7 +39,7 @@ struct TulaApp: App {
         }
     }
     /// User opt-out for the launch animation. Defaults true (animation
-    /// shown). Users who've seen the तु calligraphy 200 times can flip
+    /// shown). Users who've seen the intro plenty of times can flip
     /// this off in Settings → General.
     @AppStorage("launchAnimationEnabled") private var launchAnimationEnabled: Bool = true
 

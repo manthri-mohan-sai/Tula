@@ -68,6 +68,8 @@ final class AppServices {
         }
         account = backend.accountSummary
         UserName.adopt(account.displayName)
+        // Names set on this phone before they were kept on the account reach it here.
+        await saveNameToAccount()
         purchases.configureIfPossible(appUserID: uid)
         if let uid {
             await purchases.logIn(uid)
@@ -142,6 +144,7 @@ final class AppServices {
                          fullName: PersonNameComponents?) async throws -> SignInOutcome {
         // Apple shares the name on the first sign-in only.
         UserName.adopt(fullName?.givenName)
+        UserName.adoptLast(fullName?.familyName)
         return try await completeSignIn(backend.signInWithApple(idToken: idToken, rawNonce: rawNonce, fullName: fullName))
     }
 
@@ -160,6 +163,7 @@ final class AppServices {
     private func completeSignIn(_ outcome: SignInOutcome) async -> SignInOutcome {
         account = backend.accountSummary
         UserName.adopt(account.displayName)
+        await saveNameToAccount()
         switch outcome {
         case .linked(let uid), .switchedToExisting(let uid):
             await purchases.logIn(uid)
@@ -170,6 +174,18 @@ final class AppServices {
         }
         await refreshEntitlements()
         return outcome
+    }
+
+    /// Saves the name set on this phone to the signed-in account, so other phones
+    /// pick it up when they sign in. Best effort: the name always stays here.
+    func saveNameToAccount() async {
+        guard account.isSignedIn else { return }
+        let defaults = UserDefaults.standard
+        let name = UserName.fullName(first: defaults.string(forKey: UserName.key) ?? "",
+                                     last: defaults.string(forKey: UserName.lastKey) ?? "")
+        guard name != account.displayName else { return }
+        try? await backend.setDisplayName(name)
+        account = backend.accountSummary
     }
 
     /// Signs out of the linked account and continues as a fresh anonymous
