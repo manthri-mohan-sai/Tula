@@ -58,6 +58,10 @@ final class CloudSyncCenter {
     private let defaults = UserDefaults.standard
     private var ledger: SyncLedger
     private var pendingSync: Task<Void, Never>?
+    /// When the waiting sync is due; nil when none is waiting.
+    private var waitingUntil: ContinuousClock.Instant?
+    /// A sync was asked for while one was running; run again when it ends.
+    private var resyncRequested = false
     private var container: ModelContainer?
     private var listener: SyncListener?
 
@@ -236,13 +240,32 @@ final class CloudSyncCenter {
     }
 
     /// Local edits: sync a little after the burst settles.
+    /// Local edits: sync shortly after the first one, carrying any made in between.
     func scheduleSoon(container: ModelContainer) {
         guard isEnabled else { return }
         self.container = container
-        pendingSync?.cancel()
+        schedule(after: Self.editDelay, container: container)
+    }
+
+    /// Gathers a burst of edits into one push.
+    private static let editDelay: Duration = .seconds(3)
+    /// Gathers a burst of listener rings into one pull.
+    private static let remoteDelay: Duration = .milliseconds(500)
+
+    /// The soonest request wins: a later one never pushes a waiting sync back,
+    /// so steady editing still syncs every few seconds and a local edit can't
+    /// hold up a pull another device asked for. A running sync is never cancelled.
+    private func schedule(after delay: Duration, container: ModelContainer) {
+        let due = ContinuousClock.now.advanced(by: delay)
+        if let waiting = waitingUntil {
+            guard due < waiting else { return }
+            pendingSync?.cancel()
+        }
+        waitingUntil = due
         pendingSync = Task {
-            try? await Task.sleep(for: .seconds(20))
+            try? await Task.sleep(until: due, clock: .continuous)
             guard !Task.isCancelled else { return }
+            if waitingUntil == due { waitingUntil = nil }
             await sync(container: container)
         }
     }
@@ -255,10 +278,20 @@ final class CloudSyncCenter {
             let serviceOn = await FirestoreSyncRemote.isServiceEnabled()
             serviceOff = !serviceOn
         }
-        guard isEnabled, pause == .none, FirestoreSyncRemote.isAvailable, !isSyncing, let uid else { return }
+        guard isEnabled, pause == .none, FirestoreSyncRemote.isAvailable, let uid else { return }
+        guard !isSyncing else {
+            resyncRequested = true
+            return
+        }
         isSyncing = true
         lastError = nil
-        defer { isSyncing = false }
+        defer {
+            isSyncing = false
+            if resyncRequested {
+                resyncRequested = false
+                schedule(after: .zero, container: container)
+            }
+        }
         var step = "key"
         do {
             guard let (keyID, key) = dataKey,
@@ -311,12 +344,7 @@ final class CloudSyncCenter {
                 guard let self, device != me,
                       serverTime > Int64(self.defaults.integer(forKey: Keys.lastPulled)),
                       let container = self.container else { return }
-                self.pendingSync?.cancel()
-                self.pendingSync = Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    guard !Task.isCancelled else { return }
-                    await self.sync(container: container)
-                }
+                self.schedule(after: Self.remoteDelay, container: container)
             }
         }
     }
