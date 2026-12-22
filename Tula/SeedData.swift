@@ -38,39 +38,82 @@ enum SeedData {
         installMissingDefaultCategories(into: context)
 
         // Need category map by name to attach rules. Names can repeat (a
-        // synced duplicate), so the first one wins rather than trapping.
+        // synced duplicate): pick the same one on every phone, or rules would
+        // flip between them. The default's stable id, else the smallest id.
         guard let allCategories = try? context.fetch(FetchDescriptor<Category>()),
               !allCategories.isEmpty else { return }
+        let categoryMap = Dictionary(grouping: allCategories, by: \.name).mapValues { same in
+            same.first { $0.id == stableCategoryID($0.name) }
+                ?? same.min { $0.id.uuidString.lowercased() < $1.id.uuidString.lowercased() }!
+        }
 
-        let categoryMap = Dictionary(allCategories.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let allRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
+        var changed = removeDuplicateDefaultRules(allRules, in: context)
 
         // Default rules only. Don't touch user-defined rules — those represent
         // the user's own learning and must be respected even if they conflict
         // with a default rule we ship.
-        let existingDefaults = ((try? context.fetch(FetchDescriptor<MerchantRule>())) ?? [])
-            .filter { !$0.isUserDefined }
+        let live = allRules.filter { !$0.isDeleted }
+        let existingDefaults = live.filter { !$0.isUserDefined }
         let existingByPattern = Dictionary(existingDefaults.map { ($0.pattern, $0) }, uniquingKeysWith: { first, _ in first })
+        let anyPattern = Set(live.map(\.pattern))
 
-        var changed = 0
+        // Each default is offered once per install: one the user deleted (here,
+        // or on another phone via sync) isn't brought back. The first run of this
+        // counts every rule present as offered, since earlier versions re-added
+        // any missing default on every launch.
+        let defaults = UserDefaults.standard
+        var offered = Set(defaults.stringArray(forKey: offeredRulesKey) ?? Array(anyPattern))
+        let ledger = SyncLedger.load()
+
         for rule in defaultMerchantRules {
             guard let cat = categoryMap[rule.categoryName] else { continue }
             if let existing = existingByPattern[rule.pattern] {
                 // The table moved this pattern (petrol: Transport → Fuel).
-                if existing.category?.name != rule.categoryName {
+                if existing.category?.persistentModelID != cat.persistentModelID {
                     existing.category = cat
                     changed += 1
                 }
-            } else {
-                context.insert(MerchantRule(pattern: rule.pattern,
-                                            category: cat,
-                                            isUserDefined: false))
+            } else if !offered.contains(rule.pattern), !anyPattern.contains(rule.pattern) {
+                offered.insert(rule.pattern)
+                let id = StableID.merchantRule(rule.pattern)
+                // Already deleted on another phone (sync's ledger), or here from it: leave it be.
+                var byID = FetchDescriptor<MerchantRule>(predicate: #Predicate { $0.id == id })
+                byID.fetchLimit = 1
+                if ledger.entries[id.uuidString.lowercased()]?.deleted == true
+                    || ((try? context.fetchCount(byID)) ?? 0) > 0 { continue }
+                let new = MerchantRule(pattern: rule.pattern, category: cat, isUserDefined: false)
+                new.id = id
+                context.insert(new)
                 changed += 1
             }
         }
+        defaults.set(Array(offered), forKey: offeredRulesKey)
 
         if changed > 0 {
             context.safeSave()
         }
+    }
+
+    private nonisolated static let offeredRulesKey = "seed.merchantRules.offered"
+
+    /// Before stable ids each phone seeded its own copy of every default rule,
+    /// so synced phones hold two. Keep the earliest created (ties: smallest id),
+    /// which syncs, so every phone keeps the same one; the deletes sync too.
+    /// Idempotent: with one rule per pattern it changes nothing.
+    private nonisolated static func removeDuplicateDefaultRules(_ rules: [MerchantRule], in context: ModelContext) -> Int {
+        var removed = 0
+        for (_, same) in Dictionary(grouping: rules.filter { !$0.isUserDefined }, by: \.pattern) where same.count > 1 {
+            let sorted = same.sorted {
+                $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt
+                    : $0.id.uuidString.lowercased() < $1.id.uuidString.lowercased()
+            }
+            for dupe in sorted.dropFirst() {
+                context.delete(dupe)
+                removed += 1
+            }
+        }
+        return removed
     }
 
     // MARK: Category versions
@@ -99,9 +142,12 @@ enum SeedData {
         let ids = Set(existing.map(\.id))
         var nextOrder = (existing.map(\.sortOrder).max() ?? 0) + 1
         let wanted = addedCategories.filter { $0.key > max(installed, 1) }.flatMap(\.value)
+        let ledger = SyncLedger.load()
         for def in defaultCategories where wanted.contains(def.name) {
             let id = stableCategoryID(def.name)
-            guard !names.contains(def.name.lowercased()), !ids.contains(id) else { continue }
+            // Deleted on another phone (sync's ledger): leave it be.
+            guard !names.contains(def.name.lowercased()), !ids.contains(id),
+                  ledger.entries[id.uuidString.lowercased()]?.deleted != true else { continue }
             let cat = Category(name: def.name, iconKey: def.icon, colorHex: def.color, sortOrder: nextOrder)
             cat.id = id
             context.insert(cat)
@@ -115,13 +161,7 @@ enum SeedData {
     /// phones adding "Fuel" on their own end up with one category, not two.
     /// SHA-256 of a fixed prefix and the lowercased name, shaped as a version 5
     /// style UUID. Android computes the same value (SeedCategories.stableId).
-    nonisolated static func stableCategoryID(_ name: String) -> UUID {
-        var bytes = Array(SHA256.hash(data: Data("tula.category.\(name.lowercased())".utf8)).prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
-    }
+    nonisolated static func stableCategoryID(_ name: String) -> UUID { StableID.category(name) }
 
     // MARK: Categories
 
@@ -165,10 +205,11 @@ enum SeedData {
                                               categories: [String: Category]) {
         for rule in defaultMerchantRules {
             guard let cat = categories[rule.categoryName] else { continue }
-            context.insert(MerchantRule(pattern: rule.pattern,
-                                        category: cat,
-                                        isUserDefined: false))
+            let new = MerchantRule(pattern: rule.pattern, category: cat, isUserDefined: false)
+            new.id = StableID.merchantRule(rule.pattern)
+            context.insert(new)
         }
+        UserDefaults.standard.set(defaultMerchantRules.map(\.pattern), forKey: offeredRulesKey)
     }
 
     // MARK: Default rules table

@@ -80,6 +80,8 @@ final class ReceiptSyncCenter {
     }
 
     private(set) var usage: ReceiptUsage?
+    private var usageReadAt: Date?
+    private static let usageTTL: TimeInterval = 600
     /// Bumped when rows change, so views listing cloud-only photos refresh.
     private(set) var revision = 0
     private var rows: [String: Row]
@@ -176,8 +178,12 @@ final class ReceiptSyncCenter {
         guard isEnabled else { return [] }
         var touch = Set<String>()
         var work = changed
-        let usage = await refreshUsage(uid: uid)
-        if let usage, wiped(usage) {
+        // Two reads, and every sync runs this: an edit or another device's write.
+        // Uploads past the cap are refused anyway (and that refreshes it), so a recent answer does.
+        let stale = usageReadAt.map { Date.now.timeIntervalSince($0) >= Self.usageTTL } ?? true
+        var usage = self.usage
+        if stale { usage = await refreshUsage(uid: uid) }
+        if stale, let usage, wiped(usage) {
             // The cloud lost every photo (removed 60 days after Pro ended) and Pro is back.
             for (k, var row) in rows where row.inCloud && !row.removePending {
                 row.cloudSha = nil; row.cloudSize = nil; row.localSha = nil
@@ -279,6 +285,7 @@ final class ReceiptSyncCenter {
     func refreshUsage(uid: String) async -> ReceiptUsage? {
         guard let fresh = try? await Self.fetchUsage(uid: uid) else { return usage }
         usage = fresh
+        usageReadAt = .now
         return fresh
     }
 

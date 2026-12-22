@@ -57,7 +57,7 @@ enum FirestoreSyncRemote {
         return enabled
     }
 
-    /// Calls `onWrite(device, serverTimeMs)` whenever the newest record changes.
+    /// Calls `onWrite(device, serverTimeMicros)` whenever the newest record changes.
     static func watchNewest(uid: String, onWrite: @escaping @Sendable (String, Int64) -> Void) -> SyncListener {
         let registration = user(uid).collection("records")
             .order(by: "s", descending: true)
@@ -65,7 +65,7 @@ enum FirestoreSyncRemote {
             .addSnapshotListener { snap, error in
                 guard error == nil, let d = snap?.documents.first, !d.metadata.hasPendingWrites,
                       let s = d.data()["s"] as? Timestamp else { return }
-                onWrite(d.data()["dev"] as? String ?? "", s.seconds * 1000 + Int64(s.nanoseconds / 1_000_000))
+                onWrite(d.data()["dev"] as? String ?? "", micros(s))
             }
         return SyncListener { registration.remove() }
     }
@@ -107,11 +107,16 @@ enum FirestoreSyncRemote {
         }
     }
 
-    /// Every record after `since` (epoch ms, rounded down), paged by document:
-    /// one write batch shares a single server time.
+    /// The server stamps time in microseconds, and one write batch shares it.
+    /// A millisecond cursor re-read the newest batch on every pull (it sits
+    /// after the rounded-down cursor), so the cursor keeps the full precision.
+    private static func micros(_ s: Timestamp) -> Int64 { s.seconds * 1_000_000 + Int64(s.nanoseconds / 1000) }
+
+    /// Every record after `since` (epoch µs), paged by document: one write
+    /// batch shares a single server time.
     static func pull(uid: String, since: Int64) async throws -> [RemoteSyncRecord] {
         try await freshToken()
-        let start = Timestamp(seconds: since / 1000, nanoseconds: Int32((since % 1000) * 1_000_000))
+        let start = Timestamp(seconds: since / 1_000_000, nanoseconds: Int32((since % 1_000_000) * 1000))
         let base = user(uid).collection("records")
             .whereField("s", isGreaterThan: start)
             .order(by: "s")
@@ -121,7 +126,8 @@ enum FirestoreSyncRemote {
         while true {
             var query = base.limit(to: 500)
             if let last { query = query.start(afterDocument: last) }
-            let page = try await query.getDocuments()
+            // From the server only: a pull answered from the offline cache could skip records.
+            let page = try await query.getDocuments(source: .server)
             for d in page.documents {
                 let data = d.data()
                 guard let s = data["s"] as? Timestamp, let k = data["k"] as? String, let c = data["c"] as? String,
@@ -129,7 +135,7 @@ enum FirestoreSyncRemote {
                 out.append(RemoteSyncRecord(
                     id: d.documentID, keyId: k, body: c, modifiedAt: t,
                     deleted: data["d"] as? Bool ?? false, device: data["dev"] as? String ?? "",
-                    serverTime: s.seconds * 1000 + Int64(s.nanoseconds / 1_000_000)))
+                    serverTime: micros(s)))
             }
             last = page.documents.last
             if page.documents.count < 500 { break }

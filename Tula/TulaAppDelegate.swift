@@ -130,7 +130,7 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
                 task.setTaskCompleted(success: false)
                 return
             }
-            await CloudSyncCenter.shared.sync(container: container)
+            await CloudSyncCenter.shared.syncInBackground(fallback: container)
             await CloudBackupCenter.shared.runIfDue(container: container)
             task.setTaskCompleted(success: true)
         }
@@ -346,7 +346,7 @@ enum RecurringConfirmationHandler {
         )
         guard let rule = (try? context.fetch(descriptor))?.first else { return }
 
-        RecurringEngine.createTransaction(rule: rule, date: dueDate, in: context, fallbackName: fallbackName)
+        RecurringEngine.createTransaction(rule: rule, date: dueDate, in: context, fallbackName: fallbackName, manual: true)
         // Advance the boundary so nextDueDate() doesn't have to walk
         // from startDate through every past occurrence.
         if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < dueDate {

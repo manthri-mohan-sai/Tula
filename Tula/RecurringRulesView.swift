@@ -409,7 +409,8 @@ struct RecurringRulesView: View {
     private func logRule(_ rule: RecurringRule, date: Date, customAmount: Double? = nil, originalDueDate: Date? = nil) {
         Haptics.success()
         withAnimation(AppAnimation.snappy) {
-            RecurringEngine.createTransaction(rule: rule, date: date, in: context, customAmount: customAmount)
+            RecurringEngine.createTransaction(rule: rule, date: date, in: context, customAmount: customAmount,
+                                              scheduled: originalDueDate ?? date, manual: true)
             if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < date {
                 rule.lastGeneratedDate = date
             }

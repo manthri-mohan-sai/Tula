@@ -436,7 +436,14 @@ enum RecurringEngine {
     /// into the given context. Marked `internal` (no access level) so the
     /// notification-response handler can call it when the user taps
     /// "Log it" on a confirmation notification.
-    nonisolated static func createTransaction(rule: RecurringRule, date: Date, in context: ModelContext, fallbackName: String? = nil, customAmount: Double? = nil) {
+    /// `scheduled` is the occurrence's due date (defaults to `date`), which
+    /// keys its id: two phones generating it before they sync make one record.
+    /// Automatic generation skips an occurrence that exists or was deleted; a
+    /// `manual` log skips one already logged and re-logs a deleted one under a new id.
+    nonisolated static func createTransaction(rule: RecurringRule, date: Date, in context: ModelContext, fallbackName: String? = nil,
+                                              customAmount: Double? = nil, scheduled: Date? = nil, manual: Bool = false) {
+        let isTransfer = rule.kind != .expense
+        guard let id = occurrenceID(rule: rule, scheduled: scheduled ?? date, transfer: isTransfer, manual: manual, in: context) else { return }
         let effectiveAmount = customAmount ?? rule.amount
         switch rule.kind {
         case .expense:
@@ -456,6 +463,7 @@ enum RecurringEngine {
                 category: rule.category,
                 account: rule.account
             )
+            expense.id = id
             expense.recurringRule = rule
             context.insert(expense)
 
@@ -469,9 +477,32 @@ enum RecurringEngine {
                 kind: transferKind,
                 note: rule.note
             )
+            transfer.id = id
             transfer.recurringRule = rule
             context.insert(transfer)
         }
+    }
+
+    /// The occurrence's stable id, a fresh one for a deliberate re-log of a
+    /// deleted one, or nil to skip. Deletes are hard here, so "deleted" comes
+    /// from sync's ledger (which only knows when sync is on).
+    nonisolated static func occurrenceID(rule: RecurringRule, scheduled: Date, transfer: Bool, manual: Bool, in context: ModelContext) -> UUID? {
+        let stable = StableID.occurrence(ruleID: rule.id, scheduled: scheduled)
+        let live: Bool
+        if transfer {
+            var d = FetchDescriptor<Transfer>(predicate: #Predicate { $0.id == stable })
+            d.fetchLimit = 1
+            live = ((try? context.fetchCount(d)) ?? 0) > 0
+        } else {
+            var d = FetchDescriptor<Expense>(predicate: #Predicate { $0.id == stable })
+            d.fetchLimit = 1
+            live = ((try? context.fetchCount(d)) ?? 0) > 0
+        }
+        if live { return nil }
+        if SyncLedger.load().entries[stable.uuidString.lowercased()]?.deleted == true {
+            return manual ? UUID() : nil
+        }
+        return stable
     }
 
     // MARK: - Public helpers

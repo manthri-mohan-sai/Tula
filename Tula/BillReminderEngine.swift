@@ -179,6 +179,10 @@ enum BillReminderEngine {
     /// Mark a bill as paid: create an expense and update lastPaidDate.
     @MainActor
     static func markAsPaid(rule: RecurringRule, in context: ModelContext) {
+        // The period's due date, before lastPaidDate moves it on. It keys the
+        // expense's id, so an auto-logged copy of this period is the same record.
+        let dueDate = nextBillDueDate(for: rule)
+        let id = dueDate.map { RecurringEngine.occurrenceID(rule: rule, scheduled: $0, transfer: false, manual: true, in: context) } ?? UUID()
         let expense = Expense(
             amount: rule.amount,
             merchant: rule.merchant ?? rule.name,
@@ -187,12 +191,16 @@ enum BillReminderEngine {
             category: rule.category,
             account: rule.account
         )
-        context.insert(expense)
+        if let id {
+            expense.id = id
+            expense.recurringRule = rule
+            context.insert(expense)
+        }
         rule.lastPaidDate = Date.now
 
         // Also advance lastGeneratedDate so the recurring engine doesn't
         // double-generate for this period.
-        if let dueDate = nextBillDueDate(for: rule) {
+        if let dueDate {
             if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < dueDate {
                 rule.lastGeneratedDate = dueDate
             }

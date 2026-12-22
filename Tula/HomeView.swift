@@ -2491,7 +2491,8 @@ struct HomeView: View {
                 rule: rule,
                 date: occurrence.dueDate,
                 in: context,
-                customAmount: occurrence.expectedAmount
+                customAmount: occurrence.expectedAmount,
+                manual: true
             )
             // `lastGeneratedDate` means "last handled". Not advancing it here
             // would let `generateMissing` recreate this occurrence on the next
@@ -2588,7 +2589,8 @@ struct HomeView: View {
                 rule: rule,
                 date: date,
                 in: context,
-                customAmount: customAmount
+                customAmount: customAmount,
+                manual: true
             )
             // Advance the boundary so the engine treats this occurrence
             // as handled — prevents the overdue card from persisting.
