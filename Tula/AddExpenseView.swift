@@ -304,6 +304,9 @@ struct AddExpenseView: View {
                     detailsCard
                         .padding(.horizontal, Spacing.xl)
 
+                    itemsSection
+                        .padding(.horizontal, Spacing.xl)
+
                     // Receipt photo — optional attachment with OCR pre-fill.
                     // Lives after the main fields so the photo workflow
                     // doesn't disrupt the primary text-entry flow.
@@ -505,7 +508,7 @@ struct AddExpenseView: View {
                 Text(scanErrorMessage ?? "The receipt could not be processed. You can enter the details manually.")
             }
             .sheet(isPresented: $showingItemsEditor) {
-                ItemsEditorSheet(initial: items, amount: amount) { items = $0 }
+                ItemsEditorSheet(initial: items, amount: amount, tax: tax, discount: discount) { items = $0 }
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -1421,18 +1424,6 @@ struct AddExpenseView: View {
                         .padding(.horizontal, Spacing.lg)
                         .padding(.bottom, Spacing.xs)
                 }
-                Divider().padding(.leading, 48)
-                Button { showingItemsEditor = true } label: {
-                    detailRow(label: "Items", icon: "list.bullet") {
-                        Text(items.isEmpty ? "Add items" : items.map(\.trimmedName).joined(separator: ", "))
-                            .lineLimit(1)
-                            .foregroundStyle(items.isEmpty ? Color.tulaBrandFallback : Color.primary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(items.isEmpty ? "Add items" : "Items, \(items.count): \(items.map(\.trimmedName).joined(separator: ", "))")
-                .accessibilityHint("Opens the items editor")
                 if tax > 0 || discount > 0 {
                     Divider().padding(.leading, 48)
                     taxDiscountRows
@@ -1444,6 +1435,113 @@ struct AddExpenseView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Items
+
+    private static let itemsPreviewCount = 3
+
+    /// The expense's items under the details: the first few with prices, how
+    /// many more, and how they add up against the expense. Tapping anywhere
+    /// opens the editor.
+    @ViewBuilder
+    private var itemsSection: some View {
+        if items.isEmpty {
+            Button { showingItemsEditor = true } label: {
+                Label("Add items", systemImage: "plus")
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.tulaBrandFallback)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+                            .strokeBorder(Color.tulaBrandFallback.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .accessibilityHint("Opens the items editor")
+        } else {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                HStack {
+                    Text("Items · \(items.count)")
+                        .font(.tula(.caption, weight: .semibold))
+                        .textCase(.uppercase)
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("Edit")
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .foregroundStyle(Color.tulaBrandFallback)
+                }
+                .padding(.horizontal, Spacing.xs)
+                Card(padding: 0, cornerRadius: CornerRadius.medium) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(items.prefix(Self.itemsPreviewCount).enumerated()), id: \.element.id) { index, item in
+                            if index > 0 { Divider().padding(.leading, Spacing.lg) }
+                            itemPreviewRow(item)
+                        }
+                        if items.count > Self.itemsPreviewCount {
+                            Divider().padding(.leading, Spacing.lg)
+                            HStack {
+                                Text("+ \(items.count - Self.itemsPreviewCount) more")
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.tula(.caption, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .font(.tula(.subheadline))
+                            .padding(.horizontal, Spacing.lg)
+                            .padding(.vertical, Spacing.md - 2)
+                        }
+                        if let tally = ItemsTally.of(items, tax: tax, discount: discount, expense: amount) {
+                            Divider()
+                            itemsTallyRow(tally)
+                        }
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { showingItemsEditor = true }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Items, \(items.count): \(items.map(\.trimmedName).joined(separator: ", "))")
+            .accessibilityHint("Opens the items editor")
+        }
+    }
+
+    private func itemPreviewRow(_ item: EditableItem) -> some View {
+        HStack(spacing: Spacing.md) {
+            Text(item.trimmedName)
+                .lineLimit(1)
+            Spacer(minLength: Spacing.md)
+            if let price = item.price {
+                Text(Currency.format(price, code: currencyCode, showDecimals: price.rounded() != price))
+                    .monospacedDigit()
+            }
+        }
+        .font(.tula(.subheadline))
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.md - 2)
+    }
+
+    /// "Items ₹901 + tax ₹92" beside whether that matches the expense.
+    private func itemsTallyRow(_ tally: ItemsTally) -> some View {
+        let fmt = { (v: Double) in Currency.format(v, code: currencyCode, showDecimals: v.rounded() != v) }
+        var parts = ["Items \(fmt(tally.items))"]
+        if tally.tax > 0 { parts.append("+ tax \(fmt(tally.tax))") }
+        if tally.discount > 0 { parts.append("− discount \(fmt(tally.discount))") }
+        return HStack(spacing: Spacing.sm) {
+            Text(parts.joined(separator: " "))
+                .font(.tula(.footnote))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: Spacing.sm)
+            if tally.expense > 0 { ItemsTallyBadge(tally: tally) }
+        }
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.md - 2)
     }
 
     private var taxDiscountRows: some View {

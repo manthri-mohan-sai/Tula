@@ -40,4 +40,18 @@ struct ItemsFieldTests {
         #expect(item.name == "Milk 1L ×2")
         #expect(item.price == 60)
     }
+
+    @Test("items, tax and discount add up to the expense")
+    func tallyMatches() {
+        let rows = [EditableItem(name: "A", price: 901), EditableItem(name: "B", price: nil)]
+        let tally = ItemsTally.of(rows, tax: 92, discount: 0, expense: 993)
+        #expect(tally?.matches == true)
+        #expect(ItemsTally.of(rows, tax: 0, discount: 0, expense: 993)?.gap == 92)
+        #expect(ItemsTally.of(rows, tax: 92, discount: 50, expense: 993)?.gap == 50)
+    }
+
+    @Test("no prices, nothing to check")
+    func tallyNeedsPrices() {
+        #expect(ItemsTally.of([EditableItem(name: "Chai", price: nil)], tax: 0, discount: 0, expense: 40) == nil)
+    }
 }
