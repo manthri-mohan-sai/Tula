@@ -770,8 +770,6 @@ struct OverallBudgetCard: View {
 
     // MARK: - Stacked Bar + Legend (iCloud-style)
 
-    @State private var barAnimated = true
-
     private var spentSortedBudgets: [Budget] {
         categoryBudgets
             .filter { spend.spent($0) > 0 }
@@ -793,10 +791,8 @@ struct OverallBudgetCard: View {
                             .frame(width: max(2, geo.size.width * fraction))
                     }
                 }
-                // Animate the whole bar with a scale transform instead of
-                // animating individual frame widths — pure GPU transform,
-                // no layout recalculation per frame = no jitter.
-                .scaleEffect(x: barAnimated ? 1 : 0, anchor: .leading)
+                // Segments ease to new widths when figures land or change, rather than jumping.
+                .animation(.smooth(duration: 0.45), value: spentSortedBudgets.map { spend.spent($0) })
             }
             .frame(height: 12)
             .background(

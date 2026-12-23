@@ -7,7 +7,7 @@ import SwiftUI
 ///   giving the "ring on top" elevation from the Fitness app.
 /// - Conic gradient runs light → dark around each lap; each deeper lap is
 ///   slightly darker, so overlaps read as stacked depth.
-/// - Respects Reduce Motion, restarts the sweep when `progress` changes.
+/// - Respects Reduce Motion; a new `progress` sweeps on from where the ring is.
 struct ActivityRingView: View {
 
     // MARK: - Configuration
@@ -48,12 +48,20 @@ struct ActivityRingView: View {
 
     // MARK: - State
 
-    @State private var animationStart: Date?
-    @State private var finished = false
+    /// Where the current sweep starts and ends. A new `progress` sweeps on from wherever the ring
+    /// is, instead of dropping to zero and starting over.
+    @State private var sweepFrom: Double = 0
+    @State private var sweepTo: Double = 0
+    @State private var sweepStart: Date?
+    @State private var finished = true
+    @State private var hasAppeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var animates: Bool { isAnimated && !reduceMotion }
+
+    /// Scales with the distance swept (more laps = a longer sweep), capped at 4s.
     private var duration: Double {
-        animationDuration ?? min(max(progress, 0.35) * 1.4, 4.0)
+        animationDuration ?? min(max(abs(sweepTo - sweepFrom), 0.35) * 1.4, 4.0)
     }
 
     var body: some View {
@@ -62,8 +70,13 @@ struct ActivityRingView: View {
                 drawRing(in: context, size: size, progress: currentProgress(at: timeline.date))
             }
         }
-        .onAppear(perform: scheduleStart)
-        .onChange(of: progress) { _, _ in restart() }
+        .onAppear {
+            // Sweep in once; coming back on screen shows the settled ring.
+            guard !hasAppeared else { return }
+            hasAppeared = true
+            sweep(to: progress, after: startDelay)
+        }
+        .onChange(of: progress) { _, value in sweep(to: value, after: 0) }
         .accessibilityElement()
         .accessibilityLabel("Activity ring")
         .accessibilityValue("\(Int((progress * 100).rounded())) percent")
@@ -72,36 +85,24 @@ struct ActivityRingView: View {
 
     // MARK: - Animation Driver
 
-    private func scheduleStart() {
-        guard isAnimated, !reduceMotion else {
-            finished = true
-            return
-        }
-        // Already animated — keep showing final state on re-appear
-        guard animationStart == nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + startDelay) {
-            animationStart = Date()
-        }
-    }
-
-    private func restart() {
+    private func sweep(to value: Double, after delay: Double) {
+        guard animates else { return }
+        let now = Date()
+        sweepFrom = currentProgress(at: now)
+        sweepTo = value
+        sweepStart = now.addingTimeInterval(delay)
         finished = false
-        animationStart = nil
-        scheduleStart()
     }
 
     private func currentProgress(at date: Date) -> Double {
-        guard isAnimated, !reduceMotion else { return progress }
-        guard let start = animationStart else { return 0 }
-
-        let elapsed = date.timeIntervalSince(start)
-        guard elapsed > 0 else { return 0 }
-
-        let t = min(elapsed / duration, 1.0)
-        if t >= 1.0, !finished {
-            DispatchQueue.main.async { finished = true }
+        guard animates else { return progress }
+        guard let start = sweepStart else { return sweepTo }
+        let t = min(max(date.timeIntervalSince(start) / duration, 0), 1)
+        if t >= 1, !finished {
+            // Pause the timeline, unless a newer sweep has begun meanwhile.
+            DispatchQueue.main.async { if sweepStart == start { finished = true } }
         }
-        return progress * (1 - pow(1 - t, 3)) // cubic ease-out
+        return sweepFrom + (sweepTo - sweepFrom) * (1 - pow(1 - t, 3)) // cubic ease-out
     }
 
     // MARK: - Core Rendering
