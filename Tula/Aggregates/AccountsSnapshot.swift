@@ -14,11 +14,16 @@ import Foundation
 nonisolated struct AccountsSnapshot: Sendable, Equatable {
     struct Inputs: Hashable, Sendable {
         var month: DateInterval
+        /// Last month from its 1st to the same day as today, for a fair comparison.
+        var previousMonthToDate: DateInterval
+        var previousMonth: DateInterval
         var revealed: Bool
     }
 
     var expenseTotal: [UUID: Double] = [:]
     var monthSpent: [UUID: Double] = [:]
+    var lastMonthSpent: [UUID: Double] = [:]
+    var lastMonthSpentToDate: [UUID: Double] = [:]
     var lastExpenseDate: [UUID: Date] = [:]
     /// Newest visible expenses per account.
     var recentIDs: [UUID: [UUID]] = [:]
@@ -33,6 +38,11 @@ nonisolated struct AccountsSnapshot: Sendable, Equatable {
             snapshot.expenseTotal[accountID, default: 0] += record.amount
             if record.date >= inputs.month.start && record.date < inputs.month.end {
                 snapshot.monthSpent[accountID, default: 0] += record.amount
+            } else if record.date >= inputs.previousMonth.start && record.date < inputs.previousMonth.end {
+                snapshot.lastMonthSpent[accountID, default: 0] += record.amount
+                if record.date < inputs.previousMonthToDate.end {
+                    snapshot.lastMonthSpentToDate[accountID, default: 0] += record.amount
+                }
             }
             if snapshot.lastExpenseDate[accountID].map({ record.date > $0 }) ?? true {
                 snapshot.lastExpenseDate[accountID] = record.date

@@ -33,12 +33,16 @@ struct CardsCarousel: View {
     /// Called with the centred card's ID each time the carousel comes to
     /// rest.
     var onSettle: (UUID?) -> Void = { _ in }
+    /// Opens the update-balance sheet for a card's ↻ or "Set balance".
+    var onUpdateBalance: (Account) -> Void = { _ in }
     /// The currently centered card. Updated by the system as the user
     /// swipes; can also be set programmatically to scroll to a card.
     @Binding var activeID: UUID?
     /// Balances from the Accounts snapshot; a missing entry falls back to
     /// the model's own (slower) computation.
     var balances: [UUID: Double] = [:]
+    /// This month's spend per account: the big number on each card.
+    var monthSpent: [UUID: Double] = [:]
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,7 +91,9 @@ struct CardsCarousel: View {
                     AccountCardView(
                         account: account,
                         isActive: account.id == (activeID ?? accounts.first?.id),
-                        balance: balances[account.id]
+                        balance: balances[account.id],
+                        monthSpent: monthSpent[account.id] ?? 0,
+                        onUpdateBalance: { onUpdateBalance(account) }
                     )
                         // ISO width (85.6 × 54 mm) unless the screen is too
                         // narrow; margins below centre it exactly.
@@ -188,6 +194,8 @@ struct AccountCardView: View {
     let account: Account
     var isActive: Bool = true
     var balance: Double? = nil
+    var monthSpent: Double = 0
+    var onUpdateBalance: () -> Void = {}
     @PrimaryCurrency private var currencyCode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -211,12 +219,25 @@ struct AccountCardView: View {
         }
     }
 
-    /// Every kind shows its balance (or amount owed) here, so the hero
-    /// number means the same thing on each card. Month spend lives in the
-    /// panel below the carousel.
+    /// Every card leads with this month's spend — the number a tracker is
+    /// for — so the big figure means the same thing on each. Where the
+    /// account stands (balance or amount owed) sits small on the bottom row.
     private var resolvedBalance: Double { balance ?? account.derivedBalance }
-    private var cardAmount: Double { abs(resolvedBalance) }
-    private var cardLabel: String { account.displayLabel(forBalance: resolvedBalance) }
+    private var cardAmount: Double { monthSpent }
+    private var cardLabel: String { "Spent in \(Date.now.formatted(.dateTime.month(.wide)))" }
+
+    /// Where the account stands, shown beside the month's spend at the same
+    /// size; nil until a balance is set.
+    private var standingFigure: (label: String, amount: Double)? {
+        guard account.balanceIsSet else { return nil }
+        // Signed for banks, so a balance that has drifted below zero (income
+        // isn't tracked) shows as negative rather than hiding the sign.
+        switch account.kind {
+        case .creditCard: return (resolvedBalance < 0 ? "Credit" : "Owed", abs(resolvedBalance))
+        case .cash:       return ("On hand", resolvedBalance)
+        case .bank, .wallet: return ("Balance", resolvedBalance)
+        }
+    }
 
     private var limit: Double? {
         guard isCredit, let limit = account.creditLimit, limit > 0 else { return nil }
@@ -265,10 +286,18 @@ struct AccountCardView: View {
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Double tap to view account details")
+        .accessibilityAction(named: account.balanceIsSet ? "Update balance" : "Set balance") {
+            onUpdateBalance()
+        }
     }
 
     private var accessibilityValue: String {
         var parts = ["\(cardLabel): \(Currency.format(cardAmount, code: currencyCode))"]
+        if let standing = standingFigure {
+            parts.append("\(standing.label): \(Currency.format(standing.amount, code: currencyCode))")
+        } else {
+            parts.append("Balance not set")
+        }
         if let limit, let utilization {
             parts.append("\(Int((utilization * 100).rounded())) percent of \(Currency.format(limit, code: currencyCode)) limit used")
         }
@@ -337,23 +366,45 @@ struct AccountCardView: View {
         }
     }
 
+    /// The month's spend and, once a balance is set, where the account
+    /// stands, side by side at one size. Two figures don't always fit at
+    /// title size, so the pair steps down together rather than each shrinking
+    /// on its own; with two, paise are dropped to save width.
     private var amountBlock: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(Currency.format(cardAmount, code: currencyCode))
-                .font(.tulaSystem(.title, design: .rounded, weight: .bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
-                .contentTransition(.numericText(value: cardAmount))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: cardAmount)
+        ViewThatFits(in: .horizontal) {
+            figures(.title)
+            figures(.title2)
+            figures(.title3)
+        }
+    }
 
-            Text(cardLabel)
+    private func figures(_ style: Font.TextStyle) -> some View {
+        let standing = standingFigure
+        return HStack(alignment: .top, spacing: Spacing.xl) {
+            figure(standing == nil ? cardAmount : cardAmount.rounded(), label: cardLabel, style: style)
+            if let standing {
+                figure(standing.amount.rounded(), label: standing.label, style: style)
+            }
+        }
+    }
+
+    private func figure(_ amount: Double, label: String, style: Font.TextStyle) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(Currency.format(amount, code: currencyCode))
+                .font(.tulaSystem(style, design: .rounded, weight: .bold))
+                .lineLimit(1)
+                .fixedSize()
+                .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
+                .contentTransition(.numericText(value: amount))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: amount)
+
+            Text(label)
                 .textCase(.uppercase)
                 .font(.tula(.caption2, weight: .bold))
                 .tracking(1.2)
                 .foregroundStyle(.white.opacity(0.85))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize()
         }
     }
 
@@ -374,25 +425,61 @@ struct AccountCardView: View {
                 }
                 .shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5)
             }
-            Spacer(minLength: 0)
-            if let utilization, let limit {
-                UtilizationPill(
-                    fraction: utilization,
-                    limitText: Currency.compact(limit, code: currencyCode)
-                )
+            Spacer(minLength: Spacing.sm)
+            standing
+        }
+    }
+
+    /// Where the account stands, plus a small button to correct it — always
+    /// there, since Tula doesn't see income and a balance drifts until updated.
+    private var standing: some View {
+        HStack(spacing: 6) {
+            if account.balanceIsSet {
+                if let utilization {
+                    UtilizationRing(fraction: utilization)
+                    Text("\(Int((utilization * 100).rounded()))% used")
+                        .font(.tula(.caption, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.92))
+                        .fixedSize()
+                }
+                Button(action: onUpdateBalance) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.tula(.caption2, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(.white.opacity(0.18), in: Circle())
+                        .contentShape(Circle().inset(by: -10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true) // offered as the card's "Update balance" action
+            } else {
+                Button(action: onUpdateBalance) {
+                    HStack(spacing: 3) {
+                        Text("Set balance")
+                        Image(systemName: "chevron.right")
+                            .font(.tula(.caption2, weight: .bold))
+                    }
+                    .font(.tula(.caption, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .contentShape(Capsule().inset(by: -8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true) // offered as the card's "Set balance" action
             }
         }
     }
 }
-
 // MARK: - Card parts
 
-/// Ring + "42% of ₹3L" for credit utilisation. Turns amber past 50%
+/// Credit utilisation ring beside the amount owed. Turns amber past 50%
 /// and red past 70% — the bands lenders and credit scores care about.
-private struct UtilizationPill: View {
+private struct UtilizationRing: View {
     let fraction: Double
-    let limitText: String
-    @ScaledMetric(relativeTo: .caption2) private var side: CGFloat = 18
+    @ScaledMetric(relativeTo: .caption2) private var side: CGFloat = 16
 
     private var tint: Color {
         switch fraction {
@@ -403,25 +490,15 @@ private struct UtilizationPill: View {
     }
 
     var body: some View {
-        HStack(spacing: 5) {
-            ZStack {
-                Circle().stroke(.white.opacity(0.25), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: max(fraction, 0.02))
-                    .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: side, height: side)
-            Text("\(Int((fraction * 100).rounded()))% of \(limitText)")
-                .font(.tula(.caption, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-                .lineLimit(1)
-                .fixedSize()
+        ZStack {
+            Circle().stroke(.white.opacity(0.25), lineWidth: 2.5)
+            Circle()
+                .trim(from: 0, to: max(fraction, 0.02))
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(.black.opacity(0.18), in: Capsule())
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
     }
 }
 

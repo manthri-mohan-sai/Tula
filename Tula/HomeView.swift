@@ -1234,49 +1234,58 @@ struct HomeView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    // The greeting above carries today's date; the month is implied.
-                    HStack(spacing: 6) {
-                        Text("Spent this month")
-                            .font(.tula(.caption, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if loggingStreakDays >= 2 {
-                            streakPill
-                        }
-                        if let change = monthOverMonthChange {
-                            deltaBadge(change)
-                        }
-                    }
-
+                VStack(alignment: .leading, spacing: 0) {
+                    // Three bands: label + amount, the comparison lines, then
+                    // the week's wave with room to breathe.
                     VStack(alignment: .leading, spacing: 0) {
-                        HeroAmountText(
-                            amount: totalThisMonth,
-                            currencyCode: currencyCode,
-                            size: 36
-                        )
-                        .scaleEffect(savePulse && !reduceMotion ? 1.04 : 1.0)
-                        .animation(reduceMotion ? nil : AppAnimation.bouncy, value: savePulse)
+                        // The greeting above carries today's date; the month is implied.
+                        HStack(spacing: 0) {
+                            Text("Spent this month")
+                                .font(.tula(.caption, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if loggingStreakDays >= 2 {
+                                streakPill
+                            }
+                            if let change = monthOverMonthChange {
+                                deltaBadge(change)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            HeroAmountText(
+                                amount: totalThisMonth,
+                                currencyCode: currencyCode,
+                                size: 36
+                            )
+                            .scaleEffect(savePulse && !reduceMotion ? 1.04 : 1.0)
+                            .animation(reduceMotion ? nil : AppAnimation.bouncy, value: savePulse)
+                        }
                     }
 
-                    if let insight = heroInsight {
-                        heroInsightLine(insight)
-                    }
-
-                    if totalToday > 0 {
-                        todayInline
+                    if heroInsight != nil || totalToday > 0 {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let insight = heroInsight {
+                                heroInsightLine(insight)
+                            }
+                            if totalToday > 0 {
+                                todayInline
+                            }
+                        }
+                        .padding(.top, 2)
                     }
 
                     if hasWeekData {
                         TulaSpendWave(days: week, tint: Color.tulaBrandFallback)
-                            .padding(.top, 4)
+                            .padding(.top, Spacing.lg + 2)
                             // The hero's accessibility value already narrates
                             // the 7-day total and peak.
                             .accessibilityHidden(true)
                     }
                 }
                 .padding(.horizontal, Spacing.lg)
-                .padding(.vertical, Spacing.md - 2)
+                .padding(.top, Spacing.md + 2)
+                .padding(.bottom, Spacing.lg)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .compositingGroup()

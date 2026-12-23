@@ -47,6 +47,7 @@ struct CardsView: View {
     /// Account currently being edited via the context menu's "Edit"
     /// action. Drives the edit sheet presentation.
     @State private var editingAccount: Account?
+    @State private var updatingBalanceAccount: Account?
     /// Account the user has chosen to archive. Drives the confirmation
     /// alert — set to non-nil to show the alert, cleared after the
     /// user confirms or cancels.
@@ -135,8 +136,17 @@ struct CardsView: View {
     // MARK: - Snapshot
 
     private var accountsInputs: AccountsSnapshot.Inputs {
-        AccountsSnapshot.Inputs(
-            month: Calendar.current.dateInterval(of: .month, for: .now) ?? DateInterval(start: .now, duration: 0),
+        let cal = Calendar.current
+        let month = cal.dateInterval(of: .month, for: .now) ?? DateInterval(start: .now, duration: 0)
+        let previous = cal.dateInterval(of: .month, for: month.start.addingTimeInterval(-1)) ?? month
+        // Through the end of today's day number, capped at last month's end
+        // (the 31st compares with all of a 30-day month).
+        let daysIn = cal.dateComponents([.day], from: month.start, to: cal.startOfDay(for: .now)).day ?? 0
+        let toDateEnd = min(cal.date(byAdding: .day, value: daysIn + 1, to: previous.start) ?? previous.end, previous.end)
+        return AccountsSnapshot.Inputs(
+            month: month,
+            previousMonthToDate: DateInterval(start: previous.start, end: toDateEnd),
+            previousMonth: previous,
             revealed: privacy.privateRevealed
         )
     }
@@ -244,6 +254,32 @@ struct CardsView: View {
 
     // MARK: - Body
 
+    /// Split out of `body`, whose size had outgrown the type checker.
+    private var carousel: some View {
+        CardsCarousel(
+            accounts: displayAccounts,
+            namespace: cardNamespace,
+            onTap: { account in
+                navigateAccount = account
+            },
+            onEdit: { account in
+                editingAccount = account
+            },
+            onArchive: { account in
+                accountPendingArchive = account
+            },
+            onSettle: { id in
+                settlePanel(on: id)
+            },
+            onUpdateBalance: { account in
+                updatingBalanceAccount = account
+            },
+            activeID: $activeCardID,
+            balances: balances,
+            monthSpent: shownAccounts.monthSpent
+        )
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -252,24 +288,7 @@ struct CardsView: View {
                 } else {
                     // Carousel is full-width (no horizontal padding) so cards
                     // can use the entire screen for the peek effect.
-                    CardsCarousel(
-                        accounts: displayAccounts,
-                        namespace: cardNamespace,
-                        onTap: { account in
-                            navigateAccount = account
-                        },
-                        onEdit: { account in
-                            editingAccount = account
-                        },
-                        onArchive: { account in
-                            accountPendingArchive = account
-                        },
-                        onSettle: { id in
-                            settlePanel(on: id)
-                        },
-                        activeID: $activeCardID,
-                        balances: balances
-                    )
+                    carousel
                     .padding(.top, Spacing.sm)
 
                     pageIndicator
@@ -371,6 +390,9 @@ struct CardsView: View {
         }
         .sheet(isPresented: $showingTransfer) {
             TransferFormView(presetFromAccount: panelAccount)
+        }
+        .sheet(item: $updatingBalanceAccount) { account in
+            UpdateBalanceView(account: account)
         }
         .sheet(item: $editingAccount) { account in
             NavigationStack {
@@ -548,35 +570,67 @@ struct CardsView: View {
         .accessibilityLabel("Actions for \(account.name)")
     }
 
-    /// Month spend, plus the one other figure that matters for the kind:
-    /// available limit on a credit card, transfers out elsewhere.
+    /// The card shows this month's spend, so the panel gives it context:
+    /// last month, with how this month compares so far, plus the one other
+    /// figure that matters for the kind — available limit on a credit card,
+    /// transfers out elsewhere.
     private func monthStats(for account: Account, activity: MonthActivity) -> some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            statColumn("Spent this month", amount: activity.spent)
+        let lastToDate = shownAccounts.lastMonthSpentToDate[account.id] ?? 0
+        let change: Double? = lastToDate > 0 ? (activity.spent - lastToDate) / lastToDate : nil
+        return HStack(alignment: .top, spacing: Spacing.md) {
+            statColumn("Last month", amount: shownAccounts.lastMonthSpent[account.id] ?? 0, change: change)
             if account.kind == .creditCard, let limit = account.creditLimit, limit > 0 {
                 statColumn("Available limit", amount: max(0, limit - balance(for: account)))
-            } else if activity.transfersOut > 0 {
+            } else if account.balanceIsSet, activity.transfersOut > 0 {
                 statColumn("Transfers out", amount: activity.transfersOut)
+            } else {
+                // With no balance set, the all-time total is the account's
+                // only standing figure; elsewhere it fills an otherwise empty slot.
+                statColumn("Spent overall", amount: shownAccounts.expenseTotal[account.id] ?? 0)
             }
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.bottom, Spacing.md)
     }
 
-    private func statColumn(_ title: String, amount: Double) -> some View {
+    private func statColumn(_ title: String, amount: Double, change: Double? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.tula(.caption))
                 .foregroundStyle(.secondary)
-            Text(Currency.format(amount, code: currencyCode))
-                .font(.tula(.body, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .contentTransition(.numericText(value: amount))
+            HStack(spacing: Spacing.xs + 2) {
+                Text(Currency.format(amount, code: currencyCode))
+                    .font(.tula(.body, weight: .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .contentTransition(.numericText(value: amount))
+                if let change { changeBadge(change) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    /// This month so far against the same days last month: red when more.
+    private func changeBadge(_ change: Double) -> some View {
+        let isMore = change > 0
+        let tint: Color = isMore ? .red : .green
+        let percent = Int((abs(change) * 100).rounded())
+        // Past 100% a multiplier reads better: "3.6x", not "255%".
+        let label = percent > 100 ? String(format: "%.1fx", 1 + change) : "\(percent)%"
+        return HStack(spacing: 2) {
+            Image(systemName: isMore ? "arrow.up.right" : "arrow.down.right")
+                .font(.tula(.caption2, weight: .bold))
+            Text(label)
+                .font(.tula(.caption2, weight: .bold))
+                .monospacedDigit()
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(tint.opacity(0.15), in: Capsule())
+        .accessibilityLabel("\(percent) percent \(isMore ? "more" : "less") this month than by now last month")
     }
 
     /// Inline transactions list. Uses native List for swipe actions but

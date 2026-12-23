@@ -121,6 +121,15 @@ final class Account {
             return balance < 0 ? "Spent" : "Balance"
         }
     }
+
+    /// Whether the user has ever told Tula what this account holds: an
+    /// opening balance or an update. Without one, a bank's or wallet's
+    /// "balance" is only money out, so the card offers "Set balance" in
+    /// place of a figure. A credit card's amount owed comes from its
+    /// spending, so it always counts as set.
+    var balanceIsSet: Bool {
+        kind == .creditCard || openingBalance != 0 || !adjustments.isEmpty
+    }
 }
 
 enum AccountKind: String, Codable, CaseIterable {
