@@ -32,6 +32,10 @@ struct AllExpensesView: View {
     @State private var showingFilterSheet = false
     @State private var sortOrder: SortOrder = .dateNewest
 
+    /// Multi-select lives in the UIKit list; this view reads only whether it's on.
+    @State private var selection = ActivitySelection()
+    @State private var confirmingBulkDelete = false
+
     enum SortOrder: String, CaseIterable {
         case dateNewest = "Newest First"
         case dateOldest = "Oldest First"
@@ -58,7 +62,7 @@ struct AllExpensesView: View {
 
     // MARK: - Filtering & Grouping
 
-    private struct DaySection: Identifiable {
+    fileprivate struct DaySection: Identifiable {
         let id: Date
         let label: String
         let expenses: [Expense]
@@ -68,11 +72,58 @@ struct AllExpensesView: View {
     /// Everything the body needs, derived in a single pass. Built once per
     /// render (see `body`) rather than recomputed by each of the several
     /// call sites that used to read `filtered` / `sections` / `grandTotal`.
-    private struct Snapshot {
+    fileprivate struct Snapshot {
         let filtered: [Expense]
         let sections: [DaySection]
         let grandTotal: Double
+        /// Listed expenses by model ID: selection resolves through this, never by walking the list.
+        var list = ActivityListData()
         var isEmpty: Bool { filtered.isEmpty }
+    }
+
+    /// What a snapshot depends on. Selecting rows changes none of it, so a two-finger swipe across
+    /// hundreds of rows redraws the checkmarks without re-filtering, re-sorting and re-grouping.
+    private struct SnapshotKey: Equatable {
+        var dataVersion: Int
+        var expenseCount: Int
+        var search: String
+        var filter: ExpenseFilter
+        var sort: SortOrder
+        var revealed: Bool
+    }
+
+    private final class SnapshotCache {
+        var key: SnapshotKey?
+        var value: Snapshot?
+        var generation = 0
+    }
+
+    @State private var snapshotCache = SnapshotCache()
+
+    private func currentSnapshot() -> Snapshot {
+        let key = SnapshotKey(
+            dataVersion: SpendingIndex.shared.version,
+            expenseCount: queriedExpenses.count,
+            search: searchText,
+            filter: filter,
+            sort: sortOrder,
+            revealed: privacy.privateRevealed
+        )
+        if key == snapshotCache.key, let cached = snapshotCache.value { return cached }
+        var snapshot = makeSnapshot()
+        let hidden = privacy.privateAggregate(queriedExpenses.filter { filter.matches($0) })
+        snapshotCache.generation += 1
+        snapshot.list = ActivityListData(
+            generation: snapshotCache.generation,
+            sections: snapshot.sections.map { section in
+                .init(id: section.id, label: section.label, total: section.total, ids: section.expenses.map(\.persistentModelID))
+            },
+            byID: Dictionary(snapshot.filtered.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first }),
+            hidden: hidden.isEmpty ? nil : hidden
+        )
+        snapshotCache.key = key
+        snapshotCache.value = snapshot
+        return snapshot
     }
 
     /// Combined search + filter pipeline. Filter clauses are ANDed; search
@@ -143,7 +194,7 @@ struct AllExpensesView: View {
     // blank "destination" page when navigated to as a push.
 
     var body: some View {
-        let snapshot = makeSnapshot()
+        let snapshot = currentSnapshot()
         VStack(spacing: 0) {
             // Active filter chips — only visible when filters are set.
             // Sits above the list to make it obvious what's narrowing
@@ -169,8 +220,20 @@ struct AllExpensesView: View {
                     emptyState
                         .frame(maxHeight: .infinity)
                         .background(Color(uiColor: .systemGroupedBackground))
+                        .tulaNavigationSubtitle("")
                 } else {
-                    expensesList(snapshot.sections)
+                    ActivityCollectionList(
+                        data: snapshot.list,
+                        selection: selection,
+                        actions: ActivityListActions(
+                            open: { editingExpense = $0 },
+                            delete: { expenseToDelete = $0 },
+                            duplicate: duplicate,
+                            deleteSelection: { confirmingBulkDelete = true }
+                        ),
+                        currencyCode: currencyCode
+                    )
+                    .tulaNavigationSubtitle(subtitleText(for: snapshot))
                 }
             }
         }
@@ -188,7 +251,6 @@ struct AllExpensesView: View {
             .ignoresSafeArea()
         }
         .navigationTitle("Activity")
-        .tulaNavigationSubtitle(subtitleText(for: snapshot))
         .navigationBarTitleDisplayMode(.large)
         .searchable(
             text: $searchText,
@@ -202,45 +264,25 @@ struct AllExpensesView: View {
             isSearchPresented = true
         }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    Haptics.tap()
-                    showingFilterSheet = true
-                } label: {
-                    // Show the badge when any filter is active so the
-                    // entry point reads as "currently filtered".
-                    Image(systemName: filter.hasAnyFilter
-                          ? "line.3.horizontal.decrease.circle.fill"
-                          : "line.3.horizontal.decrease.circle")
-                        .font(.tula(.body, weight: .medium))
-                }
-                .tint(filter.hasAnyFilter ? Color.tulaBrandFallback : .primary)
-                .accessibilityLabel("Filters")
-                .accessibilityHint("Opens filter options")
+            if selection.isEditing {
+                selectionToolbar(snapshot)
+            } else {
+                browsingToolbar(canSelect: !snapshot.isEmpty)
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(SortOrder.allCases, id: \.self) { order in
-                        Button {
-                            withAnimation(AppAnimation.snappy) {
-                                sortOrder = order
-                            }
-                        } label: {
-                            if order == sortOrder {
-                                Label(order.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(order.rawValue)
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.tula(.footnote, weight: .semibold))
-                }
-                .tint(.primary)
-                .accessibilityLabel("Sort")
-                .accessibilityValue(sortOrder.rawValue)
+        }
+        .confirmationDialog(
+            "Delete the selected expenses?",
+            isPresented: $confirmingBulkDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                let doomed = selection.ids.compactMap { snapshot.list.byID[$0] }
+                selection.end()
+                deleteMany(doomed)
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This action can't be undone.")
         }
         .sensoryFeedback(trigger: editingExpense) { _, _ in
             Haptics.isEnabled ? .impact(flexibility: .solid, intensity: 0.6) : nil
@@ -279,117 +321,90 @@ struct AllExpensesView: View {
         }
     }
 
+    // MARK: - Toolbars
+
+    @ToolbarContentBuilder
+    private func browsingToolbar(canSelect: Bool) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                Haptics.tap()
+                showingFilterSheet = true
+            } label: {
+                // Show the badge when any filter is active so the
+                // entry point reads as "currently filtered".
+                Image(systemName: filter.hasAnyFilter
+                      ? "line.3.horizontal.decrease.circle.fill"
+                      : "line.3.horizontal.decrease.circle")
+                    .font(.tula(.body, weight: .medium))
+            }
+            .tint(filter.hasAnyFilter ? Color.tulaBrandFallback : .primary)
+            .accessibilityLabel("Filters")
+            .accessibilityHint("Opens filter options")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                ForEach(SortOrder.allCases, id: \.self) { order in
+                    Button {
+                        withAnimation(AppAnimation.snappy) {
+                            sortOrder = order
+                        }
+                    } label: {
+                        if order == sortOrder {
+                            Label(order.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(order.rawValue)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.tula(.footnote, weight: .semibold))
+            }
+            .tint(.primary)
+            .accessibilityLabel("Sort")
+            .accessibilityValue(sortOrder.rawValue)
+        }
+        if canSelect {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Select") {
+                    Haptics.tap()
+                    selection.begin()
+                }
+                .font(.tula(.body, weight: .medium))
+                .tint(.primary)
+            }
+        }
+    }
+
+    /// Mail and Photos' pattern: select all on the left; actions and Done on the right. The
+    /// pieces read the selection themselves, so ticking rows redraws only them.
+    @ToolbarContentBuilder
+    private func selectionToolbar(_ snapshot: Snapshot) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            ActivitySelectAllButton(selection: selection)
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            ActivitySelectionActions(
+                selection: selection,
+                onDuplicate: {
+                    guard let id = selection.ids.first, let expense = snapshot.list.byID[id] else { return }
+                    selection.end()
+                    duplicate(expense)
+                },
+                onDelete: { confirmingBulkDelete = true }
+            )
+            Button("Done") { selection.end() }
+                .fontWeight(.semibold)
+                .tint(Color.tulaBrandFallback)
+        }
+    }
+
     /// Subtitle showing transaction count + grand total.
     private func subtitleText(for snapshot: Snapshot) -> String {
         guard !snapshot.isEmpty else { return "" }
         let count = snapshot.filtered.count
         let countText = String(AttributedString(localized: "^[\(count) transaction](inflect: true)").characters)
         return "\(countText) · \(Currency.format(snapshot.grandTotal, code: currencyCode))"
-    }
-
-    // MARK: - List
-
-    /// Native iOS grouped list. Each day becomes a Section with a header
-    /// showing the day label + the day's total. Rows have proper swipe
-    /// actions that respect the section's rounded corners.
-    private func expensesList(_ sections: [DaySection]) -> some View {
-        List {
-            let hidden = privacy.privateAggregate(queriedExpenses.filter { filter.matches($0) })
-            if !hidden.isEmpty {
-                Section {
-                    PrivateAggregateRow(aggregate: hidden)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-            }
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.expenses) { expense in
-                        Button {
-                            Haptics.tap()
-                            editingExpense = expense
-                        } label: {
-                            ExpenseRow(expense: expense, showTimeOnly: true)
-                        }
-                        .buttonStyle(.plain)
-                        // Let the row control its own height. We add 2pt
-                        // top/bottom for subtle breathing room between
-                        // tiles — fully tight read as a dense table, this
-                        // gives just enough air to feel like individual
-                        // items without making the list feel sparse.
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button {
-                                expenseToDelete = expense
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                            .tint(.red)
-
-                            Button {
-                                Haptics.tap()
-                                editingExpense = expense
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            .tint(.blue)
-                        }
-                        .contextMenu {
-                            Button {
-                                Haptics.tap()
-                                editingExpense = expense
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            Button { duplicate(expense) } label: {
-                                Label("Duplicate", systemImage: "plus.square.on.square")
-                            }
-                            PrivateExpenseMenuItems(expense: expense)
-                            Divider()
-                            Button(role: .destructive) { expenseToDelete = expense } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        } preview: {
-                            ExpenseContextPreview(expense: expense)
-                        }
-                    }
-                } header: {
-                    sectionHeader(section)
-                        .font(.tula(.subheadline, weight: .medium))
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
-    }
-
-    /// Day label + day total. Side by side when it fits, stacked at larger
-    /// Dynamic Type sizes so neither value truncates.
-    private func sectionHeader(_ section: DaySection) -> some View {
-        let label = Text(section.label)
-            .font(.tula(.caption, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .textCase(.uppercase)
-            .tracking(0.5)
-        let total = Text(Currency.format(section.total, code: currencyCode))
-            .font(.tula(.caption, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-        return ViewThatFits(in: .horizontal) {
-            HStack {
-                label
-                Spacer()
-                total
-            }
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                label
-                total
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - Actions
@@ -417,6 +432,19 @@ struct AllExpensesView: View {
         WidgetRefresh.refresh(using: context)
         NotificationManager.refreshDailyReminder(using: context)
     }
+
+    /// One save for the lot, then the surfaces that show spending refresh once.
+    private func deleteMany(_ expenses: [Expense]) {
+        guard !expenses.isEmpty else { return }
+        Haptics.warning()
+        withAnimation(AppAnimation.snappy) {
+            for expense in expenses { context.delete(expense) }
+        }
+        context.safeSave()
+        WidgetRefresh.refresh(using: context)
+        NotificationManager.refreshDailyReminder(using: context)
+    }
+
 
     // MARK: - Empty State
 
