@@ -344,13 +344,10 @@ final class ShareSession: ObservableObject {
             let amount = smart.flatMap { $0.amount > 0 ? $0.amount : nil } ?? rules.amount ?? 0
             let merchantName = (smart?.merchant).flatMap { $0.isEmpty ? nil : $0 } ?? rules.merchant ?? ""
             let date = Self.parseISODate(smart?.date, time: smart?.time) ?? rules.date ?? .now
-            let items = smart?.items ?? []
-            let noteText: String = items.isEmpty
-                ? (rules.formattedNote(currencyCode: "INR") ?? "")
-                : items.map { item in
-                    let qty = item.quantity > 1 ? " ×\(item.quantity)" : ""
-                    return "\(item.name)\(qty) ₹\(Int(item.price))"
-                }.joined(separator: " · ")
+            // Receipt lines save as the expense's items, not as note text.
+            let smartItems = smart?.items ?? []
+            let items = smartItems.isEmpty ? rules.items.map { ReceiptLineItem(name: $0.name, price: $0.price) } : smartItems
+            let noteText = ""
 
             let warning: String? = await {
                 if smart == nil, aiAvailable {
@@ -558,16 +555,13 @@ final class ShareSession: ObservableObject {
             }
         }
 
+        // Receipt lines save as the expense's items, not as note text.
         if let smart = smartResult, !smart.items.isEmpty {
             extractedItems = smart.items
-            let parts = smart.items.map { item in
-                let qty = item.quantity > 1 ? " ×\(item.quantity)" : ""
-                return "\(item.name)\(qty) ₹\(Int(item.price))"
-            }
-            noteText = parts.joined(separator: " · ")
+            noteText = ""
         } else if !isDirectImageMode {
-            extractedItems = []
-            noteText = regexResult?.formattedNote(currencyCode: "INR") ?? ""
+            extractedItems = (regexResult?.items ?? []).map { ReceiptLineItem(name: $0.name, price: $0.price) }
+            noteText = ""
         } else {
             extractedItems = []
             noteText = ""
@@ -849,6 +843,9 @@ final class ShareSession: ObservableObject {
         }
 
         context.insert(expense)
+        expense.items = LineItem.sequence(items.map { line in
+            (line.quantity > 1 ? "\(line.name) ×\(line.quantity)" : line.name, line.price > 0 ? line.price : nil)
+        })
 
         do {
             try context.save()

@@ -52,7 +52,7 @@ struct ExpenseRow: View {
     /// Strips stray array-literal punctuation from any older/mislabelled data
     /// (e.g. a name saved as `["Chicken Biryani"]`).
     private var itemsSummary: String {
-        expense.items
+        expense.orderedItems
             .map { $0.name.trimmingCharacters(in: CharacterSet(charactersIn: "[]\"' ")).capitalized }
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
@@ -98,18 +98,19 @@ struct ExpenseRow: View {
         ExpenseItemParser.parse(expense.note)
     }
 
-    /// Items to display: the structured `items` relationship when present
-    /// (voice / quick-log / Siri), otherwise items parsed from a receipt note.
+    /// Items to display: the structured `items` relationship when present,
+    /// otherwise items parsed from an older receipt note.
     private var displayItems: [ExpenseItem] {
         if !expense.items.isEmpty {
-            return expense.items.map { ExpenseItem(name: $0.name, price: $0.price ?? 0) }
+            return expense.orderedItems.map { ExpenseItem(name: $0.name, price: $0.price ?? 0) }
         }
         return parsedItems.items
     }
 
-    /// Total shown in the items sheet — only for note-based (priced) items.
+    /// Total shown in the items sheet: the expense amount once items carry prices.
     private var itemsTotal: Double? {
-        expense.items.isEmpty ? parsedItems.total : nil
+        guard !expense.items.isEmpty else { return parsedItems.total }
+        return expense.items.contains { ($0.price ?? 0) > 0 } ? expense.amount : nil
     }
 
     /// Whether this expense has enough items to be worth a sheet.

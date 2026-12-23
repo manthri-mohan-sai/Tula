@@ -74,23 +74,13 @@ struct AddExpenseView: View {
     /// Holds `PrivateAIGuard` while a private / vault form is on screen.
     @State private var aiGuardHeld = false
 
-    /// Drives the items-breakdown sheet that opens when the user taps
-    /// the "View items" chip below the Item field. Sheet is read-only —
-    /// the user edits the underlying string in the form's existing
-    /// TextField, then re-opens the sheet to verify the new breakdown.
-    /// Keeps editing simple while still surfacing structure on demand.
-    @State private var showingItemsSheet = false
-
-    /// Parse the current note string into structured items + total for
-    /// the "View items" chip and the breakdown sheet. Returns nil when
-    /// the note isn't in the structured format we emit. Computed live
-    /// so editing the note in the TextField updates the chip in
-    /// real-time (chip appears/disappears as the user types items into
-    /// the format, or hides when they type freeform text).
-    private var parsedItemsForCurrentNote: (items: [ExpenseItem], total: Double?)? {
-        let parsed = ExpenseItemParser.parse(note.isEmpty ? nil : note)
-        return parsed.items.isEmpty ? nil : parsed
-    }
+    /// The expense's items, apart from the note as on Android: edited in
+    /// `ItemsEditorSheet`, written to `Expense.items` on Save.
+    @State private var items: [EditableItem] = []
+    /// Items as loaded, so an edit that leaves them alone doesn't rewrite
+    /// them (new ids would resync every item).
+    @State private var originalItems: [EditableItem] = []
+    @State private var showingItemsEditor = false
 
     /// Tracks which predictive chip (if any) is currently animating its
     /// "I notice this matches your history" pulse.
@@ -211,16 +201,17 @@ struct AddExpenseView: View {
             _selectedCategory = State(initialValue: e.category)
             _selectedAccount = State(initialValue: e.account)
             _merchant = State(initialValue: e.merchant ?? "")
-            // Show captured items in the Item field. Voice/quick-log/Siri store
-            // them in the `items` relationship (note is nil); surface them here
-            // as a comma list so editing an entry shows what was logged.
-            if let note = e.note, !note.isEmpty {
-                _note = State(initialValue: note)
-            } else if !e.items.isEmpty {
-                _note = State(initialValue: e.items.map { $0.name.capitalized }.joined(separator: ", "))
-            } else {
+            let loaded = e.orderedItems.map { EditableItem(name: $0.name, price: $0.price) }
+            if loaded.isEmpty, let legacy = ExpenseItemParser.legacyItems(e.note) {
+                // A receipt from before items had their own field kept them in
+                // the note as "Dosa ₹80 · Idli ₹40 (Total ₹120)": move them over.
+                _items = State(initialValue: legacy.map { EditableItem(name: $0.name, price: $0.price) })
                 _note = State(initialValue: "")
+            } else {
+                _items = State(initialValue: loaded)
+                _note = State(initialValue: e.note ?? "")
             }
+            _originalItems = State(initialValue: loaded)
             _date = State(initialValue: e.date)
             _tax = State(initialValue: e.tax ?? 0)
             _discount = State(initialValue: e.discount ?? 0)
@@ -513,23 +504,10 @@ struct AddExpenseView: View {
             } message: {
                 Text(scanErrorMessage ?? "The receipt could not be processed. You can enter the details manually.")
             }
-            .sheet(isPresented: $showingItemsSheet) {
-                // Pass plain values to the sheet — no synthetic Expense
-                // construction. Avoids SwiftData @Model deadlocks that
-                // can hang the main thread when constructing a transient
-                // model under active @Query observation.
-                let parsed = parsedItemsForCurrentNote ?? ([], nil)
-                ExpenseItemsSheet(
-                    merchantName: merchant.isEmpty ? nil : merchant,
-                    amount: amount,
-                    date: date,
-                    categoryName: selectedCategory?.name,
-                    receiptImageData: currentReceiptImageData,
-                    items: parsed.items,
-                    total: parsed.total
-                )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            .sheet(isPresented: $showingItemsEditor) {
+                ItemsEditorSheet(initial: items, amount: amount) { items = $0 }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
         }
         // Receipt full-screen viewer — attached at NavigationStack level so
@@ -541,17 +519,6 @@ struct AddExpenseView: View {
             }
         }
         .onDisappear(perform: finishPendingDelete)
-    }
-
-    /// Best-available receipt image data for the items sheet. Pulls from
-    /// the existing expense's stored data when editing (zero cost), or
-    /// nil when creating new — we deliberately DON'T encode the in-memory
-    /// `receiptImage` to JPEG here because the sheet open should be
-    /// instant. The freshly-picked photo isn't visible in the sheet
-    /// thumbnail until the user saves and re-opens the expense; small
-    /// trade-off for a non-blocking sheet open.
-    private var currentReceiptImageData: Data? {
-        existingExpense?.receiptImageData
     }
 
     // MARK: - Predictive Suggestions
@@ -1439,7 +1406,7 @@ struct AddExpenseView: View {
                         .focused($merchantFocused)
                 }
                 Divider().padding(.leading, 48)
-                detailRow(label: "Item", icon: "text.alignleft") {
+                detailRow(label: "Note", icon: "text.alignleft") {
                     TextField("What did you spend on?", text: $note)
                         .limitText($note, to: TextLimits.note)
                         .textInputAutocapitalization(.words)
@@ -1454,27 +1421,18 @@ struct AddExpenseView: View {
                         .padding(.horizontal, Spacing.lg)
                         .padding(.bottom, Spacing.xs)
                 }
-                // Items-breakdown link — appears as a quiet trailing-
-                // aligned text link only when the note text parses to
-                // ≥2 structured items. Sits just under the Item row
-                // (no divider between them; it visually belongs to
-                // that field). Hyperlink-style affordance — brand-amber
-                // text, no chevron, no icon — keeps it lightweight.
-                if let parsedItems = parsedItemsForCurrentNote, parsedItems.items.count >= 2 {
-                    HStack {
-                        Spacer()
-                        Button {
-                            showingItemsSheet = true
-                        } label: {
-                            Text("View all \(parsedItems.items.count) items")
-                                .font(.tula(.footnote, weight: .medium))
-                                .foregroundStyle(Color.tulaBrandFallback)
-                        }
-                        .buttonStyle(.plain)
+                Divider().padding(.leading, 48)
+                Button { showingItemsEditor = true } label: {
+                    detailRow(label: "Items", icon: "list.bullet") {
+                        Text(items.isEmpty ? "Add items" : items.map(\.trimmedName).joined(separator: ", "))
+                            .lineLimit(1)
+                            .foregroundStyle(items.isEmpty ? Color.tulaBrandFallback : Color.primary)
                     }
-                    .padding(.horizontal, Spacing.lg)
-                    .padding(.bottom, Spacing.xs)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(items.isEmpty ? "Add items" : "Items, \(items.count): \(items.map(\.trimmedName).joined(separator: ", "))")
+                .accessibilityHint("Opens the items editor")
                 if tax > 0 || discount > 0 {
                     Divider().padding(.leading, 48)
                     taxDiscountRows
@@ -2130,7 +2088,6 @@ struct AddExpenseView: View {
         scanErrorMessage = nil
         let beforeAmount = amount
         let beforeMerchant = merchant
-        let beforeNote = note
         let beforeDate = date
 
         let categoryEntries = activeCategories.map {
@@ -2341,17 +2298,19 @@ struct AddExpenseView: View {
                     }
                 }
 
-                let itemsForNote: String?
+                // Receipt lines go to Items, not the note. Only while the user
+                // hasn't entered items of their own.
+                let receiptItems: [EditableItem]
                 if let smart = smartResult, !smart.items.isEmpty {
-                    itemsForNote = formatSmartItems(smart.items, total: amount)
-                } else if !directMode {
-                    itemsForNote = fillRegex?.formattedNote(currencyCode: currencyCode)
+                    receiptItems = smart.items.map { EditableItem(receiptName: $0.name, price: $0.price, quantity: $0.quantity) }
+                } else if !directMode, let lines = fillRegex?.items, !lines.isEmpty {
+                    receiptItems = lines.map { EditableItem(name: $0.name, price: $0.price) }
                 } else {
-                    itemsForNote = nil
+                    receiptItems = []
                 }
-                if let formatted = itemsForNote, note == beforeNote, note.isEmpty {
+                if !receiptItems.isEmpty, items.isEmpty {
                     withAnimation(.snappy(duration: 0.25)) {
-                        note = formatted
+                        items = receiptItems
                     }
                 }
 
@@ -2554,28 +2513,9 @@ struct AddExpenseView: View {
         return dateOnly
     }
 
-    /// Render FM-extracted items as a note string. Same format as the
-    /// regex pipeline produces for consistency.
-    /// Format FM-extracted items into a single note string. For short
-    /// lists, show all items inline. For LONG lists (DMart with 30+
-    /// items, hospital bills with many line items), truncate to the
-    /// first few + "and N more" suffix — full items dump becomes
-    /// unreadable past about 5 items in a note field.
-    ///
-    /// The Expense's note is meant to be a SUMMARY, not a full inventory.
-    /// Users who want to see every line can review the original receipt
-    /// photo (which we save attached to the expense).
-    private func formatSmartItems(_ items: [ReceiptLineItem], total: Double) -> String {
-        let parts = items.map { item -> String in
-            let qty = item.quantity > 1 ? "×\(item.quantity) " : ""
-            return "\(item.name) \(qty)\(Currency.format(item.price, code: currencyCode))"
-        }
-        let body = parts.joined(separator: " · ")
-
-        if total > 0 {
-            return "\(body) (Total \(Currency.format(total, code: currencyCode)))"
-        }
-        return body
+    /// The editor's rows as line items, in their order.
+    private func savedItems() -> [LineItem] {
+        LineItem.sequence(items.filter { !$0.trimmedName.isEmpty }.map { ($0.trimmedName, $0.price) })
     }
 
     // MARK: - Delete (edit mode only)
@@ -2794,16 +2734,9 @@ struct AddExpenseView: View {
             existingExpense.date = date
             existingExpense.merchant = merchant.isEmpty ? nil : merchant
             existingExpense.note = note.isEmpty ? nil : note
-            // Keep the structured item list in sync when editing a parsed entry
-            // (one that already had items). The Item field was prefilled with a
-            // comma list; re-derive the relationship from it so the saved
-            // expense matches what the user just edited.
-            if !existingExpense.items.isEmpty {
-                let names = note
-                    .split(separator: ",")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-                existingExpense.items = names.map { LineItem(name: $0) }
+            if items != originalItems {
+                for old in existingExpense.items { context.delete(old) }
+                existingExpense.items = savedItems()
             }
             existingExpense.category = selectedCategory
             existingExpense.account = account
@@ -2833,6 +2766,7 @@ struct AddExpenseView: View {
             expense.discount = discount > 0 ? discount : nil
             expense.receiptImageData = receiptData
             context.insert(expense)
+            expense.items = savedItems()
             recordReceiptFingerprint(for: expense)
             UserLearningEngine.learn(
                 merchant: expense.merchant,

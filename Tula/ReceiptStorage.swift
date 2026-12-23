@@ -114,8 +114,7 @@ enum ReceiptStorage {
         let amount: Double?
         let merchant: String?
         /// Structured item list extracted from the receipt body. Each
-        /// entry is `(item name, price)`. Used to build a human-readable
-        /// note like "Masala Dosa ₹80, Idli ₹40, Tax ₹20 → Total ₹140".
+        /// entry is `(item name, price)`, saved as the expense's items.
         /// Empty when no line items could be extracted.
         let items: [(name: String, price: Double)]
         /// Transaction date if present on the receipt. Nil when no date
@@ -230,35 +229,6 @@ enum ReceiptStorage {
                 }
                 return "Some details look uncertain. Please review before saving."
             }
-        }
-
-        /// Render a structured note from the items + amount. Returns nil
-        /// when there's nothing meaningful to render (no items). Format:
-        /// "Masala Dosa ₹80 · Idli ₹40 · Sambar ₹20 (Total ₹140)"
-        /// The total in parentheses serves as a quick sanity-check vs
-        /// the extracted amount field — if they disagree, the user can
-        /// see which to trust.
-        func formattedNote(currencyCode: String) -> String? {
-            guard !items.isEmpty else { return nil }
-            // Long lists get truncated to keep the note readable.
-            // Matches the formatter logic in AddExpenseView and
-            // ShareSession — single source of truth would be nicer
-            // but keeping each formatter self-contained avoids
-            // import gymnastics in the share extension.
-            let maxInline = 5
-            let parts = items.map { "\($0.name) \(Currency.plainFormat($0.price, code: currencyCode))" }
-            let itemStr: String
-            if parts.count > maxInline {
-                let visible = parts.prefix(maxInline).joined(separator: " · ")
-                let remaining = parts.count - maxInline
-                itemStr = "\(visible) · and \(remaining) more item\(remaining == 1 ? "" : "s")"
-            } else {
-                itemStr = parts.joined(separator: " · ")
-            }
-            if let total = amount {
-                return "\(itemStr) (Total \(Currency.plainFormat(total, code: currencyCode)))"
-            }
-            return itemStr
         }
     }
 

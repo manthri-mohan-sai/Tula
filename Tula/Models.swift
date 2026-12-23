@@ -311,6 +311,25 @@ final class LineItem {
     }
 }
 
+extension LineItem {
+    /// Items for one expense, `createdAt` a millisecond apart so `Expense.orderedItems`
+    /// keeps the order they were entered in.
+    static func sequence(_ entries: [(name: String, price: Double?)], from start: Date = .now) -> [LineItem] {
+        entries.enumerated().map { index, entry in
+            let item = LineItem(name: entry.name, price: entry.price)
+            item.createdAt = start.addingTimeInterval(Double(index) / 1000)
+            return item
+        }
+    }
+}
+
+extension Expense {
+    /// Items in entry order. SwiftData doesn't keep a to-many relationship's order.
+    var orderedItems: [LineItem] {
+        items.sorted { ($0.createdAt, $0.name) < ($1.createdAt, $1.name) }
+    }
+}
+
 enum ExpenseSource: String, Codable {
     case manual       // Typed into the form
     case nlp          // Parsed from natural language (rule-based parser)

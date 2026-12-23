@@ -1,16 +1,8 @@
 import SwiftUI
 
-/// Plain Swift struct (not @Model) representing a single line item
-/// parsed from an expense's note string. Used purely for display in
-/// the items sheet — items live in the note field as formatted text
-/// for now, and we parse them back into structure when the user wants
-/// to see the breakdown.
-///
-/// **Why not @Model**: items are currently display-only. No editing,
-/// no filtering, no cross-expense queries. Storing them as text in
-/// the note avoids a schema migration on existing data — and the
-/// receipt photo (still attached on the Expense) remains the
-/// source-of-truth for the full breakdown anyway.
+/// A line item as plain values, for display in `ExpenseItemsSheet`. Comes from
+/// `Expense.items`, or, for receipts saved before items had their own field,
+/// from the note parsed by `ExpenseItemParser`.
 struct ExpenseItem: Identifiable, Equatable {
     let id = UUID()
     let name: String
@@ -19,10 +11,10 @@ struct ExpenseItem: Identifiable, Equatable {
 
 /// Parses items out of an Expense's note string. Returns the parsed
 /// items + the trailing total (when present), or empty/nil when the
-/// note doesn't match the structured format we emit.
+/// note doesn't match the structured format older versions wrote.
 ///
-/// **Format we emit** (from `formatSmartItems` in AddExpenseView,
-/// `formattedNote` in ReceiptStorage, and the share extension):
+/// Receipt items now save to `Expense.items`; this reads notes saved before
+/// that, in the format the form, ReceiptStorage and the share extension wrote:
 ///
 ///     "Item Name ₹PRICE · Item Name ₹PRICE · ... (Total ₹TOTAL)"
 ///
@@ -70,15 +62,38 @@ enum ExpenseItemParser {
         for chunk in chunks {
             // Skip the "and N more items" suffix — it's a count line,
             // not a real item.
-            let lower = chunk.lowercased()
-            if lower.hasPrefix("and "), lower.hasSuffix("items") || lower.hasSuffix("item") || lower.contains("more") {
-                continue
-            }
+            if isCountLine(chunk) { continue }
             guard let parsed = parseChunk(chunk) else { continue }
             items.append(parsed)
         }
 
         return (items, parsedTotal)
+    }
+
+    /// Items from a note in the old receipt format, to move into the items list.
+    /// Nil unless the whole note is in that format (every chunk an item or the
+    /// "and N more" line, plus a "(Total …)" suffix or at least two items), so a
+    /// freehand note like "Lunch 200" is never taken apart.
+    static func legacyItems(_ note: String?) -> [ExpenseItem]? {
+        guard let note, !note.isEmpty else { return nil }
+        let (items, total) = parse(note)
+        var working = note
+        if let range = working.range(of: #"\(Total\s+[^)]+\)"#, options: [.regularExpression, .backwards]) {
+            working.removeSubrange(range)
+        }
+        let chunks = working
+            .components(separatedBy: CharacterSet(charactersIn: "·|"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let countLines = chunks.filter(isCountLine).count
+        guard !items.isEmpty, items.count + countLines == chunks.count, total != nil || items.count >= 2 else { return nil }
+        return items
+    }
+
+    /// The "and N more items" line the formatters add to long lists.
+    private static func isCountLine(_ chunk: String) -> Bool {
+        let lower = chunk.lowercased()
+        return lower.hasPrefix("and ") && (lower.hasSuffix("items") || lower.hasSuffix("item") || lower.contains("more"))
     }
 
     /// Parse a single chunk like "Masala Dosa ₹80" into an item.
@@ -133,8 +148,7 @@ enum ExpenseItemParser {
 // MARK: - Items Sheet
 
 /// Bottom-sheet UI for browsing the items in an expense. Shown when
-/// the user taps the "items" chip on an expense row, or the "View
-/// items" link in AddExpenseView.
+/// the user taps the "items" chip on an expense row.
 ///
 /// **Why a sheet, not a navigation push**: items are SECONDARY context.
 /// The user came to look at expenses; the items breakdown is an aside.
