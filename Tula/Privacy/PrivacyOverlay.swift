@@ -39,7 +39,11 @@ final class PrivacyOverlayWindow {
     func sync() {
         let session = PrivacySession.shared
         let lockWanted = session.isLocked && isReadyForLockScreen
-        let wanted = lockWanted || session.challenge != nil || session.isCovered
+        // Until the launch splash is done it is the cover: the Face ID sheet
+        // bounces the scene through inactive, and a second cover would flash
+        // the static mark over the held animation.
+        let coverWanted = session.isCovered && isReadyForLockScreen
+        let wanted = lockWanted || session.challenge != nil || coverWanted
         if wanted { show() } else { hide() }
     }
 
@@ -74,7 +78,7 @@ private struct PrivacyOverlayRoot: View {
 
     var body: some View {
         Group {
-            if session.isLocked {
+            if session.isLocked && !session.lockUndecided {
                 PrivacyLockScreen()
             } else if let challenge = session.challenge {
                 PINChallengeView(reason: challenge.reason)
@@ -83,6 +87,11 @@ private struct PrivacyOverlayRoot: View {
             }
         }
         .tint(Color.tulaBrandFallback)
+        // The lock screen isn't mounted while undecided, so the cover takes
+        // over its job of resuming as soon as UIKit reports active.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if session.lockUndecided { session.resumeFromBackground() }
+        }
     }
 }
 

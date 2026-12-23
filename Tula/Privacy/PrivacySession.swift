@@ -25,6 +25,10 @@ final class PrivacySession {
     private(set) var isLocked = false
     /// App-switcher cover (scene inactive / background) without a lock.
     private(set) var isCovered = false
+    /// Tula left the screen unlocked with an auto-lock delay set, so coming
+    /// back may not need an unlock. Until `resumeFromBackground` decides, the
+    /// overlay shows the cover instead of the lock screen.
+    private(set) var lockUndecided = false
     /// An unlock happened since the last lock. Vault, reveal, export and
     /// settings changes don't ask again while this holds.
     private(set) var sessionUnlocked = false
@@ -37,6 +41,7 @@ final class PrivacySession {
     private(set) var scope: PrivacyScope = PrivacyScopeStore.load()
 
     @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored private var lastPhase: ScenePhaseKind = .active
     @ObservationIgnored private var hasUnlockedThisProcess = false
     @ObservationIgnored private var challengeContinuation: CheckedContinuation<Bool, Never>?
     @ObservationIgnored let pinStore = PINStore.shared
@@ -63,9 +68,12 @@ final class PrivacySession {
     }
 
     func scenePhaseChanged(to phase: ScenePhaseKind) {
+        let previous = lastPhase
+        lastPhase = phase
         switch phase {
         case .inactive:
-            if !isLocked && needsAppSwitcherCover { isCovered = true }
+            // Inactive on the way back from the background isn't the app switcher.
+            if previous == .active && !isLocked && needsAppSwitcherCover { isCovered = true }
         case .background:
             backgroundedAt = .now
             if challenge != nil { cancelChallenge() }
@@ -74,6 +82,9 @@ final class PrivacySession {
             privateRevealed = false
             vaultVisible = false
             if lockMode.isOn {
+                if !isLocked {
+                    lockUndecided = hasUnlockedThisProcess && PrivacySettings.autoLockSeconds > 0
+                }
                 isLocked = true
                 isCovered = false
             } else {
@@ -95,13 +106,14 @@ final class PrivacySession {
     /// doesn't matter.
     func resumeFromBackground(now: Date = .now) {
         isCovered = false
-        if Self.resumesUnlocked(isLocked: isLocked, lockOn: lockMode.isOn, backgroundedAt: backgroundedAt,
+        if lockUndecided && Self.resumesUnlocked(isLocked: isLocked, lockOn: lockMode.isOn, backgroundedAt: backgroundedAt,
                                 unlockedThisProcess: hasUnlockedThisProcess,
                                 autoLockSeconds: PrivacySettings.autoLockSeconds, now: now) {
             isLocked = false
         } else if isLocked {
             endSession()
         }
+        lockUndecided = false
         backgroundedAt = nil
         PrivacyOverlayWindow.shared.sync()
     }
@@ -141,6 +153,7 @@ final class PrivacySession {
     func lockNow() {
         guard lockMode.isOn else { endSession(); return }
         isLocked = true
+        lockUndecided = false
         endSession()
         PrivacyOverlayWindow.shared.sync()
     }
@@ -201,6 +214,7 @@ final class PrivacySession {
         hasUnlockedThisProcess = true
         sessionUnlocked = true
         isLocked = false
+        lockUndecided = false
         if challenge != nil {
             challenge = nil
             challengeContinuation?.resume(returning: true)
