@@ -323,6 +323,25 @@ extension LineItem {
     }
 }
 
+extension Account {
+    /// The account that already holds this card: same last 4 digits and the
+    /// same kind (credit card, or bank for a debit card), archived ones
+    /// included, so one card can't become two accounts. `excluding` is the
+    /// account being edited.
+    static func holdingCard(last4: String?, kind: AccountKind, in accounts: [Account], excluding id: UUID? = nil) -> Account? {
+        guard kind == .bank || kind == .creditCard,
+              let digits = last4?.trimmingCharacters(in: .whitespaces), digits.count == 4 else { return nil }
+        return accounts.first { $0.id != id && $0.kind == kind && $0.last4Digits == digits }
+    }
+
+    /// How to name this account when saying a card is already added. A vault
+    /// account is never named, since the vault may be locked.
+    var cardLabel: String {
+        let digits = last4Digits ?? ""
+        return isVault ? "A card ending \(digits)" : "\(name) •• \(digits)"
+    }
+}
+
 extension Expense {
     /// Items in entry order. SwiftData doesn't keep a to-many relationship's order.
     var orderedItems: [LineItem] {

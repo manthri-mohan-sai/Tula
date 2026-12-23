@@ -9,6 +9,8 @@ struct MoneyStep: View {
     @Environment(\.modelContext) private var context
     @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var accounts: [Account]
     @State private var showingScanner = false
+    /// Said under the scan row when a scanned card was already added.
+    @State private var scanNotice: String?
 
     private struct Option: Identifiable {
         let kind: AccountKind
@@ -36,6 +38,13 @@ struct MoneyStep: View {
                 ForEach(options) { tile($0) }
             }
             scanRow
+            if let scanNotice {
+                Label(scanNotice, systemImage: "exclamationmark.circle")
+                    .font(OB.sans(13, relativeTo: .footnote))
+                    .foregroundStyle(OB.accent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+            }
             HStack {
                 Spacer()
                 currencyPill
@@ -149,6 +158,14 @@ struct MoneyStep: View {
     /// A scanned card becomes its own account, named after the bank.
     private func addScanned(_ reading: CardReading) {
         let kind: AccountKind = reading.isCredit == false ? .bank : .creditCard
+        if let holder = Account.holdingCard(last4: reading.last4, kind: kind, in: accounts) {
+            Haptics.warning()
+            let notice = "\(holder.cardLabel) is already added."
+            withAnimation { scanNotice = notice }
+            AccessibilityNotification.Announcement(notice).post()
+            return
+        }
+        withAnimation { scanNotice = nil }
         guard let name = reading.suggestedName(isCreditAccount: kind == .creditCard) ?? (reading.last4.map { "Card •• \($0)" }) else { return }
         let account = insert(name: String(name.prefix(TextLimits.name)), kind: kind,
                              icon: kind == .creditCard ? "creditcard" : "building.columns",

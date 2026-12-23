@@ -312,6 +312,8 @@ struct AccountFormView: View {
 
     @State private var showingDeleteConfirm = false
     @State private var showingCardScanner = false
+    /// An account that already holds the scanned or typed card: Save is refused with an alert.
+    @State private var cardAlreadyAdded: Account?
     /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
     /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
     /// crashes.
@@ -346,6 +348,11 @@ struct AccountFormView: View {
     }
 
     private var isEditing: Bool { existingAccount != nil }
+
+    /// The account that already holds the digits typed here, if any.
+    private var typedCardHolder: Account? {
+        Account.holdingCard(last4: last4Digits, kind: kind, in: planCountedAccounts, excluding: existingAccount?.id)
+    }
 
     private var canSave: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty
@@ -420,8 +427,14 @@ struct AccountFormView: View {
                         Text("Last 4 Digits")
                             .font(.tula(.subheadline, weight: .medium))
                     } footer: {
-                        Text("Optional. Helps auto-match this account when scanning receipts.")
-                            .font(.tula(.footnote))
+                        if let holder = typedCardHolder {
+                            Text("\(holder.cardLabel) is already in Tula\(holder.isArchived ? " (archived)" : "").")
+                                .font(.tula(.footnote))
+                                .foregroundStyle(.red)
+                        } else {
+                            Text("Optional. Helps auto-match this account when scanning receipts.")
+                                .font(.tula(.footnote))
+                        }
                     }
                 }
 
@@ -527,6 +540,19 @@ struct AccountFormView: View {
             }
             .fullScreenCover(isPresented: $showingCardScanner) {
                 CardScannerView(onFinish: applyScan)
+            }
+            .alert("Already in Tula", isPresented: Binding(
+                get: { cardAlreadyAdded != nil },
+                set: { if !$0 { cardAlreadyAdded = nil } }
+            ), presenting: cardAlreadyAdded) { holder in
+                if holder.isArchived {
+                    Button("Restore") { restore(holder) }
+                }
+                Button("OK", role: .cancel) { }
+            } message: { holder in
+                Text(holder.isArchived
+                     ? "\(holder.cardLabel) is archived. Restore it instead of adding the card again."
+                     : "\(holder.cardLabel) is already added. Each card can be added once.")
             }
             .navigationTitle(isEditing ? "Edit Account" : "New Account")
             .navigationBarTitleDisplayMode(.inline)
@@ -682,6 +708,13 @@ struct AccountFormView: View {
     /// Fills what the card showed. The name is only filled when empty, and
     /// type and colour only for a new account.
     private func applyScan(_ reading: CardReading) {
+        let scannedKind: AccountKind = !isEditing && reading.isCredit != nil ? (reading.isCredit == true ? .creditCard : .bank) : kind
+        if let holder = Account.holdingCard(last4: reading.last4, kind: scannedKind, in: planCountedAccounts, excluding: existingAccount?.id) {
+            // Fill nothing: the form would only make a second account for this card.
+            Haptics.warning()
+            cardAlreadyAdded = holder
+            return
+        }
         if let last4 = reading.last4 { last4Digits = last4 }
         if !isEditing, let isCredit = reading.isCredit { kind = isCredit ? .creditCard : .bank }
         if name.trimmingCharacters(in: .whitespaces).isEmpty,
@@ -691,7 +724,19 @@ struct AccountFormView: View {
         if !isEditing, let hex = reading.issuer?.colorHex { colorHex = hex }
     }
 
+    private func restore(_ account: Account) {
+        account.isArchived = false
+        context.safeSave()
+        Haptics.success()
+        dismiss()
+    }
+
     private func save() {
+        if let holder = typedCardHolder {
+            Haptics.warning()
+            cardAlreadyAdded = holder
+            return
+        }
         let trimmedDigits = last4Digits.trimmingCharacters(in: .whitespaces)
         let finalLast4: String? = trimmedDigits.isEmpty ? nil : trimmedDigits
         if let existingAccount {
