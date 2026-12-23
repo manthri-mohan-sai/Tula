@@ -199,6 +199,15 @@ private struct CategoryListRow: View {
     }
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if category.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: 12) {
             ZStack {
                 Circle()

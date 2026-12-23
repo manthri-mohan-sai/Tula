@@ -6,7 +6,7 @@ struct TransferFormView: View {
     @Environment(\.dismiss) private var dismiss
     @PrimaryCurrency private var currencyCode
 
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var allAccounts: [Account]
 
     let presetKind: TransferKind?
     let presetFromAccount: Account?

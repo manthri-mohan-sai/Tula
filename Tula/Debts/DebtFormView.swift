@@ -26,7 +26,7 @@ struct DebtFormView: View {
     @Environment(\.modelContext) private var context
     @PrimaryCurrency private var currencyCode
 
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var allAccounts: [Account]
     @Query(sort: \Debt.createdAt) private var allDebts: [Debt]
 
     @State private var direction: DebtDirection = .lent

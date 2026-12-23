@@ -127,6 +127,15 @@ struct ExpenseRow: View {
     @State private var showingItemsSheet: Bool = false
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if expense.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         if isInvalidated {
             EmptyView()
         } else {

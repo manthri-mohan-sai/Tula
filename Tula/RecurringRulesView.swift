@@ -572,6 +572,15 @@ private struct RuleRow: View {
     }
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if rule.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: Spacing.md) {
             ZStack {
                 Circle()
@@ -646,7 +655,7 @@ struct RecurringRuleFormView: View {
     @PrimaryCurrency private var currencyCode
 
     @Query(sort: \Category.sortOrder) private var allCategories: [Category]
-    @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var allAccounts: [Account]
 
     /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
     /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which

@@ -16,7 +16,7 @@ struct AddExpenseView: View {
     @PrimaryCurrency private var currencyCode
 
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
-    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @Query private var allMerchantRules: [MerchantRule]
     private let privacy = PrivacySession.shared
 

@@ -27,7 +27,7 @@ struct StatsView: View {
     /// Every expense, private ones included: totals, charts and heat-maps
     /// are aggregates, so private spend counts there. Anything itemised
     /// (categories, merchants, day details) uses `rangeVisibleExpenses`.
-    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @Query(sort: \Category.sortOrder) private var allCategories: [Category]
     private let privacy = PrivacySession.shared
     private let index = SpendingIndex.shared

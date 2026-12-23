@@ -6,7 +6,7 @@ import SwiftData
 struct AccountsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @PrimaryCurrency private var currencyCode
     /// Vault accounts are managed inside the vault.
     private var allAccounts: [Account] { PrivacySession.shared.visibleAccounts(queriedAccounts) }
@@ -175,6 +175,15 @@ private struct AccountListRow: View {
     private var balanceLabel: String { account.displayLabel }
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if account.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: Spacing.md) {
             ZStack {
                 Circle()
@@ -213,6 +222,15 @@ private struct ArchivedAccountRow: View {
     let onRestore: () -> Void
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if account.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: Spacing.md) {
             ZStack {
                 Circle()

@@ -21,7 +21,7 @@ struct OnboardingView: View {
     /// The choice made on the alerts step. Bank alerts on iPhone run through a Shortcuts automation the user adds.
     @AppStorage("bankAlertsWanted") private var bankAlertsOn: Bool = true
 
-    @Query(sort: \Account.sortOrder) private var accounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var accounts: [Account]
 
     @State private var scene = 0
     @State private var step: Step = .money

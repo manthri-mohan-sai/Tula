@@ -16,19 +16,36 @@ extension Color {
     /// Transforms a vibrant brand color into a sophisticated card-surface
     /// tone. Caps brightness ≤ 0.50 and saturation ≤ 0.75 so any input —
     /// even a neon primary — emerges as a deep, refined hue rather than a
-    /// cartoony Material-design swatch.
+    /// cartoony Material-design swatch. Greys and yellows at that brightness
+    /// are still too light for white text, so they step darker until it clears
+    /// WCAG AA. Android's `cardified` is the same, so cards match across platforms.
     func cardified() -> Color {
         let ui = UIColor(self)
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        // Cap brightness around 0.50 — deep but not pitch black.
-        // Cap saturation around 0.75 — rich but never neon.
-        return Color(
-            hue: Double(h),
-            saturation: min(Double(s), 0.75),
-            brightness: min(Double(b), 0.50),
-            opacity: Double(a)
-        )
+        var tone = UIColor(hue: h, saturation: min(s, 0.75), brightness: min(b, 0.50), alpha: a)
+        for _ in 0..<10 where Self.contrastWithWhite(tone) < 4.5 {
+            tone = Self.darkened(tone, by: 0.08)
+        }
+        return Color(uiColor: tone)
+    }
+
+    /// WCAG contrast ratio of white text on `color`.
+    private static func contrastWithWhite(_ color: UIColor) -> Double {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func linear(_ c: CGFloat) -> Double {
+            let v = Double(c)
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        return 1.05 / (luminance + 0.05)
+    }
+
+    private static func darkened(_ color: UIColor, by amount: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return UIColor(red: r * (1 - amount), green: g * (1 - amount), blue: b * (1 - amount), alpha: a)
     }
 }
 

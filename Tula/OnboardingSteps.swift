@@ -7,7 +7,7 @@ struct MoneyStep: View {
     @Binding var currencyCode: String
     let onContinue: () -> Void
     @Environment(\.modelContext) private var context
-    @Query(sort: \Account.sortOrder) private var accounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var accounts: [Account]
     @State private var showingScanner = false
 
     private struct Option: Identifiable {
@@ -173,7 +173,7 @@ struct FirstSpendStep: View {
     let onSaved: (String) -> Void
     let onSkip: () -> Void
     @Environment(\.modelContext) private var context
-    @Query(sort: \Account.sortOrder) private var accounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var accounts: [Account]
     @Query private var categories: [Category]
     @Query private var merchantRules: [MerchantRule]
     @State private var text = ""

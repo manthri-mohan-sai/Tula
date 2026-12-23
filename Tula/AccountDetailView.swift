@@ -656,6 +656,15 @@ struct TransferRow: View {
     }
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if transfer.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: Spacing.md) {
             ZStack {
                 Circle()
@@ -711,6 +720,15 @@ struct AdjustmentRow: View {
     private var deltaColor: Color { adjustment.delta >= 0 ? .green : .orange }
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if adjustment.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: Spacing.md) {
             ZStack {
                 Circle()

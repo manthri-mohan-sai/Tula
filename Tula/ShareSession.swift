@@ -791,7 +791,7 @@ final class ShareSession: ObservableObject {
         // doesn't have a UI to pick these, so we use heuristics:
         // - Account: first account by sortOrder (the user's primary)
         // - Category: try to match the FM-suggested name, else "Other"
-        let accountFetch = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)])
+        let accountFetch = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)])
         // The share extension can't unlock: vault accounts and private
         // categories are never offered or used here (adding is fine,
         // showing existing private data is not).
@@ -958,7 +958,7 @@ final class ShareSession: ObservableObject {
             let categories = ((try? context.fetch(catDescriptor)) ?? []).filter { !$0.isPrivate }
             let catNames = categories.map(\.name)
 
-            let accDescriptor = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder)])
+            let accDescriptor = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)])
             let accounts = (try? context.fetch(accDescriptor))?.filter { !$0.isArchived && !$0.isVault } ?? []
             let accEntries = accounts.map { (name: $0.name, id: $0.id) }
 

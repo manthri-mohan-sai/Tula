@@ -13,7 +13,7 @@ struct AllExpensesView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \Expense.date, order: .reverse) private var queriedExpenses: [Expense]
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
-    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     private let privacy = PrivacySession.shared
 
     /// Search and filters only ever see what may be itemised.

@@ -16,7 +16,7 @@ struct VaultView: View {
     @Environment(\.dismiss) private var dismiss
     @PrimaryCurrency private var currencyCode
 
-    @Query(sort: \Account.sortOrder) private var accounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var accounts: [Account]
     @Query(sort: \Expense.date, order: .reverse) private var expenses: [Expense]
     @Query(filter: #Predicate<Budget> { $0.isActive == true }) private var budgets: [Budget]
 

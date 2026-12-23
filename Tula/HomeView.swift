@@ -62,7 +62,7 @@ struct LogConfirmationItem: Identifiable {
 struct HomeView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
-    @Query(sort: \Account.sortOrder) private var queriedAccounts: [Account]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
     @Query private var allMerchantRules: [MerchantRule]
     @Query private var queriedRecurringRules: [RecurringRule]

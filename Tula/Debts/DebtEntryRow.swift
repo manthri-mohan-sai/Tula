@@ -62,6 +62,15 @@ struct DebtEntryRow: View {
     }
 
     var body: some View {
+        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
+        if entry.isGone {
+            EmptyView()
+        } else {
+            liveBody
+        }
+    }
+
+    @ViewBuilder private var liveBody: some View {
         HStack(spacing: Spacing.md) {
             ZStack {
                 Circle()

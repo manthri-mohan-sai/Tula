@@ -144,7 +144,7 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
         let expenseCell = UICollectionView.CellRegistration<UICollectionViewListCell, PersistentIdentifier> { [weak self] cell, _, id in
             guard let self, let expense = self.data.byID[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                LiveExpenseRow(expense: expense)
+                ExpenseRow(expense: expense, showTimeOnly: true)
                     .modelContext(self.modelContext)
             }
             .margins(.vertical, 2)
@@ -391,20 +391,6 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
     private func expense(at path: IndexPath) -> Expense? {
         guard case .expense(let id) = dataSource.itemIdentifier(for: path) else { return nil }
         return data.byID[id]
-    }
-}
-
-/// An `ExpenseRow` that draws nothing once its expense is deleted: the row can redraw from the
-/// model's change before the list removes its cell, and a deleted model mustn't be read.
-private struct LiveExpenseRow: View {
-    let expense: Expense
-
-    var body: some View {
-        if expense.isDeleted || expense.modelContext == nil {
-            Color.clear.frame(height: 1)
-        } else {
-            ExpenseRow(expense: expense, showTimeOnly: true)
-        }
     }
 }
 

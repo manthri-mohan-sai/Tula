@@ -47,3 +47,9 @@ enum ModelDeletion {
         (try? context.fetch(FetchDescriptor<T>())) ?? []
     }
 }
+
+extension PersistentModel {
+    /// Deleted, pending or saved. A view can redraw from its model's deletion before the query
+    /// listing it drops the row, and reading a deleted model's attributes traps.
+    var isGone: Bool { isDeleted || modelContext == nil }
+}
