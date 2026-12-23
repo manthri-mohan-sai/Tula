@@ -9,6 +9,10 @@ struct BudgetFormView: View {
     @Query(sort: \Category.sortOrder) private var categories: [Category]
 
     let existingBudget: Budget?
+    /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
+    /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
+    /// crashes.
+    @State private var deletePending = false
     var categoryAutoTotal: Double = 0
     var lockedScope: Bool = false
     var initialScope: Scope = .category
@@ -77,6 +81,7 @@ struct BudgetFormView: View {
         PlanLimitGate(resource: .budgets, currentCount: planCountedBudgets.count, isCreating: !isEditing) {
             editor
         }
+        .onDisappear(perform: finishPendingDelete)
     }
 
     private var editor: some View {
@@ -359,10 +364,15 @@ struct BudgetFormView: View {
     }
 
     private func deleteBudget() {
-        guard let b = existingBudget else { return }
+        Haptics.warning()
+        deletePending = true
+        dismiss()
+    }
+
+    private func finishPendingDelete() {
+        guard deletePending, let b = existingBudget else { return }
+        deletePending = false
         context.delete(b)
         context.safeSave()
-        Haptics.warning()
-        dismiss()
     }
 }

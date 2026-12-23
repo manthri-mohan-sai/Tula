@@ -294,9 +294,18 @@ struct AccountFormView: View {
 
     @State private var showingDeleteConfirm = false
     @State private var showingCardScanner = false
+    /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
+    /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
+    /// crashes.
+    @State private var deletePending = false
 
-    init(account: Account? = nil) {
+    /// When set, Delete hands the delete to the presenter (it has to leave a screen showing the
+    /// account first); otherwise the form deletes it once dismissed.
+    private let onDelete: (() -> Void)?
+
+    init(account: Account? = nil, onDelete: (() -> Void)? = nil) {
         self.existingAccount = account
+        self.onDelete = onDelete
         if let account {
             _name = State(initialValue: account.name)
             _kind = State(initialValue: account.kind)
@@ -343,6 +352,7 @@ struct AccountFormView: View {
         PlanLimitGate(resource: .accounts, currentCount: activePlanAccounts.count, isCreating: !isEditing) {
             editor
         }
+        .onDisappear(perform: finishPendingDelete)
     }
 
     private var editor: some View {
@@ -707,9 +717,20 @@ struct AccountFormView: View {
     }
 
     private func delete() {
-        guard let existingAccount else { return }
-        context.delete(existingAccount)
-        context.safeSave()
+        // Told now, not on disappear, so the presenter knows by the time its sheet's onDismiss runs.
+        if let onDelete {
+            onDelete()
+        } else {
+            deletePending = true
+        }
         dismiss()
+    }
+
+    private func finishPendingDelete() {
+        guard deletePending, let existingAccount else { return }
+        deletePending = false
+        ModelDeletion.delete(existingAccount, in: context)
+        context.safeSave()
+        WidgetRefresh.refresh(using: context)
     }
 }

@@ -246,6 +246,10 @@ struct CategoryFormView: View {
     @State private var colorHex: String
 
     @State private var showingDeleteConfirm = false
+    /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
+    /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
+    /// crashes.
+    @State private var deletePending = false
 
     init(category: Category? = nil) {
         self.existingCategory = category
@@ -326,6 +330,7 @@ struct CategoryFormView: View {
                 }
             }
         }
+        .onDisappear(perform: finishPendingDelete)
     }
 
     @Query(sort: \Category.sortOrder) private var allCategoriesForColor: [Category]
@@ -542,9 +547,15 @@ struct CategoryFormView: View {
     }
 
     private func delete() {
-        guard let cat = existingCategory else { return }
-        context.delete(cat)
-        context.safeSave()
+        deletePending = true
         dismiss()
+    }
+
+    private func finishPendingDelete() {
+        guard deletePending, let cat = existingCategory else { return }
+        deletePending = false
+        ModelDeletion.delete(cat, in: context)
+        context.safeSave()
+        WidgetRefresh.refresh(using: context)
     }
 }

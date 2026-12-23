@@ -48,6 +48,10 @@ struct AddExpenseView: View {
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
 
     let existingExpense: Expense?
+    /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
+    /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
+    /// crashes.
+    @State private var deletePending = false
     let openCameraOnAppear: Bool
 
     @State private var amount: Double
@@ -536,6 +540,7 @@ struct AddExpenseView: View {
                 receiptFullScreenView(image: image)
             }
         }
+        .onDisappear(perform: finishPendingDelete)
     }
 
     /// Best-available receipt image data for the items sheet. Pulls from
@@ -2949,15 +2954,20 @@ struct AddExpenseView: View {
     }
 
     private func delete() {
-        guard let existingExpense else { return }
+        Haptics.success()
+        deletePending = true
+        dismiss()
+    }
+
+    private func finishPendingDelete() {
+        guard deletePending, let existingExpense else { return }
+        deletePending = false
         withAnimation {
             context.delete(existingExpense)
             context.safeSave()
         }
         WidgetRefresh.refresh(using: context)
         NotificationManager.refreshDailyReminder(using: context)
-        Haptics.success()
-        dismiss()
     }
 }
 

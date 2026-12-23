@@ -356,9 +356,8 @@ struct RecurringRulesView: View {
     }
 
     private func deleteRule(_ rule: RecurringRule) {
-        NotificationManager.cancelConfirmations(for: rule.id)
         withAnimation(AppAnimation.snappy) {
-            context.delete(rule)
+            ModelDeletion.delete(rule, in: context)
             context.safeSave()
             WidgetRefresh.refresh(using: context)
         }
@@ -649,6 +648,11 @@ struct RecurringRuleFormView: View {
     @Query(sort: \Category.sortOrder) private var allCategories: [Category]
     @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
 
+    /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
+    /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
+    /// crashes.
+    @State private var deletePending = false
+
     let existingRule: RecurringRule?
 
     // MARK: State
@@ -817,6 +821,7 @@ struct RecurringRuleFormView: View {
         PlanLimitGate(resource: .recurring, currentCount: planCountedRules.count, isCreating: !isEditing) {
             editor
         }
+        .onDisappear(perform: finishPendingDelete)
     }
 
     private var editor: some View {
@@ -1434,14 +1439,17 @@ struct RecurringRuleFormView: View {
     }
 
     private func delete() {
-        guard let rule = existingRule else { return }
-        // Pending confirmation notifications would still fire for a
-        // deleted rule — clear them before removal.
-        NotificationManager.cancelConfirmations(for: rule.id)
-        context.delete(rule)
-        context.safeSave(); WidgetRefresh.refresh(using: context)
         Haptics.success()
+        deletePending = true
         dismiss()
+    }
+
+    private func finishPendingDelete() {
+        guard deletePending, let rule = existingRule else { return }
+        deletePending = false
+        ModelDeletion.delete(rule, in: context)
+        context.safeSave()
+        WidgetRefresh.refresh(using: context)
     }
 }
 

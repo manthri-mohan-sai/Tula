@@ -668,7 +668,7 @@ enum PrivateDataEraser {
         }
         let rules = (try? context.fetch(FetchDescriptor<RecurringRule>())) ?? []
         for rule in rules where scope.isPrivate(rule) {
-            context.delete(rule)
+            ModelDeletion.delete(rule, in: context)
         }
         let budgets = (try? context.fetch(FetchDescriptor<Budget>())) ?? []
         for budget in budgets where budget.isVault {
@@ -676,7 +676,7 @@ enum PrivateDataEraser {
         }
         let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
         for account in accounts where account.isVault {
-            context.delete(account)
+            ModelDeletion.delete(account, in: context)
         }
         context.safeSave()
     }

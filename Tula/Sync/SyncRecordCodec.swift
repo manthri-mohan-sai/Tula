@@ -229,13 +229,23 @@ enum SyncRecordCodec {
 
     static func delete(type: String, id: String, in context: ModelContext) throws {
         guard let uuid = UUID(uuidString: id) else { return }
+        switch type {
+        case "account":
+            if let account = try one(Account.self, uuid, context) { ModelDeletion.delete(account, in: context) }
+            return
+        case "category":
+            if let category = try one(Category.self, uuid, context) { ModelDeletion.delete(category, in: context) }
+            return
+        case "recurringRule":
+            if let rule = try one(RecurringRule.self, uuid, context) { ModelDeletion.delete(rule, in: context) }
+            return
+        default:
+            break
+        }
         let model: (any PersistentModel)? = switch type {
-        case "account": try one(Account.self, uuid, context)
-        case "category": try one(Category.self, uuid, context)
         case "expense": try one(Expense.self, uuid, context)
         case "transfer": try one(Transfer.self, uuid, context)
         case "balanceAdjustment": try one(BalanceAdjustment.self, uuid, context)
-        case "recurringRule": try one(RecurringRule.self, uuid, context)
         case "merchantRule": try one(MerchantRule.self, uuid, context)
         case "budget": try one(Budget.self, uuid, context)
         case "debt": try one(Debt.self, uuid, context)

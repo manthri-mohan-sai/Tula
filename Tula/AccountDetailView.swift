@@ -6,6 +6,7 @@ import SwiftData
 /// (expenses + transfers, merged and sorted by date).
 struct AccountDetailView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
     @Bindable var account: Account
     @PrimaryCurrency private var currencyCode
 
@@ -21,6 +22,9 @@ struct AccountDetailView: View {
     @State private var timelineScope: TimelineScope = .thisMonth
     @State private var timelineSort: TimelineSort = .dateNewest
     @State private var searchText: String = ""
+    /// Deleted from the edit sheet: leave this screen first, then delete, so nothing renders the
+    /// account after it's gone.
+    @State private var deleteOnLeave = false
 
     enum TimelineScope: String, CaseIterable {
         case thisMonth = "This Month"
@@ -181,8 +185,17 @@ struct AccountDetailView: View {
                 .accessibilityLabel("Edit account")
             }
         }
-        .sheet(isPresented: $showingEditAccount) {
-            AccountFormView(account: account)
+        .sheet(isPresented: $showingEditAccount, onDismiss: {
+            if deleteOnLeave { dismiss() }
+        }) {
+            AccountFormView(account: account, onDelete: { deleteOnLeave = true })
+        }
+        .onDisappear {
+            guard deleteOnLeave else { return }
+            deleteOnLeave = false
+            ModelDeletion.delete(account, in: context)
+            context.safeSave()
+            WidgetRefresh.refresh(using: context)
         }
         .sheet(isPresented: $showingTopUp) {
             TransferFormView(

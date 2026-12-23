@@ -16,6 +16,10 @@ struct TransferFormView: View {
     /// When editing an existing transfer, this holds the original object.
     /// Nil means "create new". Set means "update existing".
     let existingTransfer: Transfer?
+    /// Set by Delete; the delete runs once the sheet has gone. Deleting while it's still on screen
+    /// lets SwiftUI re-render it (and the presenter's `item:` binding) from a deleted model, which
+    /// crashes.
+    @State private var deletePending = false
 
     @State private var amount: Double
     @State private var fromAccount: Account?
@@ -145,11 +149,8 @@ struct TransferFormView: View {
                         }
                         .confirmationDialog("Delete this transfer?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
                             Button("Delete", role: .destructive) {
-                                if let transfer = existingTransfer {
-                                    context.delete(transfer)
-                                    context.safeSave(); WidgetRefresh.refresh(using: context)
-                                    Haptics.warning()
-                                }
+                                Haptics.warning()
+                                deletePending = true
                                 dismiss()
                             }
                         } message: {
@@ -167,6 +168,13 @@ struct TransferFormView: View {
                 try? await Task.sleep(for: .milliseconds(300))
                 if amount == 0 { amountFocused = true }
             }
+        }
+        .onDisappear {
+            guard deletePending, let transfer = existingTransfer else { return }
+            deletePending = false
+            context.delete(transfer)
+            context.safeSave()
+            WidgetRefresh.refresh(using: context)
         }
     }
 
