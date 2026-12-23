@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		4A1C0E3130DF110000A1B2C1 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */; };
 		47379214307CFD19002030D7 /* TulaWatch Watch App.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 47379213307CFD19002030D7 /* TulaWatch Watch App.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4737942B307D0043002030D7 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAC2FC7308C00E58C93 /* WidgetKit.framework */; };
 		4737942C307D0043002030D7 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47FE5BAE2FC7308C00E58C93 /* SwiftUI.framework */; };
@@ -23,6 +22,7 @@
 		47FE5BBE2FC7308D00E58C93 /* Tula WidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 47FE5BAA2FC7308C00E58C93 /* Tula WidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4A1C0E2D30DF110000A1B2C1 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */; };
 		4A1C0E2F30DF110000A1B2C1 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */; };
+		4A1C0E3130DF110000A1B2C1 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */; };
 		757D27368C792DFD90051872 /* FirebaseFunctions in Frameworks */ = {isa = PBXBuildFile; productRef = 4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */; };
 		8055142B168A68268A9D9B9F /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 50731C6E799EF2BEBCB4DCB7 /* FirebaseAuth */; };
 		9630A4FA020CD2A9DA57D865 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 594B0341DBFBEE87BB572152 /* FirebaseAppCheck */; };
@@ -201,10 +201,15 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Currency.swift,
+				"Fonts/InstrumentSerif-Italic.ttf",
+				"Fonts/InstrumentSerif-Regular.ttf",
+				"Fonts/Manrope-Variable.ttf",
+				LogRecurringIntent.swift,
 				OpenTulaActionIntent.swift,
 				PrivacyDisplay.swift,
 				SharedAppearance.swift,
 				TulaSpendWave.swift,
+				TulaType.swift,
 				WidgetSnapshot.swift,
 			);
 			target = 47FE5BA92FC7308C00E58C93 /* Tula WidgetExtension */;
@@ -1068,6 +1073,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Tula/Tula.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = 9Y2LHDTP5V;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1075,6 +1081,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Tula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a receipt to fill in an expense, or scan a card to fill in an account. Everything is read on your iPhone.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tula uses Face ID to protect your expense data when App Lock is enabled.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "We use the microphone to capture voice input for quick expense logging.";
@@ -1111,6 +1118,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Tula/Tula.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = 9Y2LHDTP5V;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1118,6 +1126,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Tula;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
+				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo of a receipt to fill in an expense, or scan a card to fill in an account. Everything is read on your iPhone.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Tula uses Face ID to protect your expense data when App Lock is enabled.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "We use the microphone to capture voice input for quick expense logging.";
@@ -1307,11 +1316,6 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseFirestore;
-		};
 		4788592F30CC2C4300CEB4FE /* FirebaseAppCheck */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
@@ -1346,6 +1350,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseStorage;
+		};
+		4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
 		};
 		4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */ = {
 			isa = XCSwiftPackageProductDependency;

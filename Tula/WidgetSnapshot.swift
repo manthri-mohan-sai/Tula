@@ -60,6 +60,10 @@ struct WidgetSnapshot: Codable, Equatable {
     /// by the Monthly Comparison widget for a fair month-to-date comparison.
     var lastMonthTillDayTotal: Double
 
+    /// This month's spend per day, from the 1st through today (index 0 is
+    /// the 1st). Drives the calendar on the medium Month Overview widget.
+    var monthDailyTotals: [Double]
+
     /// When this snapshot was generated.
     var generatedAt: Date
 
@@ -111,6 +115,7 @@ struct WidgetSnapshot: Codable, Equatable {
          upcomingRecurrings: [UpcomingRecurring], categoryBreakdown: [CategorySpend],
          lastMonthTotal: Double, lastMonthSameDayTotal: Double = 0,
          lastMonthTillDayTotal: Double = 0,
+         monthDailyTotals: [Double] = [],
          generatedAt: Date) {
         self.currencyCode = currencyCode
         self.todayTotal = todayTotal
@@ -123,6 +128,7 @@ struct WidgetSnapshot: Codable, Equatable {
         self.lastMonthTotal = lastMonthTotal
         self.lastMonthSameDayTotal = lastMonthSameDayTotal
         self.lastMonthTillDayTotal = lastMonthTillDayTotal
+        self.monthDailyTotals = monthDailyTotals
         self.generatedAt = generatedAt
     }
 
@@ -139,6 +145,7 @@ struct WidgetSnapshot: Codable, Equatable {
         lastMonthTotal = (try? c.decode(Double.self, forKey: .lastMonthTotal)) ?? 0
         lastMonthSameDayTotal = (try? c.decode(Double.self, forKey: .lastMonthSameDayTotal)) ?? 0
         lastMonthTillDayTotal = (try? c.decode(Double.self, forKey: .lastMonthTillDayTotal)) ?? 0
+        monthDailyTotals = (try? c.decode([Double].self, forKey: .monthDailyTotals)) ?? []
         generatedAt = try c.decode(Date.self, forKey: .generatedAt)
     }
 
@@ -224,7 +231,14 @@ extension WidgetSnapshot {
         rolled.todayTotal = 0
         let shift = min(days, dailyTotals.count)
         rolled.dailyTotals = Array(dailyTotals.dropFirst(shift)) + Array(repeating: 0, count: shift)
-        if !calendar.isDate(date, equalTo: generatedAt, toGranularity: .month) {
+        if calendar.isDate(date, equalTo: generatedAt, toGranularity: .month) {
+            // Days since the snapshot have nothing spent yet.
+            let day = calendar.component(.day, from: date)
+            if rolled.monthDailyTotals.count < day {
+                rolled.monthDailyTotals += Array(repeating: 0, count: day - rolled.monthDailyTotals.count)
+            }
+        } else {
+            rolled.monthDailyTotals = []
             rolled.monthTotal = 0
             rolled.categoryBreakdown = []
             rolled.topBudgets = topBudgets.map { var entry = $0; entry.spent = 0; return entry }

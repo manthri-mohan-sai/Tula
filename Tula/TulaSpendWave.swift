@@ -20,7 +20,7 @@ struct TulaSpendWave: View {
     let days: [(day: Date, total: Double)]
     let tint: Color
     /// Height of the curve area; weekday labels sit below it.
-    var waveHeight: CGFloat = 40
+    var waveHeight: CGFloat = 50
     /// Draw-in and halo animation. Off in widgets, which render a single
     /// static snapshot — an un-run `onAppear` animation would leave the
     /// line trimmed to nothing.
@@ -37,6 +37,13 @@ struct TulaSpendWave: View {
     /// Room for the largest bead/halo so it isn't clipped at the edges.
     /// Widgets pass a smaller value to keep a usable curve in less height.
     var inset: CGFloat = 8
+    /// Beads sized and shaded by the day's spend, with today ringed. Off in
+    /// the app, whose hero keeps the small uniform beads.
+    var sizedBeads = false
+    /// Draws a dashed line at this amount (e.g. the week's daily average).
+    var referenceTotal: Double? = nil
+    /// Smaller weekday letters, for the widget, so the wave gets the height.
+    var compactLabels = false
 
     private var isDrawn: Bool { drawn || !animated }
 
@@ -45,6 +52,14 @@ struct TulaSpendWave: View {
         let peak = roots.max() ?? 0
         guard peak > 0 else { return roots.map { _ in 0 } }
         return roots.map { CGFloat($0 / peak) }
+    }
+
+    /// The reference amount on the same square-root scale as the beads.
+    private var referenceLevel: CGFloat? {
+        guard let referenceTotal, referenceTotal > 0 else { return nil }
+        let peak = days.map { sqrt(max($0.total, 0)) }.max() ?? 0
+        guard peak > 0 else { return nil }
+        return min(CGFloat(sqrt(referenceTotal) / peak), 1)
     }
 
     var body: some View {
@@ -63,6 +78,16 @@ struct TulaSpendWave: View {
                         tint.opacity(0.18),
                         style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 4])
                     )
+
+                    if let level = referenceLevel {
+                        Path { p in
+                            let y = geo.size.height - inset - level * max(geo.size.height - inset * 2, 0)
+                            p.move(to: CGPoint(x: 0, y: y))
+                            p.addLine(to: CGPoint(x: geo.size.width, y: y))
+                        }
+                        .stroke(Color.secondary.opacity(0.7),
+                                style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 3]))
+                    }
 
                     WaveShape(levels: levels, inset: inset, closed: true)
                         .fill(
@@ -86,8 +111,14 @@ struct TulaSpendWave: View {
                         )
 
                     ForEach(points.indices, id: \.self) { i in
-                        bead(isToday: i == points.count - 1, isQuiet: levels[i] == 0)
-                            .position(points[i])
+                        Group {
+                            if sizedBeads {
+                                sizedBead(level: levels[i], isToday: i == points.count - 1)
+                            } else {
+                                bead(isToday: i == points.count - 1, isQuiet: levels[i] == 0)
+                            }
+                        }
+                        .position(points[i])
                     }
                 }
             }
@@ -100,13 +131,15 @@ struct TulaSpendWave: View {
                 ForEach(days.indices, id: \.self) { i in
                     let isToday = i == days.count - 1
                     Text(days[i].day, format: .dateTime.weekday(.narrow))
-                        .font(.caption2.weight(isToday ? .bold : .medium))
+                        .font(compactLabels
+                              ? .system(size: 9, weight: isToday ? .bold : .medium)
+                              : .caption2.weight(isToday ? .bold : .medium))
                         .foregroundStyle(isToday ? AnyShapeStyle(tint) : AnyShapeStyle(.tertiary))
                         .fixedSize()
                         .position(x: xs[i], y: geo.size.height / 2)
                 }
             }
-            .frame(height: labelHeight)
+            .frame(height: compactLabels ? labelHeight * 0.75 : labelHeight)
         }
         .onAppear {
             if drawn, animated, !reduceMotion {
@@ -155,6 +188,33 @@ struct TulaSpendWave: View {
                 .fill(tint)
                 .frame(width: 5, height: 5)
                 .opacity(isDrawn ? 1 : 0)
+        }
+    }
+
+    /// Bead whose size and depth follow the day's spend; today gets a ring.
+    @ViewBuilder
+    private func sizedBead(level: CGFloat, isToday: Bool) -> some View {
+        let side = level > 0 ? 4 + 3 * level : 4
+        let core = Group {
+            if level > 0 {
+                Circle()
+                    .fill(tint.opacity(0.45 + 0.55 * level))
+                    .overlay(Circle().strokeBorder(surface, lineWidth: 0.75))
+            } else {
+                Circle()
+                    .strokeBorder(tint.opacity(0.45), lineWidth: 1)
+                    .background(Circle().fill(surface))
+            }
+        }
+        .frame(width: side, height: side)
+
+        if isToday {
+            core
+                .padding(1.5)
+                .background(Circle().fill(surface))
+                .overlay(Circle().strokeBorder(tint, lineWidth: 1.25))
+        } else {
+            core
         }
     }
 

@@ -100,6 +100,11 @@ private extension WidgetSnapshot {
             lastMonthTotal: 24_100,
             lastMonthSameDayTotal: 980,
             lastMonthTillDayTotal: 16_200,
+            monthDailyTotals: {
+                let pattern: [Double] = [620, 1_450, 300, 980, 2_100, 450, 760]
+                let today = Calendar.current.component(.day, from: .now)
+                return (0..<today).map { pattern[$0 % pattern.count] }
+            }(),
             generatedAt: .now
         )
     }()
@@ -164,10 +169,12 @@ struct TulaWidgetEntry: TimelineEntry {
 
 @main
 struct TulaWidgetBundle: WidgetBundle {
+    /// The widgets use the app's type (Manrope, Instrument Serif), bundled here too.
+    init() { TulaType.register() }
+
     var body: some Widget {
         TulaTodayWidget()
         TulaCategoryWidget()
-        TulaMonthCompareWidget()
         TulaMonthSpendWidget()
         TulaUpcomingWidget()
         TulaQuickActionsWidget()
@@ -181,7 +188,7 @@ struct TulaWidgetBundle: WidgetBundle {
 /// accessibility tree and so the system can drop it in accented/tinted
 /// rendering and on the Lock Screen.
 private struct TulaWidgetBackground: View {
-    var watermarkOpacity: Double = 0.10
+    var watermarkOpacity: Double = 0.06
     /// Vertical offset of the mark. The default lifts it partly above the
     /// top edge so it stays clear of header text; the Today widget passes a
     /// lower value so more of the mark shows.
@@ -206,29 +213,33 @@ private struct TulaWidgetBackground: View {
     }
 }
 
-/// Category / rule icon on a coloured square. In accented rendering the
-/// square would flatten to the same tint as the glyph, so it is replaced by
+/// Category / rule icon on a tinted circle. In accented rendering the
+/// tint would flatten to the same tint as the glyph, so it is replaced by
 /// a translucent tile and the glyph alone carries the accent.
 private struct CategoryGlyph: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
-    @ScaledMetric(relativeTo: .caption2) private var side: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption2) private var baseSide: CGFloat = 20
 
     let iconKey: String
     let color: Color
+    var scale: CGFloat = 1
+
+    private var side: CGFloat { baseSide * scale }
 
     var body: some View {
         if renderingMode == .accented {
             Image(systemName: iconKey)
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .frame(width: side, height: side)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .widgetAccentable()
         } else {
+            // As in the app's lists: the glyph in the category's colour on a soft tint of it.
             Image(systemName: iconKey)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(color.contrastingForeground)
+                .font(.tula(.caption2, weight: .semibold))
+                .foregroundStyle(color)
                 .frame(width: side, height: side)
-                .background(color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(color.opacity(0.16), in: Circle())
         }
     }
 }
@@ -290,11 +301,11 @@ struct TulaTodayWidget: Widget {
         ) { entry in
             TodayWidgetEntryView(snapshot: entry.snapshot)
                 .containerBackground(for: .widget) {
-                    TulaWidgetBackground(watermarkOpacity: 0.12, watermarkYOffset: -10)
+                    TulaWidgetBackground(watermarkOpacity: 0.07, watermarkYOffset: -10)
                 }
         }
         .configurationDisplayName("Today")
-        .description("Today's spend with trend and month budget pace.")
+        .description("Today's spend and the week's trend.")
         .supportedFamilies([
             .systemSmall,
             .accessoryInline,
@@ -321,27 +332,18 @@ struct TodayWidgetEntryView: View {
 // MARK: - Today: home screen (small)
 
 struct HomeTodayView: View {
-    @ScaledMetric(relativeTo: .caption2) private var chartHeight: CGFloat = 26
+    @ScaledMetric(relativeTo: .caption2) private var chartHeight: CGFloat = 40
 
     let snapshot: WidgetSnapshot
 
-    private var monthProgress: Double {
-        guard snapshot.monthlyBudgetCap > 0 else { return 0 }
-        return min(snapshot.monthTotal / snapshot.monthlyBudgetCap, 1.0)
-    }
-
-    private var isOverMonthBudget: Bool {
-        snapshot.monthlyBudgetCap > 0
-        && snapshot.monthTotal > snapshot.monthlyBudgetCap
-    }
-
-    private var dayChangePercent: Double? {
+    private var dayChange: Double? {
         guard snapshot.lastMonthSameDayTotal > 0 else { return nil }
         return (snapshot.todayTotal - snapshot.lastMonthSameDayTotal) / snapshot.lastMonthSameDayTotal
     }
 
-    private var isSpendingMoreToday: Bool {
-        snapshot.todayTotal > snapshot.lastMonthSameDayTotal
+    private var sameDayLastMonth: String {
+        let date = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
+        return date.formatted(.dateTime.day().month(.abbreviated))
     }
 
     /// `dailyTotals` is oldest-first and ends on today; pair each with its
@@ -356,73 +358,78 @@ struct HomeTodayView: View {
         }
     }
 
+    private var weekAverage: Double {
+        snapshot.dailyTotals.isEmpty ? 0 : snapshot.dailyTotals.reduce(0, +) / Double(snapshot.dailyTotals.count)
+    }
+
     private var trendDescription: String {
-        let peak = snapshot.dailyTotals.max() ?? 0
-        return "Last 7 days. Highest day \(Currency.format(peak, code: snapshot.currencyCode)), today \(Currency.format(snapshot.todayTotal, code: snapshot.currencyCode))."
+        let code = snapshot.currencyCode
+        return "Last 7 days, averaging \(Currency.format(weekAverage, code: code)) a day. Today \(Currency.format(snapshot.todayTotal, code: code))."
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Today")
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Text(Currency.format(snapshot.todayTotal, code: snapshot.currencyCode))
-                .font(.title.weight(.semibold))
+                .font(.tula(.title, weight: .bold))
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .foregroundStyle(.primary)
                 .monospacedDigit()
+                .widgetAccentable()
                 .accessibilityLabel("Spent today \(Currency.format(snapshot.todayTotal, code: snapshot.currencyCode))")
 
-            Spacer(minLength: 0)
+            if let dayChange {
+                ChangeBadge(change: dayChange, label: "vs \(sameDayLastMonth)")
+                    .accessibilityLabel("\(formatDirectionalDelta(dayChange)) than \(sameDayLastMonth)")
+                    .padding(.top, 3)
+            }
 
-            // Same spend wave as the app's Home hero card, drawn statically
-            // (widgets render a snapshot; there's no draw-in animation).
+            Spacer(minLength: 4)
+
             TulaSpendWave(
                 days: weekDays,
                 tint: Color.tulaBrandFallback,
                 waveHeight: chartHeight,
                 animated: false,
                 surface: Color(uiColor: .systemBackground),
-                inset: 5
+                inset: 7,
+                sizedBeads: true,
+                referenceTotal: weekAverage,
+                compactLabels: true
             )
+            .widgetAccentable()
             .accessibilityElement()
             .accessibilityLabel("Spending trend")
             .accessibilityValue(trendDescription)
-
-            if let pct = dayChangePercent {
-                HStack(spacing: 2) {
-                    DeltaArrow(isMore: isSpendingMoreToday)
-                    Text("\(formatDirectionalDelta(pct)) than same day last month")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        // The wording grew ("more than" vs "vs") and caption2
-                        // is 11pt (was 9pt); 0.7 truncated it in a small widget.
-                        .minimumScaleFactor(0.55)
-                }
-            }
-
-            if snapshot.monthlyBudgetCap > 0 {
-                VStack(alignment: .leading, spacing: 2) {
-                    WidgetBar(
-                        value: monthProgress,
-                        tint: isOverMonthBudget ? Color.red : Color.tulaBrandFallback
-                    )
-                    .accessibilityLabel("Month budget used")
-                    .accessibilityValue(percentString(monthProgress))
-
-                    Text("\(Currency.compact(snapshot.monthTotal, code: snapshot.currencyCode)) of \(Currency.compact(snapshot.monthlyBudgetCap, code: snapshot.currencyCode))")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .privacySensitive()
+    }
+}
+
+/// "↗ 18% vs 22 Nov" pill: red when spending more, green when less.
+private struct ChangeBadge: View {
+    let change: Double
+    let label: String
+
+    var body: some View {
+        let tint = change > 0 ? Color.red : Color.green
+        HStack(spacing: 2) {
+            DeltaArrow(isMore: change > 0)
+            Text("\(formatDeltaLabel(change)) \(label)")
+                .font(.tula(.caption2, weight: .semibold))
+                .foregroundStyle(tint)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(tint.opacity(0.12), in: Capsule())
     }
 }
 
@@ -466,7 +473,7 @@ struct CircularTodayView: View {
                     Text("Month budget used")
                 } currentValueLabel: {
                     Text(percentString(progress))
-                        .font(.footnote.weight(.semibold))
+                        .font(.tula(.footnote, weight: .semibold))
                         .monospacedDigit()
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
@@ -478,10 +485,10 @@ struct CircularTodayView: View {
                     AccessoryWidgetBackground()
                     VStack(spacing: 0) {
                         Text("Today")
-                            .font(.caption2.weight(.medium))
+                            .font(.tula(.caption2, weight: .medium))
                             .opacity(0.7)
                         Text(Currency.compact(snapshot.todayTotal, code: snapshot.currencyCode))
-                            .font(.footnote.weight(.semibold))
+                            .font(.tula(.footnote, weight: .semibold))
                             .monospacedDigit()
                             .minimumScaleFactor(0.7)
                             .lineLimit(1)
@@ -516,11 +523,11 @@ struct RectangularTodayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("Today")
-                .font(.caption.weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .opacity(0.8)
 
             Text(Currency.format(snapshot.todayTotal, code: snapshot.currencyCode))
-                .font(.headline)
+                .font(.tula(.headline))
                 .monospacedDigit()
                 .widgetAccentable()
                 .lineLimit(1)
@@ -545,7 +552,7 @@ struct RectangularTodayView: View {
                     .accessibilityValue(percentString(monthProgress))
 
                     Text(percentString(monthProgress))
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2, weight: .medium))
                         .monospacedDigit()
                         .opacity(0.85)
                         .accessibilityHidden(true)
@@ -575,7 +582,7 @@ struct TulaCategoryWidget: Widget {
                 }
         }
         .configurationDisplayName("Spending")
-        .description("This month's spending by category.")
+        .description("This month's spend, how it compares, and where it went.")
         .supportedFamilies([.systemMedium])
     }
 }
@@ -587,51 +594,79 @@ struct CategoryWidgetView: View {
         Array(snapshot.categoryBreakdown.prefix(3))
     }
 
+    private var monthName: String { Date.now.formatted(.dateTime.month(.wide)) }
+
+    /// Month to date against last month to the same day.
+    private var change: Double? {
+        guard snapshot.lastMonthTillDayTotal > 0 else { return nil }
+        return (snapshot.monthTotal - snapshot.lastMonthTillDayTotal) / snapshot.lastMonthTillDayTotal
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Spending")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(Currency.format(snapshot.monthTotal, code: snapshot.currencyCode))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .monospacedDigit()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Spent in \(monthName)")
+                        .font(.tula(.caption, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(Currency.format(snapshot.monthTotal, code: snapshot.currencyCode))
+                        .font(.tula(.title3, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .widgetAccentable()
+                }
+                Spacer(minLength: 8)
+                if let change {
+                    HStack(spacing: 2) {
+                        DeltaArrow(isMore: change > 0)
+                        Text(percentString(abs(change)))
+                            .font(.tula(.caption2, weight: .semibold))
+                            .foregroundStyle(change > 0 ? Color.red : Color.green)
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background((change > 0 ? Color.red : Color.green).opacity(0.12), in: Capsule())
+                    .accessibilityLabel("\(percentString(abs(change))) \(change > 0 ? "more" : "less") than last month so far")
+                }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Spending this month \(Currency.format(snapshot.monthTotal, code: snapshot.currencyCode))")
 
             if categories.isEmpty {
                 categoryEmptyView
             } else {
-                let maxAmount = categories.first?.amount ?? 1
+                SpendingSplitBar(categories: Array(snapshot.categoryBreakdown.prefix(5)))
+                    .accessibilityHidden(true)
 
-                Spacer(minLength: 4)
-
-                VStack(spacing: 0) {
-                    ForEach(Array(categories.enumerated()), id: \.element.id) { index, cat in
-                        CategoryWidgetRow(
-                            entry: cat,
-                            maxAmount: maxAmount,
-                            currencyCode: snapshot.currencyCode
-                        )
-                        .padding(.vertical, 5)
-                        if index < categories.count - 1 {
-                            Divider().opacity(0.3)
+                VStack(spacing: 6) {
+                    ForEach(categories) { cat in
+                        HStack(spacing: 7) {
+                            Circle()
+                                .fill(Color(hex: cat.colorHex))
+                                .frame(width: 7, height: 7)
+                                .widgetAccentable()
+                            Text(cat.name)
+                                .font(.tula(.caption, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(percentString(cat.percentage))
+                                .font(.tula(.caption2, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            Text(Currency.compact(cat.amount, code: snapshot.currencyCode))
+                                .font(.tula(.caption, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .monospacedDigit()
+                                .frame(minWidth: 44, alignment: .trailing)
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(cat.name), \(percentString(cat.percentage)), \(Currency.format(cat.amount, code: snapshot.currencyCode))")
                     }
                 }
-
-                if snapshot.categoryBreakdown.count > 3 {
-                    Spacer(minLength: 2)
-                    Text("+\(snapshot.categoryBreakdown.count - 3) more")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
             }
-
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -641,14 +676,41 @@ struct CategoryWidgetView: View {
     private var categoryEmptyView: some View {
         VStack(spacing: 4) {
             Text("No expenses yet")
-                .font(.subheadline.weight(.semibold))
+                .font(.tula(.subheadline, weight: .semibold))
                 .foregroundStyle(.primary)
             Text("Start logging in Tula.")
-                .font(.caption)
+                .font(.tula(.caption))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The month as one bar: each top category its share, the rest in grey.
+private struct SpendingSplitBar: View {
+    let categories: [WidgetSnapshot.CategorySpend]
+
+    var body: some View {
+        GeometryReader { geo in
+            let gap: CGFloat = 2
+            let shares = categories.map { max($0.percentage, 0) }
+            let rest = max(1 - shares.reduce(0, +), 0)
+            let parts = shares.count + (rest > 0.005 ? 1 : 0)
+            let usable = geo.size.width - gap * CGFloat(max(parts - 1, 0))
+            HStack(spacing: gap) {
+                ForEach(categories) { cat in
+                    Capsule()
+                        .fill(Color(hex: cat.colorHex))
+                        .frame(width: max(usable * CGFloat(max(cat.percentage, 0)), 3))
+                }
+                if rest > 0.005 {
+                    Capsule().fill(Color.secondary.opacity(0.2))
+                }
+            }
+            .widgetAccentable()
+        }
+        .frame(height: 8)
     }
 }
 
@@ -673,7 +735,7 @@ private struct CategoryWidgetRow: View {
                 .accessibilityHidden(true)
 
             Text(entry.name)
-                .font(.caption.weight(.medium))
+                .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
@@ -684,13 +746,13 @@ private struct CategoryWidgetRow: View {
             .accessibilityHidden(true)
 
             Text(percentString(entry.percentage))
-                .font(.caption2.weight(.medium))
+                .font(.tula(.caption2, weight: .medium))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .frame(width: percentWidth, alignment: .trailing)
 
             Text(Currency.compact(entry.amount, code: currencyCode))
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.primary)
                 .monospacedDigit()
         }
@@ -702,25 +764,6 @@ private struct CategoryWidgetRow: View {
 // ═══════════════════════════════════════════════════════════════════
 // MARK: - Monthly Comparison Widget (small)
 // ═══════════════════════════════════════════════════════════════════
-
-struct TulaMonthCompareWidget: Widget {
-    let kind: String = "TulaMonthCompareWidget"
-
-    var body: some WidgetConfiguration {
-        StaticConfiguration(
-            kind: kind,
-            provider: TulaWidgetProvider()
-        ) { entry in
-            MonthCompareWidgetView(snapshot: entry.snapshot)
-                .containerBackground(for: .widget) {
-                    TulaWidgetBackground(watermarkOpacity: 0.10)
-                }
-        }
-        .configurationDisplayName("Monthly")
-        .description("This month vs last month at a glance.")
-        .supportedFamilies([.systemSmall])
-    }
-}
 
 struct MonthCompareWidgetView: View {
     let snapshot: WidgetSnapshot
@@ -747,14 +790,14 @@ struct MonthCompareWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(monthName)
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             Spacer(minLength: 4)
 
             // Hero amount
             Text(Currency.format(snapshot.monthTotal, code: snapshot.currencyCode))
-                .font(.system(.title, design: .rounded, weight: .semibold))
+                .font(.tulaSystem(.title, design: .rounded, weight: .semibold))
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
                 .foregroundStyle(.primary)
@@ -770,13 +813,13 @@ struct MonthCompareWidgetView: View {
                     HStack(spacing: 3) {
                         DeltaArrow(isMore: isSpendingMore, font: .caption.weight(.bold))
                         Text(formatDirectionalDelta(pct))
-                            .font(.footnote.weight(.semibold))
+                            .font(.tula(.footnote, weight: .semibold))
                             .foregroundStyle(.primary)
                             .monospacedDigit()
                     }
 
                     Text("than \(Currency.compact(snapshot.lastMonthTillDayTotal, code: snapshot.currencyCode)) by \(lastMonthName) \(dayNumber)")
-                        .font(.caption2.weight(.medium))
+                        .font(.tula(.caption2, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -784,7 +827,7 @@ struct MonthCompareWidgetView: View {
                 .accessibilityElement(children: .combine)
             } else {
                 Text("No prior month data")
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }
 
@@ -829,12 +872,12 @@ struct UpcomingWidgetView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Upcoming")
-                    .font(.caption.weight(.semibold))
+                    .font(.tula(.caption, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if !snapshot.upcomingRecurrings.isEmpty {
                     Text("\(totalLabel) due")
-                        .font(.caption.weight(.medium))
+                        .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .accessibilityLabel("Total due \(totalLabel)")
@@ -845,10 +888,10 @@ struct UpcomingWidgetView: View {
             if items.isEmpty {
                 VStack(spacing: 4) {
                     Text("Nothing upcoming")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.tula(.subheadline, weight: .semibold))
                         .foregroundStyle(.primary)
                     Text("Set up rules in Tula → Recurring.")
-                        .font(.caption)
+                        .font(.tula(.caption))
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -907,24 +950,30 @@ private struct UpcomingWidgetRow: View {
 
     private var color: Color { Color(hex: item.colorHex) }
     private var isOverdue: Bool { item.dueDate < Date.now }
+    /// Due by tomorrow: worth logging from the widget.
+    private var isDueSoon: Bool {
+        let cal = Calendar.current
+        let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: .now)) ?? .now
+        return cal.startOfDay(for: item.dueDate) <= tomorrow
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             CategoryGlyph(iconKey: item.iconKey, color: color)
 
             Text(item.name)
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
             HStack(spacing: 2) {
                 if isOverdue {
                     Image(systemName: "exclamationmark.circle.fill")
-                        .font(.caption2)
+                        .font(.tula(.caption2))
                         .foregroundStyle(.red)
                 }
                 Text(dueLabel)
-                    .font(.caption2)
+                    .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -932,11 +981,24 @@ private struct UpcomingWidgetRow: View {
             Spacer(minLength: 4)
 
             Text(Currency.format(item.amount, code: currencyCode))
-                .font(.caption.weight(.semibold))
+                .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.primary)
                 .monospacedDigit()
+
+            if isDueSoon {
+                Button(intent: LogRecurringIntent(ruleID: item.id, dueDate: item.dueDate)) {
+                    Image(systemName: "checkmark")
+                        .font(.tula(.caption2, weight: .bold))
+                        .foregroundStyle(Color.tulaBrandFallback)
+                        .frame(width: 24, height: 24)
+                        .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .widgetAccentable()
+                .accessibilityLabel("Mark \(item.name) paid")
+            }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.name), \(Currency.format(item.amount, code: currencyCode)), due \(dueLabel)")
     }
 }
@@ -1000,11 +1062,11 @@ struct HomeQuickActionsView: View {
             Button(intent: OpenTulaActionIntent(action: "scan")) {
                 HStack(spacing: 8) {
                     Image(systemName: "text.viewfinder")
-                        .font(.title2.weight(.semibold))
+                        .font(.tula(.title2, weight: .semibold))
                         .foregroundStyle(Color.tulaBrandFallback)
                         .widgetAccentable()
                     Text("Scan")
-                        .font(.callout.weight(.semibold))
+                        .font(.tula(.callout, weight: .semibold))
                         .foregroundStyle(.primary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1057,12 +1119,12 @@ private struct QuickActionTileLabel: View {
     var body: some View {
         VStack(spacing: 2) {
             Image(systemName: systemImage)
-                .font(.title3.weight(.semibold))
+                .font(.tula(.title3, weight: .semibold))
                 .foregroundStyle(Color.tulaBrandFallback)
                 .widgetAccentable()
                 .frame(height: iconHeight)
             Text(title)
-                .font(.caption2.weight(.semibold))
+                .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -1077,7 +1139,7 @@ struct LockScreenAddButton: View {
         ZStack {
             AccessoryWidgetBackground()
             Image(systemName: "plus.circle.fill")
-                .font(.title.weight(.medium))
+                .font(.tula(.title, weight: .medium))
                 .widgetAccentable()
         }
         .accessibilityElement(children: .ignore)
@@ -1099,294 +1161,236 @@ struct TulaMonthSpendWidget: Widget {
             kind: kind,
             provider: TulaWidgetProvider()
         ) { entry in
-            MonthSpendWidgetView(snapshot: entry.snapshot)
+            MonthSpendEntryView(snapshot: entry.snapshot)
                 .containerBackground(for: .widget) {
-                    TulaWidgetBackground(watermarkOpacity: 0.08)
+                    TulaWidgetBackground(watermarkOpacity: 0.06)
                 }
         }
         .configurationDisplayName("Month Overview")
-        .description("Monthly spend, budget progress, and top categories.")
-        .supportedFamilies([.systemMedium])
+        .description("This month's spend against your budget and last month.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
-struct MonthSpendWidgetView: View {
-    @ScaledMetric(relativeTo: .caption2) private var legendDot: CGFloat = 6
-
+/// Small: this month against last (the former Monthly widget). Medium: spend,
+/// budget and top categories. Large: the medium card, the week and every top category.
+struct MonthSpendEntryView: View {
+    @Environment(\.widgetFamily) private var family
     let snapshot: WidgetSnapshot
 
-    private var hasBudget: Bool { snapshot.monthlyBudgetCap > 0 }
-
-    private var budgetProgress: Double {
-        guard hasBudget else { return 0 }
-        return min(snapshot.monthTotal / snapshot.monthlyBudgetCap, 1.0)
-    }
-
-    private var isOverBudget: Bool {
-        hasBudget && snapshot.monthTotal > snapshot.monthlyBudgetCap
-    }
-
-    private var remaining: Double {
-        max(snapshot.monthlyBudgetCap - snapshot.monthTotal, 0)
-    }
-
-    private var topCategories: [WidgetSnapshot.CategorySpend] {
-        Array(snapshot.categoryBreakdown.prefix(3))
-    }
-
-    private var monthName: String {
-        Date.now.formatted(.dateTime.month(.wide))
-    }
-
-    private var dayOfMonth: Int {
-        Calendar.current.component(.day, from: .now)
-    }
-
-    private var daysInMonth: Int {
-        Calendar.current.range(of: .day, in: .month, for: .now)?.count ?? 30
-    }
-
-    private var dailyAverage: Double {
-        guard dayOfMonth > 0 else { return 0 }
-        return snapshot.monthTotal / Double(dayOfMonth)
-    }
-
-    private var projectedTotal: Double {
-        guard dayOfMonth > 0 else { return snapshot.monthTotal }
-        return snapshot.monthTotal / Double(dayOfMonth) * Double(daysInMonth)
-    }
-
-    private var hasLastMonthData: Bool {
-        snapshot.lastMonthTillDayTotal > 0
-    }
-
-    /// The ring's slices are category shares, so its centre names the
-    /// biggest one. Budget use already has its own bar on the left; showing
-    /// it here too made the donut read as a budget gauge.
-    private var donutCenterLabel: (String, String)? {
-        if let top = snapshot.categoryBreakdown.first {
-            return (percentString(top.percentage), top.name)
-        } else if hasLastMonthData {
-            return ("~\(Currency.compact(projectedTotal, code: snapshot.currencyCode))", "month end")
-        } else {
-            return nil
+    var body: some View {
+        switch family {
+        case .systemSmall: MonthCompareWidgetView(snapshot: snapshot)
+        case .systemLarge: MonthOverviewLargeView(snapshot: snapshot)
+        default: MonthSpendWidgetView(snapshot: snapshot)
         }
     }
+}
 
-    private var monthChangePercent: Double? {
-        guard snapshot.lastMonthTillDayTotal > 0 else { return nil }
-        return (snapshot.monthTotal - snapshot.lastMonthTillDayTotal) / snapshot.lastMonthTillDayTotal
-    }
+struct MonthOverviewLargeView: View {
+    let snapshot: WidgetSnapshot
 
-    private var isSpendingMore: Bool {
-        snapshot.monthTotal > snapshot.lastMonthTillDayTotal
-    }
-
-    private var lastMonthName: String {
-        let cal = Calendar.current
-        let lastMonth = cal.date(byAdding: .month, value: -1, to: .now) ?? .now
-        return lastMonth.formatted(.dateTime.month(.abbreviated))
-    }
-
-    private var donutDescription: String {
-        var parts = topCategories.map { "\($0.name) \(percentString($0.percentage))" }
-        if let label = donutCenterLabel {
-            parts.insert("\(label.0) \(label.1)", at: 0)
-        }
-        return "Top categories. " + parts.joined(separator: ", ")
-    }
+    private var categories: [WidgetSnapshot.CategorySpend] { Array(snapshot.categoryBreakdown.prefix(5)) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Spent in \(monthName)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 14) {
+            MonthSpendWidgetView(snapshot: snapshot, showsCategories: false)
+                .frame(height: 140)
 
-                    Text(Currency.format(snapshot.monthTotal, code: snapshot.currencyCode))
-                        .font(.system(.title, design: .rounded, weight: .bold))
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
-                        .padding(.top, 2)
-                        .accessibilityLabel("Spent in \(monthName) \(Currency.format(snapshot.monthTotal, code: snapshot.currencyCode))")
-
-                    Spacer(minLength: 4)
-
-                    if hasBudget {
-                        VStack(alignment: .leading, spacing: 3) {
-                            WidgetBar(
-                                value: budgetProgress,
-                                tint: isOverBudget ? Color.red : Color.tulaBrandFallback
-                            )
-                            .accessibilityLabel("Month budget used")
-                            .accessibilityValue(percentString(budgetProgress))
-
-                            if isOverBudget {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(.red)
-                                        .accessibilityHidden(true)
-                                    Text("Over by \(Currency.compact(snapshot.monthTotal - snapshot.monthlyBudgetCap, code: snapshot.currencyCode))")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                }
-                            } else {
-                                Text("\(Currency.compact(remaining, code: snapshot.currencyCode)) left of \(Currency.compact(snapshot.monthlyBudgetCap, code: snapshot.currencyCode))")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    } else if let pct = monthChangePercent {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
-                                DeltaArrow(isMore: isSpendingMore)
-                                Text("\(formatDirectionalDelta(pct)) than \(lastMonthName)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                            }
-
-                            Text("\(Currency.compact(snapshot.lastMonthTillDayTotal, code: snapshot.currencyCode)) by day \(dayOfMonth) last month")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                        }
-                        .accessibilityElement(children: .combine)
-                    } else {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(Currency.compact(dailyAverage, code: snapshot.currencyCode))/day avg")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-
-                            Text("\(daysInMonth - dayOfMonth) days left in \(monthName.prefix(3))")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
+            if !categories.isEmpty {
+                let maxAmount = categories.first?.amount ?? 1
+                VStack(spacing: 0) {
+                    ForEach(Array(categories.enumerated()), id: \.element.id) { index, cat in
+                        CategoryWidgetRow(entry: cat, maxAmount: maxAmount, currencyCode: snapshot.currencyCode)
+                            .padding(.vertical, 5)
+                        if index < categories.count - 1 { Divider().opacity(0.3) }
                     }
-
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if !topCategories.isEmpty {
-                    DonutChartView(
-                        categories: topCategories,
-                        centerLabel: donutCenterLabel
-                    )
-                    .frame(width: 100, height: 100)
-                    .padding(.leading, 4)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(donutDescription)
                 }
             }
-
-            // Bottom: horizontal category legend
-            if !topCategories.isEmpty {
-                HStack(spacing: 0) {
-                    ForEach(Array(topCategories.enumerated()), id: \.element.id) { index, cat in
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(Color(hex: cat.colorHex))
-                                .frame(width: legendDot, height: legendDot)
-                                .widgetAccentable()
-                                .accessibilityHidden(true)
-                            Text(cat.name)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(percentString(cat.percentage))
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        .accessibilityElement(children: .combine)
-                        if index < topCategories.count - 1 {
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 8)
-            }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .privacySensitive()
     }
 }
 
-// MARK: - Donut Chart
+/// Medium: the month's total and top categories beside a calendar of daily spend.
+struct MonthSpendWidgetView: View {
+    let snapshot: WidgetSnapshot
+    /// The large widget lists categories under this card, so it hides them here.
+    var showsCategories = true
 
-/// SectorMark-based donut chart matching the style used in BudgetsView.
-private struct DonutChartView: View {
-    let categories: [WidgetSnapshot.CategorySpend]
-    let centerLabel: (String, String)?
+    private var spent: Double { snapshot.monthTotal }
+    private var monthName: String { Date.now.formatted(.dateTime.month(.wide)) }
+    private var categories: [WidgetSnapshot.CategorySpend] { Array(snapshot.categoryBreakdown.prefix(3)) }
 
-    private struct Slice: Identifiable {
-        /// Stable across renders: the category id, or a fixed key for the
-        /// "everything else" remainder slice. A fresh `UUID()` per render
-        /// would make Charts tear down and re-create every sector.
-        let id: String
-        let amount: Double
-        let color: Color
+    private var change: Double? {
+        guard snapshot.lastMonthTillDayTotal > 0 else { return nil }
+        return (spent - snapshot.lastMonthTillDayTotal) / snapshot.lastMonthTillDayTotal
     }
 
-    private var slices: [Slice] {
-        var result = categories.map {
-            Slice(id: $0.id.uuidString, amount: $0.percentage, color: Color(hex: $0.colorHex))
-        }
-        let used = categories.reduce(0.0) { $0 + $1.percentage }
-        let rest = max(0, 1.0 - used)
-        if rest > 0.01 {
-            result.append(Slice(id: "rest", amount: rest, color: Color.gray.opacity(0.18)))
-        }
-        if result.isEmpty {
-            result.append(Slice(id: "empty", amount: 1, color: Color.gray.opacity(0.18)))
-        }
-        return result
+    private var lastMonthShort: String {
+        let last = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
+        return last.formatted(.dateTime.month(.abbreviated))
     }
 
     var body: some View {
-        ZStack {
-            Chart(slices) { slice in
-                SectorMark(
-                    angle:        .value("Amount", slice.amount),
-                    innerRadius:  .ratio(0.70),
-                    angularInset: 1.5
-                )
-                .foregroundStyle(slice.color)
-                .cornerRadius(3)
-            }
-            .chartLegend(.hidden)
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(monthName)
+                    .font(.tula(.caption, weight: .semibold))
+                    .foregroundStyle(.secondary)
 
-            if let label = centerLabel {
-                VStack(spacing: 1) {
-                    Text(label.1)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text(label.0)
-                        .font(.system(.callout, design: .rounded, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
+                // Whole rupees: paise don't help at a glance.
+                Text(Currency.format(spent.rounded(), code: snapshot.currencyCode))
+                    .font(.tulaSystem(size: 24, weight: .bold, design: .rounded))
+                    .tracking(-0.5)
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .widgetAccentable()
+
+                if let change {
+                    ChangeBadge(change: change, label: "vs \(lastMonthShort)")
+                        .accessibilityLabel("\(formatDirectionalDelta(change)) than \(lastMonthShort) so far")
+                        .padding(.top, 3)
                 }
+
+                if showsCategories && !categories.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(categories) { cat in
+                            MonthCategoryLine(entry: cat, currencyCode: snapshot.currencyCode)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            MonthDotCalendar(totals: snapshot.monthDailyTotals)
+                .frame(width: 140)
+                .frame(maxHeight: .infinity)
+        }
+        .privacySensitive()
+    }
+}
+
+/// One top category: icon, name, amount.
+private struct MonthCategoryLine: View {
+    let entry: WidgetSnapshot.CategorySpend
+    let currencyCode: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            CategoryGlyph(iconKey: entry.iconKey, color: Color(hex: entry.colorHex), scale: 0.8)
+            Text(entry.name)
+                .font(.tula(.caption2, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(Currency.compact(entry.amount, code: currencyCode))
+                .font(.tula(.caption2, weight: .bold))
+                .foregroundStyle(.primary)
+                .monospacedDigit()
         }
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// MARK: - Sparkline
-// ═══════════════════════════════════════════════════════════════════
+/// The current month as a grid of dots, one per day. A dot's size and depth
+/// follow that day's spend against the month's biggest day; days still to
+/// come are empty rings and today is circled.
+private struct MonthDotCalendar: View {
+    let totals: [Double]
+
+    private let calendar = Calendar.current
+
+    private var monthStart: Date { calendar.dateInterval(of: .month, for: .now)?.start ?? .now }
+    private var daysInMonth: Int { calendar.range(of: .day, in: .month, for: .now)?.count ?? 30 }
+    private var today: Int { calendar.component(.day, from: .now) }
+
+    /// Blank cells before the 1st, following the locale's first weekday.
+    private var leading: Int {
+        (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
+    }
+
+    private var weekdaySymbols: [String] {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let first = calendar.firstWeekday - 1
+        return Array(symbols[first...] + symbols[..<first])
+    }
+
+    /// Day numbers laid out in weeks; `nil` pads the first and last week.
+    private var weeks: [[Int?]] {
+        let cells: [Int?] = Array(repeating: nil, count: leading) + (1...daysInMonth).map { $0 }
+        let padded = cells + Array(repeating: nil, count: (7 - cells.count % 7) % 7)
+        return stride(from: 0, to: padded.count, by: 7).map { Array(padded[$0..<$0 + 7]) }
+    }
+
+    var body: some View {
+        let rows = weeks
+        let peak = max(totals.max() ?? 0, 1)
+        VStack(spacing: 3) {
+            HStack(spacing: 0) {
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.tula(.caption2, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            GeometryReader { geo in
+                let cellW = geo.size.width / 7
+                let cellH = geo.size.height / CGFloat(rows.count)
+                let full = max(min(cellW, cellH) - 3, 6)
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, week in
+                        HStack(spacing: 0) {
+                            ForEach(Array(week.enumerated()), id: \.offset) { _, day in
+                                dot(day, peak: peak, full: full)
+                                    .frame(width: cellW, height: cellH)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Spending by day this month")
+    }
+
+    @ViewBuilder
+    private func dot(_ day: Int?, peak: Double, full: CGFloat) -> some View {
+        let brand = Color.tulaBrandFallback
+        if let day {
+            if day > today {
+                Circle()
+                    .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
+                    .frame(width: full * 0.4, height: full * 0.4)
+            } else {
+                let amount = totals.indices.contains(day - 1) ? totals[day - 1] : 0
+                let share = amount / peak
+                // Area, not width, tracks spend, so a day twice as big doesn't look four times as big.
+                let side = amount > 0 ? full * (0.4 + 0.6 * sqrt(share)) : full * 0.3
+                Circle()
+                    .fill(brand.opacity(amount > 0 ? 0.35 + 0.65 * share : 0.15))
+                    .frame(width: side, height: side)
+                    .widgetAccentable()
+                    .overlay {
+                        if day == today {
+                            Circle()
+                                .strokeBorder(brand, lineWidth: 1.5)
+                                .frame(width: full + 1, height: full + 1)
+                        }
+                    }
+            }
+        } else {
+            Color.clear
+        }
+    }
+}
+
 
 struct SparklineView: View {
     let values: [Double]

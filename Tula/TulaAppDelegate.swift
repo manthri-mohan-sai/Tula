@@ -27,6 +27,7 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         NotificationManager.registerCategories()
+        LogRecurringIntent.logOccurrence = { id, due in await RecurringConfirmationHandler.logOccurrence(ruleID: id, dueDate: due) }
 
         // Plans: Firebase (if GoogleService-Info.plist is bundled), then the
         // non-blocking identity / purchases / entitlements bootstrap.
@@ -352,7 +353,9 @@ enum RecurringConfirmationHandler {
         if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < dueDate {
             rule.lastGeneratedDate = dueDate
         }
-        context.safeSave(); WidgetRefresh.refresh(using: context)
+        if rule.isBill { rule.lastPaidDate = .now }
+        // With bills paid this way, bills still due stay on the Upcoming widget.
+        context.safeSave(); WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
         NotificationManager.refreshDailyReminder(using: context)
     }
 

@@ -109,6 +109,14 @@ enum WidgetRefresh {
             dailyTotals[6 - daysAgo] = total
         }
 
+        // Spend per day of this month, the 1st through today.
+        let todayIndex = calendar.component(.day, from: now) - 1
+        var monthDailyTotals = Array(repeating: 0.0, count: todayIndex + 1)
+        for expense in monthExpenses {
+            let index = calendar.component(.day, from: expense.date) - 1
+            if monthDailyTotals.indices.contains(index) { monthDailyTotals[index] += expense.amount }
+        }
+
         // Category breakdown — group this month's expenses by category.
         let categoryBreakdown: [WidgetSnapshot.CategorySpend] = {
             var totals: [UUID: (category: (name: String, colorHex: String, iconKey: String), amount: Double)] = [:]
@@ -201,6 +209,7 @@ enum WidgetRefresh {
             lastMonthTotal: lastMonthTotal,
             lastMonthSameDayTotal: lastMonthSameDayTotal,
             lastMonthTillDayTotal: lastMonthTillDayTotal,
+            monthDailyTotals: monthDailyTotals,
             generatedAt: now
         )
 
