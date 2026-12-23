@@ -9,21 +9,25 @@ import UIKit
 /// the saffron dot up to the upper block and the red dot down to the lower,
 /// and the block opens out of the dot as it travels: a circular reveal
 /// centred on the moving dot, growing until it covers the block. The fold
-/// shades in and the wordmark settles beneath. To leave, the wordmark fades,
-/// the mark draws back a touch and then zooms towards the viewer as it fades,
-/// while a circular portal opens from its centre to reveal the home view.
+/// draws in from the bottom up and the wordmark settles beneath. To leave, the
+/// wordmark fades and the fold withdraws upwards, then the two blocks draw back
+/// a touch and rush towards the viewer, zooming past the screen edges and all
+/// but gone by the time they fill most of it, while the ground fades to home.
 ///
 /// **Timeline (~2.9s):**
 ///   • 0.00 – 0.15s — single dot fades in at centre
 ///   • 0.19 – 0.53s — dot splits, drifts apart; beam draws between
 ///   • 0.55 – 1.30s — beam tips, then a damped spring swings it back to level
 ///   • 1.27 – 1.57s — beam fades; dots glide to their blocks' centres
-///   • 1.35 – 1.81s — each block opens out of its moving dot; fold shades in
+///   • 1.35 – 1.81s — each block opens out of its moving dot
+///   • 1.62 – 1.97s — fold draws in from the bottom up
 ///   • 1.80 – 2.05s — wordmark and tagline rise in
 ///   • 2.05 – 2.41s — dwell on the finished mark
-///   • 2.41 – 2.59s — wordmark fades out; mark draws back slightly
-///   • 2.55 – 2.80s — mark zooms in and fades; portal opens with spring physics
-///   • 2.92s        — onComplete fires; overlay removed
+///   • 2.41 – 2.63s — wordmark fades out; fold withdraws upwards
+///   • 2.55 – 2.65s — blocks draw back slightly
+///   • 2.65 – 2.98s — blocks zoom past the screen edges, fading as they fill it;
+///                    ground fades out
+///   • 2.99s        — onComplete fires; overlay removed
 ///
 /// The splash follows the appearance: warm paper in light mode, ink in dark.
 ///
@@ -67,6 +71,10 @@ struct LaunchAnimationView: View {
     @State private var upperReveal: CGFloat = 0
     @State private var lowerReveal: CGFloat = 0
     @State private var foldOpacity: Double = 0
+    /// The visible band of the fold, as fractions of its height from the top. Drawing in moves the
+    /// top edge up from the bottom; withdrawing moves the bottom edge up after it.
+    @State private var foldTop: CGFloat = 1
+    @State private var foldBottom: CGFloat = 1
     @State private var markScale: CGFloat = 1
     @State private var markOpacity: Double = 1
 
@@ -77,6 +85,7 @@ struct LaunchAnimationView: View {
     /// Radius of the circle that punches through the splash to reveal the
     /// home view. ~1500 covers any iPhone or iPad screen.
     @State private var portalRadius: CGFloat = 0
+    @State private var groundOpacity: Double = 1
 
     @State private var hasStarted = false
     @State private var hasCompleted = false
@@ -95,6 +104,8 @@ struct LaunchAnimationView: View {
     private static let lowerCentre = UnitPoint(x: 0.55, y: 0.71)
     /// Radius that uncovers a whole block from its centre.
     private static let revealFull: CGFloat = 84
+    /// Where the fold starts and ends vertically in the mark's frame.
+    private static let foldSpan: ClosedRange<CGFloat> = 0.07...0.95
     private let anchorY: CGFloat = 0.44
 
     /// A block's centre as an offset from the mark's centre.
@@ -131,12 +142,17 @@ struct LaunchAnimationView: View {
                             .blendMode(.destinationOut)
                     }
                     .compositingGroup()
+                    .opacity(groundOpacity)
                     .ignoresSafeArea()
 
                 // The mark, each block opening out of its dot.
                 ZStack {
-                    TulaMarkPiece(part: .fold)
-                        .opacity(foldOpacity)
+                    ZStack {
+                        TulaMarkPiece(part: .fold)
+                        TulaMarkSoftFold()
+                    }
+                    .opacity(foldOpacity)
+                    .mask { foldBand }
                     TulaMarkPiece(part: .lower)
                         .mask { reveal(lowerReveal, x: rightDotX, y: rightDotY) }
                     TulaMarkPiece(part: .upper)
@@ -145,7 +161,7 @@ struct LaunchAnimationView: View {
                 .frame(width: Self.markWidth, height: Self.markHeight)
                 .opacity(markOpacity)
                 .shadow(color: markShadow, radius: 14, y: 8)
-                .scaleEffect(markScale)
+                .modifier(ZoomPastFade(scale: markScale, markWidth: Self.markWidth, screenWidth: geo.size.width))
                 .position(centre)
 
                 // Beam and dots.
@@ -222,6 +238,19 @@ struct LaunchAnimationView: View {
             .position(x: Self.markWidth / 2 + x, y: Self.markHeight / 2 + y)
     }
 
+    /// The part of the fold showing, between `foldTop` and `foldBottom` across its span.
+    private var foldBand: some View {
+        let span = Self.foldSpan.upperBound - Self.foldSpan.lowerBound
+        let top = (Self.foldSpan.lowerBound + span * foldTop) * Self.markHeight
+        let bottom = (Self.foldSpan.lowerBound + span * foldBottom) * Self.markHeight
+        // The ends of the span are stretched to the frame so nothing is clipped when fully shown.
+        let y0 = foldTop <= 0 ? 0 : top
+        let y1 = foldBottom >= 1 ? Self.markHeight : bottom
+        return Rectangle()
+            .frame(width: Self.markWidth, height: max(0, y1 - y0))
+            .position(x: Self.markWidth / 2, y: (y0 + y1) / 2)
+    }
+
     /// Beam tilt from the dots' vertical offsets; the beam pivots on its centre.
     private var beamRotation: Angle {
         .radians(atan2(Double(rightDotY - leftDotY), Double(Self.spread * 2)))
@@ -261,7 +290,7 @@ struct LaunchAnimationView: View {
             let beats: [(at: Double, fire: @MainActor () -> Void)] = [
                 (0.19, { Haptics.tap() }),
                 (1.55, { Haptics.tap() }),
-                (2.55, { Haptics.soft() }),
+                (2.65, { Haptics.soft() }),
             ]
             var elapsed = 0.0
             for beat in beats {
@@ -278,6 +307,7 @@ struct LaunchAnimationView: View {
         upperReveal = Self.revealFull
         lowerReveal = Self.revealFull
         foldOpacity = 1
+        foldTop = 0
     }
 
     private func runTimeline() {
@@ -335,26 +365,31 @@ struct LaunchAnimationView: View {
         withAnimation(open.delay(1.35)) { upperReveal = Self.revealFull }
         withAnimation(open.delay(1.39)) { lowerReveal = Self.revealFull }
         withAnimation(.easeOut(duration: 0.13).delay(1.50)) { dotOpacity = 0 }
-        withAnimation(.easeOut(duration: 0.21).delay(1.70)) { foldOpacity = 1 }
+        // 1.62s — as the blocks settle, the fold draws in behind them from the bottom up.
+        foldOpacity = 1
+        withAnimation(.timingCurve(0.3, 0, 0.2, 1, duration: 0.35).delay(1.62)) { foldTop = 0 }
 
         // 1.80s — wordmark rises in.
         withAnimation(.easeOut(duration: 0.25).delay(1.80)) { wordmarkOpacity = 1 }
         withAnimation(.spring(response: 0.45, dampingFraction: 0.85).delay(1.80)) { wordmarkOffset = 0 }
 
-        // 2.41s — the wordmark leaves first, and the mark draws back a touch.
+        // 2.41s — the wordmark leaves first, and the fold withdraws upwards, so only the
+        // blocks are left to go.
         withAnimation(.easeIn(duration: 0.18).delay(2.41)) {
             wordmarkOpacity = 0
             wordmarkOffset = 4
         }
-        withAnimation(.spring(response: 0.18, dampingFraction: 1).delay(2.43)) { markScale = 0.96 }
+        withAnimation(.timingCurve(0.6, 0, 0.8, 0.6, duration: 0.22).delay(2.41)) { foldBottom = 0 }
 
-        // 2.55s — the mark zooms towards the viewer and fades as the portal opens.
-        withAnimation(.spring(response: 0.4, dampingFraction: 1).delay(2.55)) { markScale = 3 }
-        withAnimation(.easeIn(duration: 0.2).delay(2.58)) { markOpacity = 0 }
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.9).delay(2.55)) {
-            portalRadius = 1500
-        }
-        scheduleFinish(after: 2.92)
+        // 2.55s — the blocks draw back a touch...
+        withAnimation(.spring(response: 0.18, dampingFraction: 1).delay(2.55)) { markScale = 0.9 }
+
+        // 2.65s — ...then rush at the viewer, speeding up until they're past the screen edges.
+        // ZoomPastFade fades them by size, mostly gone by the time they fill 80% of the width;
+        // the ground fades with them to reveal home.
+        withAnimation(.timingCurve(0.6, 0, 0.9, 0.5, duration: 0.33).delay(2.65)) { markScale = 18 }
+        withAnimation(.easeOut(duration: 0.2).delay(2.75)) { groundOpacity = 0 }
+        scheduleFinish(after: 2.99)
     }
 
     private func skip() {
@@ -370,6 +405,37 @@ struct LaunchAnimationView: View {
             portalRadius = 1500
         }
         scheduleFinish(after: 0.50)
+    }
+}
+
+/// Scales the mark and fades it by how much of the screen it covers, so the fade tracks the zoom
+/// frame by frame: 90% gone at 80% of the width, gone at the full width. At its resting size or
+/// smaller (the draw-back) it stays opaque.
+private struct ZoomPastFade: ViewModifier, Animatable {
+    var scale: CGFloat
+    let markWidth: CGFloat
+    let screenWidth: CGFloat
+
+    var animatableData: CGFloat {
+        get { scale }
+        set { scale = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale)
+            .opacity(opacity)
+    }
+
+    private var opacity: Double {
+        guard scale > 1, markWidth > 0, screenWidth > 0 else { return 1 }
+        let fill = scale * markWidth / screenWidth
+        let resting = markWidth / screenWidth
+        if fill <= 0.8 {
+            let t = (fill - resting) / max(0.8 - resting, 0.01)
+            return 1 - 0.9 * Double(min(max(t, 0), 1))
+        }
+        return 0.1 * Double(max(0, 1 - (fill - 0.8) / 0.2))
     }
 }
 
