@@ -32,6 +32,8 @@ struct BackupBundle: Codable {
     var balanceAdjustments: [BalanceAdjustmentDTO]? = nil
     /// Remembered item categories. Optional so older backups still decode.
     var itemRules: [ItemRuleDTO]? = nil
+    /// Daily deliveries (milk, newspaper, house help). Optional so older backups still decode.
+    var suppliers: [SupplierDTO]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -86,6 +88,37 @@ struct ExpenseDTO: Codable {
     var lineItems: [LineItemDTO]? = nil
     /// Sync only: the photo synced through Cloud Storage (contract v3.0). Backups carry the bytes instead.
     var receipt: ReceiptRefDTO? = nil
+    /// Money coming back for the bill; nil when none.
+    var reimbursement: ReimbursementDTO? = nil
+}
+
+/// `kind`: "work" | "refund". `expected` nil = the whole amount. `received`,
+/// `receivedAt` and `accountID` are set once the money came back.
+struct ReimbursementDTO: Codable, Equatable {
+    let kind: String
+    var payer: String? = nil
+    var expected: Double? = nil
+    var received: Double? = nil
+    var receivedAt: Date? = nil
+    var accountID: UUID? = nil
+
+    @MainActor
+    static func from(_ e: Expense) -> ReimbursementDTO? {
+        guard let kind = e.reimburseKind else { return nil }
+        return ReimbursementDTO(kind: kind, payer: e.reimbursePayer, expected: e.reimburseExpected,
+                                received: e.reimbursedAmount, receivedAt: e.reimbursedAt,
+                                accountID: e.reimbursedToAccountID)
+    }
+
+    @MainActor
+    static func apply(_ dto: ReimbursementDTO?, to e: Expense) {
+        e.reimburseKind = dto?.kind
+        e.reimbursePayer = dto?.payer
+        e.reimburseExpected = dto?.expected
+        e.reimbursedAmount = dto?.received
+        e.reimbursedAt = dto?.receivedAt
+        e.reimbursedToAccountID = dto?.accountID
+    }
 }
 
 struct LineItemDTO: Codable {
@@ -98,6 +131,52 @@ struct LineItemDTO: Codable {
     /// The item's own category when not the expense's; nil = the expense's.
     var categoryID: UUID? = nil
     var subcategory: String? = nil
+}
+
+/// Shared data model `supplier`: `marks` and `priceChanges` are keyed by `yyyy-MM-dd`.
+struct SupplierDTO: Codable {
+    let id: UUID
+    let name: String
+    var item: String? = nil
+    let price: Double
+    var billing: String? = nil
+    var weekdaysMask: Int? = nil
+    let startDate: Date
+    var isPaused: Bool? = nil
+    var categoryID: UUID? = nil
+    var accountID: UUID? = nil
+    var marks: [String: Int]? = nil
+    var priceChanges: [String: Double]? = nil
+    var settledThrough: Date? = nil
+    let createdAt: Date
+    let updatedAt: Date
+
+    @MainActor
+    static func from(_ s: Supplier) -> SupplierDTO {
+        SupplierDTO(id: s.id, name: s.name, item: s.item.isEmpty ? nil : s.item, price: s.price, billing: s.billing,
+                    weekdaysMask: s.weekdaysMask, startDate: s.startDate, isPaused: s.isPaused ? true : nil,
+                    categoryID: s.categoryID, accountID: s.accountID,
+                    marks: s.marks.isEmpty ? nil : s.marks, priceChanges: s.priceChanges.isEmpty ? nil : s.priceChanges,
+                    settledThrough: s.settledThrough, createdAt: s.createdAt, updatedAt: s.updatedAt)
+    }
+
+    @MainActor
+    func apply(to s: Supplier) {
+        s.name = name
+        s.item = item ?? ""
+        s.price = price
+        s.billing = billing ?? SupplierBilling.perDelivery.rawValue
+        s.weekdaysMask = weekdaysMask ?? 127
+        s.startDate = startDate
+        s.isPaused = isPaused ?? false
+        s.categoryID = categoryID
+        s.accountID = accountID
+        s.marks = marks ?? [:]
+        s.priceChanges = priceChanges ?? [:]
+        s.settledThrough = settledThrough
+        s.createdAt = createdAt
+        s.updatedAt = updatedAt
+    }
 }
 
 struct ItemRuleDTO: Codable {
@@ -371,6 +450,7 @@ enum BackupManager {
         let debts = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
         let adjustments = (try? context.fetch(FetchDescriptor<BalanceAdjustment>())) ?? []
         let itemRules = (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
+        let suppliers = (try? context.fetch(FetchDescriptor<Supplier>())) ?? []
 
         guard !accounts.isEmpty || !expenses.isEmpty || !debts.isEmpty else {
             throw BackupError.noData
@@ -386,7 +466,8 @@ enum BackupManager {
             budgets: budgets.map(BudgetDTO.from),
             debts: debts.map(DebtDTO.from),
             balanceAdjustments: adjustments.compactMap(BalanceAdjustmentDTO.from),
-            itemRules: itemRules.map(ItemRuleDTO.from)
+            itemRules: itemRules.map(ItemRuleDTO.from),
+            suppliers: suppliers.isEmpty ? nil : suppliers.map(SupplierDTO.from)
         )
     }
 
@@ -504,6 +585,13 @@ enum BackupManager {
             context.insert(rule)
         }
 
+        for dto in bundle.suppliers ?? [] {
+            let supplier = Supplier(name: dto.name, price: dto.price)
+            dto.apply(to: supplier)
+            supplier.id = dto.id
+            context.insert(supplier)
+        }
+
         for dto in bundle.itemRules ?? [] {
             let rule = ItemRule(pattern: dto.pattern, categoryID: dto.categoryID, subcategory: dto.subcategory)
             rule.id = dto.id
@@ -574,6 +662,7 @@ enum BackupManager {
             expense.reviewedAt = dto.reviewedAt
             expense.tax = dto.tax
             expense.discount = dto.discount
+            ReimbursementDTO.apply(dto.reimbursement, to: expense)
             context.insert(expense)
             for itemDTO in dto.lineItems ?? [] {
                 let item = LineItem(name: itemDTO.name, price: itemDTO.price, quantity: itemDTO.quantity ?? 1)
@@ -848,7 +937,8 @@ extension ExpenseDTO {
                 LineItemDTO(id: $0.id, name: $0.name, price: $0.price, createdAt: $0.createdAt,
                             quantity: $0.quantity > 1 ? $0.quantity : nil,
                             categoryID: $0.categoryID, subcategory: $0.subcategory)
-            }
+            },
+            reimbursement: ReimbursementDTO.from(e)
         )
     }
 }

@@ -63,6 +63,8 @@ struct AddExpenseView: View {
     @State private var date: Date
     @State private var tax: Double = 0
     @State private var discount: Double = 0
+    /// Money coming back for this bill (work claim or refund), applied on Save.
+    @State private var reimburse = ReimburseDraft()
     @State private var categoryManuallySet: Bool
     /// Set when the user (or a receipt's card match) picked the account,
     /// so a merchant suggestion never overrides a deliberate choice.
@@ -219,6 +221,7 @@ struct AddExpenseView: View {
             _date = State(initialValue: e.date)
             _tax = State(initialValue: e.tax ?? 0)
             _discount = State(initialValue: e.discount ?? 0)
+            _reimburse = State(initialValue: ReimburseDraft(e))
             _categoryManuallySet = State(initialValue: true)
             _accountManuallySet = State(initialValue: true)
             // Decode stored receipt blob into a UIImage so the thumbnail
@@ -317,6 +320,11 @@ struct AddExpenseView: View {
 
                     itemsSection
                         .padding(.horizontal, Spacing.xl)
+
+                    if !splitModeActive && (amount > 0 || reimburse.isSet) {
+                        ReimbursementCard(draft: $reimburse, amount: amount, paidFrom: selectedAccount?.id)
+                            .padding(.horizontal, Spacing.xl)
+                    }
 
                     // Receipt photo — optional attachment with OCR pre-fill.
                     // Lives after the main fields so the photo workflow
@@ -2945,6 +2953,7 @@ struct AddExpenseView: View {
             existingExpense.account = account
             existingExpense.tax = tax > 0 ? tax : nil
             existingExpense.discount = discount > 0 ? discount : nil
+            if reimburse != ReimburseDraft(existingExpense) { reimburse.apply(to: existingExpense) }
             // Receipt: update stored data to match current state.
             // If the user attached a new photo, compress and store it.
             // If the user deleted the receipt (trash button sets
@@ -2969,6 +2978,7 @@ struct AddExpenseView: View {
             expense.discount = discount > 0 ? discount : nil
             expense.receiptImageData = receiptData
             context.insert(expense)
+            if reimburse.isSet { reimburse.apply(to: expense) }
             expense.items = savedItems()
             recordReceiptFingerprint(for: expense)
             UserLearningEngine.learn(

@@ -738,7 +738,8 @@ enum NotificationManager {
             .setNotificationCategories(
                 Set([confirmCategory, billCategory, logCategory]
                     + ReviewNotifications.notificationCategories()
-                    + DebtNotifications.notificationCategories())
+                    + DebtNotifications.notificationCategories()
+                    + ReimbursementNotifications.notificationCategories())
             )
     }
 

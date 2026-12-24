@@ -78,7 +78,7 @@ struct ExportInsights {
             )
         }
 
-        let total = expenses.reduce(0) { $0 + $1.amount }
+        let total = expenses.reduce(0) { $0 + $1.spendAmount }
         let count = expenses.count
         let avgPerExpense = total / Double(count)
 
@@ -110,7 +110,7 @@ struct ExportInsights {
         for e in expenses {
             guard let cat = e.category else { continue }
             if var existing = catTotals[cat.id] {
-                existing.amount += e.amount
+                existing.amount += e.spendAmount
                 existing.count += 1
                 catTotals[cat.id] = existing
             } else {
@@ -118,7 +118,7 @@ struct ExportInsights {
                     name: cat.name,
                     colorHex: cat.colorHex,
                     iconKey: cat.iconKey,
-                    amount: e.amount,
+                    amount: e.spendAmount,
                     count: 1
                 )
             }
@@ -129,7 +129,7 @@ struct ExportInsights {
                 name: "Uncategorized",
                 colorHex: "#9CA3AF",
                 iconKey: "questionmark.circle",
-                amount: uncategorized.reduce(0) { $0 + $1.amount },
+                amount: uncategorized.reduce(0) { $0 + $1.spendAmount },
                 count: uncategorized.count
             )
         }
@@ -140,13 +140,13 @@ struct ExportInsights {
         for e in expenses {
             guard let m = e.merchant?.trimmingCharacters(in: .whitespaces), !m.isEmpty else { continue }
             if var existing = merchTotals[m] {
-                existing.amount += e.amount
+                existing.amount += e.spendAmount
                 existing.count += 1
                 merchTotals[m] = existing
             } else {
                 merchTotals[m] = MerchantStat(
                     name: m,
-                    amount: e.amount,
+                    amount: e.spendAmount,
                     count: 1
                 )
             }
@@ -164,7 +164,7 @@ struct ExportInsights {
         let dailyMap: [Date: Double] = Dictionary(
             grouping: expenses,
             by: { calendar.startOfDay(for: $0.date) }
-        ).mapValues { exps in exps.reduce(0) { $0 + $1.amount } }
+        ).mapValues { exps in exps.reduce(0) { $0 + $1.spendAmount } }
         while cursor < end {
             daily.append((cursor, dailyMap[cursor] ?? 0))
             cursor = calendar.date(byAdding: .day, value: 1, to: cursor) ?? end

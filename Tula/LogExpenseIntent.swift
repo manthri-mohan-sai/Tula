@@ -243,6 +243,7 @@ private func sharedModelContext() throws -> ModelContext {
         RecurringRule.self,
         MerchantRule.self,
         ItemRule.self,
+            Supplier.self,
         Budget.self,
         BalanceAdjustment.self,
         LineItem.self,

@@ -42,6 +42,15 @@ nonisolated struct CategoryShare: Sendable, Hashable {
     /// it under the expense's category. Items not yet sorted are sorted by
     /// keyword within the bill's category.
     static func split(_ expense: Expense) -> [CategoryShare] {
+        let spend = expense.spendAmount
+        let parts = rawSplit(expense)
+        // Money coming back shrinks every part alike.
+        guard spend != expense.amount, expense.amount > 0 else { return parts }
+        let scale = spend / expense.amount
+        return parts.map { CategoryShare(categoryID: $0.categoryID, subcategory: $0.subcategory, amount: $0.amount * scale) }
+    }
+
+    private static func rawSplit(_ expense: Expense) -> [CategoryShare] {
         let bill = expense.category
         let items = expense.items
         let prices = items.map { $0.price ?? 0 }
@@ -86,6 +95,16 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
     /// Where the amount counts, by category and subcategory; empty means all
     /// of it under `categoryID`.
     var shares: [CategoryShare] = []
+    /// `amount` is what counts as spending (the bill less money coming back);
+    /// this is what left the account, when different.
+    var paidAmount: Double? = nil
+    /// Money that came back into an account for this bill.
+    var refundAccountID: UUID? = nil
+    var refundIn: Double = 0
+    /// Marked as coming back and not back yet: the amount waiting.
+    var awaiting: Double = 0
+
+    var paid: Double { paidAmount ?? amount }
 
     /// Itemised in main screens? Mirrors `PrivacySession.isHiddenFromMainViews`.
     func isHidden(revealed: Bool) -> Bool {
@@ -113,7 +132,7 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
         let accountID = expense.account?.id
         self.init(
             id: expense.id,
-            amount: expense.amount,
+            amount: expense.spendAmount,
             date: expense.date,
             categoryID: categoryID,
             accountID: accountID,
@@ -127,6 +146,11 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
                 ? expense.createdAt : nil
         )
         shares = CategoryShare.split(expense)
+        if expense.reimburseKind != nil {
+            paidAmount = expense.amount
+            if let inflow = expense.refundInflow { refundAccountID = inflow.accountID; refundIn = inflow.amount }
+            if expense.isAwaitingReimbursement { awaiting = expense.reimburseExpectedAmount }
+        }
     }
 
     /// Where the amount counts: `shares`, or all of it under the expense's category.

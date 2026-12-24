@@ -282,7 +282,7 @@ struct ItemsEditorSheet: View {
     private var groups: [ItemGroup] {
         var byKey: [ItemPlacement: [UUID]] = [:]
         for row in rows {
-            let placement = frozen[row.id] ?? (row.trimmedName.isEmpty ? .none : sortContext.resolve(row))
+            let placement = frozen[row.id] ?? resolved[row.id]?.placement ?? .none
             byKey[placement, default: []].append(row.id)
         }
         var order: [ItemPlacement] = []
@@ -331,13 +331,13 @@ struct ItemsEditorSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
+        let groups = self.groups
+        return NavigationStack {
             List {
                 ForEach(groups) { group in
                     Section {
                         ForEach(group.ids, id: \.self) { id in
-                            if let row = binding(for: id) { itemRow(row).id(id) }
+                            if let row = binding(for: id) { itemRow(row) }
                         }
                         .onDelete { offsets in
                             let doomed = Set(offsets.map { group.ids[$0] })
@@ -347,19 +347,20 @@ struct ItemsEditorSheet: View {
                         if let title = group.title { groupHeader(title, ids: group.ids) }
                     }
                 }
+                Section {
+                    Button(action: addRow) {
+                        Label("Add item", systemImage: "plus.circle.fill")
+                            .font(.tula(.subheadline, weight: .semibold))
+                            .foregroundStyle(Color.tulaBrandFallback)
+                    }
+                }
                 if let tally = ItemsTally.of(rows, tax: tax, discount: discount, expense: projectedAmount) {
                     Section { tallyRows(tally) }
                 }
             }
             .listStyle(.insetGrouped)
-            .animation(.snappy(duration: 0.3), value: groups.map(\.ids))
-            .onChange(of: focus) { _, new in
-                // Keep the field being typed in on screen (Next item can land on a row below the keyboard).
-                let id: UUID? = switch new { case .name(let id), .price(let id): id; case nil: nil }
-                guard let id else { return }
-                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
-            }
-            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(KeyboardDismissOnTap())
             .navigationTitle("Items")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -373,37 +374,30 @@ struct ItemsEditorSheet: View {
                     }
                     .font(.tula(.subheadline, weight: .semibold))
                 }
-                // The number pad has no return key: this moves on to the next item.
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    if case .price(let id) = focus {
-                        Button("Next item") { advance(from: id) }
-                            .font(.tula(.subheadline, weight: .semibold))
-                    }
-                }
             }
-            .safeAreaInset(edge: .bottom) {
-                // While typing, the keyboard's Next item adds rows; the big button only crowds the keyboard.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: Spacing.sm) {
                     if let notice { noticeBanner(notice) }
-                    if focus == nil { addButton }
+                    if let focus { keyboardBar(focus) }
                 }
-                .padding(.bottom, focus == nil ? 0 : Spacing.sm)
                 .animation(.snappy(duration: 0.25), value: notice)
-                .animation(.snappy(duration: 0.2), value: focus == nil)
             }
         }
         .onAppear {
             guard rows.isEmpty else { return }
             rows = initial.isEmpty ? [EditableItem(name: "")] : initial
             startTally = ItemsTally.of(initial, tax: tax, discount: discount, expense: amount)
+            refreshPlacements()
             if initial.isEmpty, let first = rows.first { focus = .name(first.id) }
         }
-        .onChange(of: focus) { old, new in
-            // Keep a row in its group while its name is typed; regroup when done.
-            if case .name(let id) = old, new != .name(id) { frozen[id] = nil }
-            if case .name(let id) = new, let row = rows.first(where: { $0.id == id }) {
-                frozen[id] = row.trimmedName.isEmpty ? .none : sortContext.resolve(row)
+        .onChange(of: rows.map(PlacementInput.init)) { refreshPlacements() }
+                .onChange(of: focus) { old, new in
+            // Keep a row in its group while its name is typed; regroup (animated) once it's done.
+            if case .name(let id) = old, new != .name(id) {
+                withAnimation(.snappy(duration: 0.3)) { _ = frozen.removeValue(forKey: id) }
+            }
+            if case .name(let id) = new, frozen[id] == nil {
+                frozen[id] = resolved[id]?.placement ?? .none
             }
             if case .price(let id) = new {
                 // After the tap has placed its cursor.
@@ -422,6 +416,70 @@ struct ItemsEditorSheet: View {
         } message: {
             Text(naming.map { "In \($0.category.name). Items you move here go here next time too." } ?? "")
         }
+    }
+
+    /// What a row's placement depends on: re-sorted only when one of these changes, not on every price keystroke.
+    private struct PlacementInput: Equatable {
+        let id: UUID
+        let name: String
+        let placement: ItemPlacement
+        let placedByUser: Bool
+        init(_ row: EditableItem) { id = row.id; name = row.trimmedName; placement = row.placement; placedByUser = row.placedByUser }
+    }
+
+    /// Each row's placement and the input it was worked out from.
+    @State private var resolved: [UUID: (input: PlacementInput, placement: ItemPlacement)] = [:]
+
+    private func refreshPlacements() {
+        var next: [UUID: (input: PlacementInput, placement: ItemPlacement)] = [:]
+        for row in rows {
+            let input = PlacementInput(row)
+            if let cached = resolved[row.id], cached.input == input {
+                next[row.id] = cached
+            } else {
+                next[row.id] = (input, input.name.isEmpty ? .none : sortContext.resolve(row))
+            }
+        }
+        resolved = next
+    }
+
+    /// Above the keyboard while typing: hide it, and move on (to the price, or the next item).
+    private func keyboardBar(_ field: Field) -> some View {
+        HStack(spacing: Spacing.sm) {
+            Button {
+                focus = nil
+            } label: {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 44, height: 40)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .accessibilityLabel("Hide keyboard")
+            Spacer()
+            Button {
+                switch field {
+                case .name(let id): focus = .price(id)
+                case .price(let id): advance(from: id)
+                }
+            } label: {
+                Text({ if case .name = field { "Next" } else { "Next item" } }())
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .padding(.horizontal, Spacing.lg)
+                    .frame(height: 40)
+                    .background(.regularMaterial, in: Capsule())
+            }
+        }
+        .foregroundStyle(Color.tulaBrandFallback)
+        .buttonStyle(.plain)
+        .padding(.horizontal, Spacing.lg)
+        .padding(.top, Spacing.sm)
+        .padding(.bottom, Spacing.md)
+    }
+
+    private func addRow() {
+        let row = EditableItem(name: "")
+        rows.append(row)
+        focus = .name(row.id)
     }
 
     private func binding(for id: UUID) -> Binding<EditableItem>? {
@@ -462,7 +520,8 @@ struct ItemsEditorSheet: View {
     private func itemRow(_ row: Binding<EditableItem>) -> some View {
         let id = row.wrappedValue.id
         let name = row.wrappedValue.trimmedName
-        return VStack(alignment: .leading, spacing: 10) {
+        let canMove = !sortContext.categories.isEmpty && !name.isEmpty
+        return VStack(alignment: .leading, spacing: 8) {
             TextField("Item name", text: row.name, axis: .vertical)
                 .lineLimit(1...2)
                 .limitText(row.name, to: TextLimits.note)
@@ -470,29 +529,41 @@ struct ItemsEditorSheet: View {
                 .submitLabel(.next)
                 .focused($focus, equals: .name(id))
                 .onSubmit { focus = .price(id) }
-                .font(.tula(.body))
+                .font(.tula(.subheadline, weight: .semibold))
+            // Quantity sits under the name when there's nothing to move, so the line never starts with a gap.
             HStack(spacing: Spacing.sm) {
-                if !sortContext.categories.isEmpty, !name.isEmpty { moveMenu(row) }
-                Spacer(minLength: 0)
+                if canMove { moveMenu(row) }
                 QuantityStepper(quantity: row.wrappedValue.quantity, itemName: name) { row.wrappedValue = row.wrappedValue.withQuantity($0) }
-                HStack(spacing: 2) {
-                    Text(Currency.symbol(for: currencyCode))
-                        .foregroundStyle(.secondary)
-                    TextField("0", text: row.priceText, selection: focus == .price(id) ? $priceSelection : .constant(nil))
-                        .keyboardType(.decimalPad)
-                        .multilineTextAlignment(.trailing)
-                        .monospacedDigit()
-                        .focused($focus, equals: .price(id))
-                }
-                .padding(.horizontal, 10)
-                .frame(width: 104, height: 34)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.tertiarySystemFill)))
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Price for \(name.isEmpty ? "item" : name)")
+                Spacer(minLength: Spacing.sm)
+                priceField(row, id: id, name: name)
             }
             .font(.tula(.subheadline))
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+
+    /// "₹ 899", the symbol beside the digits; the whole box focuses the field.
+    private func priceField(_ row: Binding<EditableItem>, id: UUID, name: String) -> some View {
+        HStack(spacing: 3) {
+            Spacer(minLength: 0)
+            Text(Currency.symbol(for: currencyCode))
+                .foregroundStyle(.secondary)
+            TextField("0", text: row.priceText, selection: focus == .price(id) ? $priceSelection : .constant(nil))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .fixedSize()
+                .focused($focus, equals: .price(id))
+        }
+        .font(.tula(.subheadline, weight: .semibold))
+        .padding(.horizontal, 12)
+        .frame(minWidth: 92, minHeight: 34)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.tertiarySystemFill)))
+        .contentShape(Rectangle())
+        .onTapGesture { focus = .price(id) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Price for \(name.isEmpty ? "item" : name)")
     }
 
     /// Moves the item to another subcategory or category. The group it's in
@@ -584,8 +655,11 @@ struct ItemsEditorSheet: View {
     private func place(_ row: Binding<EditableItem>, _ placement: ItemPlacement, label: String) {
         Haptics.selection()
         let before = row.wrappedValue
-        row.wrappedValue.placement = placement
-        row.wrappedValue.placedByUser = true
+        withAnimation(.snappy(duration: 0.3)) {
+            row.wrappedValue.placement = placement
+            row.wrappedValue.placedByUser = true
+            refreshPlacements()
+        }
         let shown = PlacementNotice(rowID: before.id, text: "\(before.trimmedName) goes to \(label), now and next time",
                                     previous: before.placement, previousByUser: before.placedByUser)
         notice = shown
@@ -597,8 +671,11 @@ struct ItemsEditorSheet: View {
 
     private func undo(_ notice: PlacementNotice) {
         if let i = rows.firstIndex(where: { $0.id == notice.rowID }) {
-            rows[i].placement = notice.previous
-            rows[i].placedByUser = notice.previousByUser
+            withAnimation(.snappy(duration: 0.3)) {
+                rows[i].placement = notice.previous
+                rows[i].placedByUser = notice.previousByUser
+                refreshPlacements()
+            }
         }
         self.notice = nil
     }
@@ -636,25 +713,6 @@ struct ItemsEditorSheet: View {
         .font(.tula(.subheadline, weight: bold ? .semibold : .regular))
     }
 
-    private var addButton: some View {
-        Button {
-            let row = EditableItem(name: "")
-            rows.append(row)
-            focus = .name(row.id)
-        } label: {
-            Label("Add item", systemImage: "plus")
-                .font(.tula(.subheadline, weight: .semibold))
-                .foregroundStyle(Color.onBrand)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(Capsule().fill(Color.tulaBrandFallback))
-        }
-        .buttonStyle(PressableScaleStyle(scale: 0.98))
-        .padding(.horizontal, Spacing.lg)
-        .padding(.top, Spacing.sm)
-        .padding(.bottom, Spacing.md)
-        .background(.bar)
-    }
-
     /// From a row's price to the next row's name as the list shows them
     /// (grouped), adding a row at the end.
     private func advance(from id: UUID) {
@@ -663,9 +721,7 @@ struct ItemsEditorSheet: View {
         if index + 1 < order.count {
             focus = .name(order[index + 1])
         } else {
-            let row = EditableItem(name: "")
-            rows.append(row)
-            focus = .name(row.id)
+            addRow()
         }
     }
 }
@@ -730,5 +786,71 @@ private struct QuantityStepper: View {
         .buttonStyle(.borderless)
         .foregroundStyle(enabled ? Color.primary : Color.secondary.opacity(0.4))
         .disabled(!enabled)
+    }
+}
+
+/// Hides the keyboard when a tap lands on an empty part of a list, without
+/// swallowing the tap. Installed on the window while the view is on screen.
+private struct KeyboardDismissOnTap: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> Host {
+        let view = Host()
+        view.coordinator = context.coordinator
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: Host, context: Context) {}
+
+    static func dismantleUIView(_ uiView: Host, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Host: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let window { coordinator?.attach(to: window) } else { coordinator?.detach() }
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private var recognizer: UITapGestureRecognizer?
+
+        func attach(to window: UIWindow) {
+            guard recognizer?.view !== window else { return }
+            detach()
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            window.addGestureRecognizer(tap)
+            recognizer = tap
+        }
+
+        func detach() {
+            if let recognizer { recognizer.view?.removeGestureRecognizer(recognizer) }
+            recognizer = nil
+        }
+
+        @objc private func tapped(_ tap: UITapGestureRecognizer) {
+            tap.view?.endEditing(true)
+        }
+
+        /// Only taps on the list's empty parts (headers, gaps, below the rows). A tap on a row, a
+        /// field or a button outside the list (Next item, Done) keeps the keyboard, so moving to
+        /// another field doesn't close and reopen it.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UITextField || current is UITextView || current is UICollectionViewCell { return false }
+                if current is UICollectionView { return true }
+                view = current.superview
+            }
+            return false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 }

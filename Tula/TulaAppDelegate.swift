@@ -180,6 +180,10 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             await ReviewNotifications.handle(response)
             return
         }
+        if ReimbursementNotifications.handles(categoryID: categoryID) {
+            await ReimbursementNotifications.handle(response)
+            return
+        }
         if DebtNotifications.handles(categoryID: categoryID) {
             await DebtNotifications.handle(response)
             return

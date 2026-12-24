@@ -69,6 +69,8 @@ enum TransactionLogger {
         /// A credit that looks like someone paying back a loan. Not recorded
         /// until the user confirms the notification.
         case pendingRepayment(amount: Double, person: String, currency: String)
+        /// A credit that looks like money back for a bill marked as waiting.
+        case pendingReimbursement(amount: Double, payer: String, currency: String)
         case unparsed
         case noAccounts
 
@@ -79,6 +81,7 @@ enum TransactionLogger {
             case .skippedCredit: return "skipped_credit"
             case .skippedDuplicate: return "skipped_duplicate"
             case .pendingRepayment: return "pending_repayment"
+            case .pendingReimbursement: return "pending_reimbursement"
             case .unparsed: return "unparsed"
             case .noAccounts: return "no_accounts"
             }
@@ -97,6 +100,8 @@ enum TransactionLogger {
                 return "Already logged — skipped duplicate."
             case .pendingRepayment(let amount, let person, let code):
                 return "\(Currency.format(amount, code: code)) from \(person) — confirm the repayment in Tula's notification."
+            case .pendingReimbursement(let amount, let payer, let code):
+                return "\(Currency.format(amount, code: code)) came in, maybe from \(payer). Confirm it in Tula's notification."
             case .unparsed:
                 return "Couldn't find a transaction in that message."
             case .noAccounts:
@@ -134,7 +139,8 @@ enum TransactionLogger {
         // cheaper to fix than a fabricated one.
         guard transaction.isLoggableExpense else {
             if transaction.direction == .credit,
-               let outcome = proposeRepayment(for: transaction, message: message, now: now) {
+               let outcome = proposeReimbursement(for: transaction, message: message, now: now)
+                ?? proposeRepayment(for: transaction, message: message, now: now) {
                 return outcome
             }
             return .skippedCredit(
@@ -217,6 +223,25 @@ enum TransactionLogger {
 
     /// A credit from someone who owes the user money becomes a proposal,
     /// never an entry: alert names are matched fuzzily, so the user confirms.
+    /// A credit that looks like money coming back for a bill marked as
+    /// waiting: proposed, never recorded without a tap.
+    private static func proposeReimbursement(for transaction: BankTransaction,
+                                             message: String, now: Date) -> Outcome? {
+        guard let context = try? sharedAutomationContext(),
+              let expense = ReimbursementMatcher.bestMatch(amount: transaction.amount, counterparty: transaction.counterparty,
+                                                           message: message, in: context)
+        else { return nil }
+        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
+        let account = AccountMatcher.match(accounts: accounts, last4: transaction.accountLast4, hint: message).account
+        ReimbursementNotifications.proposeReceived(expense, amount: transaction.amount, date: transaction.date ?? now,
+                                                   accountID: account?.id ?? expense.account?.id, message: message)
+        return .pendingReimbursement(
+            amount: transaction.amount,
+            payer: expense.reimbursePayer ?? "a bill you're waiting on",
+            currency: transaction.currencyCode ?? account?.currencyCode ?? primaryCurrency
+        )
+    }
+
     private static func proposeRepayment(for transaction: BankTransaction,
                                          message: String, now: Date) -> Outcome? {
         guard let payer = transaction.counterparty,

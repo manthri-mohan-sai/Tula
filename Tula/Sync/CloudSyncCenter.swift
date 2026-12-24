@@ -461,7 +461,7 @@ final class CloudSyncCenter {
             "expense": ids(Expense.self, \.id), "transfer": ids(Transfer.self, \.id),
             "balanceAdjustment": ids(BalanceAdjustment.self, \.id), "recurringRule": ids(RecurringRule.self, \.id),
             "merchantRule": ids(MerchantRule.self, \.id), "budget": ids(Budget.self, \.id), "debt": ids(Debt.self, \.id),
-            "itemRule": ids(ItemRule.self, \.id),
+            "itemRule": ids(ItemRule.self, \.id), "supplier": ids(Supplier.self, \.id),
         ]
         var found = 0
         for (id, entry) in ledger.entries where !entry.deleted {
@@ -484,6 +484,7 @@ final class CloudSyncCenter {
         add(RecurringRule.self) { $0.id }
         add(MerchantRule.self) { $0.id }
         add(ItemRule.self) { $0.id }
+        add(Supplier.self) { $0.id }
         add(Expense.self) { $0.id }
         add(Transfer.self) { $0.id }
         add(BalanceAdjustment.self) { $0.id }
@@ -510,6 +511,7 @@ final class CloudSyncCenter {
         case .delete(let d as DefaultHistoryDelete<RecurringRule>): return deleted("recurringRule", d.tombstone[\.id], d.changedPersistentIdentifier)
         case .delete(let d as DefaultHistoryDelete<MerchantRule>): return deleted("merchantRule", d.tombstone[\.id], d.changedPersistentIdentifier)
         case .delete(let d as DefaultHistoryDelete<ItemRule>): return deleted("itemRule", d.tombstone[\.id], d.changedPersistentIdentifier)
+        case .delete(let d as DefaultHistoryDelete<Supplier>): return deleted("supplier", d.tombstone[\.id], d.changedPersistentIdentifier)
         case .delete(let d as DefaultHistoryDelete<Budget>): return deleted("budget", d.tombstone[\.id], d.changedPersistentIdentifier)
         case .delete(let d as DefaultHistoryDelete<Debt>): return deleted("debt", d.tombstone[\.id], d.changedPersistentIdentifier)
         case .delete(let d):
@@ -568,6 +570,7 @@ final class CloudSyncCenter {
         case "RecurringRule": return row("recurringRule", first(RecurringRule.self)?.id)
         case "MerchantRule": return row("merchantRule", first(MerchantRule.self)?.id)
         case "ItemRule": return row("itemRule", first(ItemRule.self)?.id)
+        case "Supplier": return row("supplier", first(Supplier.self)?.id)
         case "Budget": return row("budget", first(Budget.self)?.id)
         case "Debt": return row("debt", first(Debt.self)?.id)
         case "DebtEntry": return row("debt", first(DebtEntry.self)?.debt?.id)
@@ -592,6 +595,7 @@ final class CloudSyncCenter {
         case "recurringRule": return find(#Predicate<RecurringRule> { $0.id == uuid })
         case "merchantRule": return find(#Predicate<MerchantRule> { $0.id == uuid })
         case "itemRule": return find(#Predicate<ItemRule> { $0.id == uuid })
+        case "supplier": return find(#Predicate<Supplier> { $0.id == uuid })
         case "budget": return find(#Predicate<Budget> { $0.id == uuid })
         case "debt": return find(#Predicate<Debt> { $0.id == uuid })
         default: return nil
@@ -611,6 +615,7 @@ final class CloudSyncCenter {
         add(RecurringRule.self, "recurringRule") { $0.id }
         add(MerchantRule.self, "merchantRule") { $0.id }
         add(ItemRule.self, "itemRule") { $0.id }
+        add(Supplier.self, "supplier") { $0.id }
         add(Expense.self, "expense") { $0.id }
         add(Transfer.self, "transfer") { $0.id }
         add(BalanceAdjustment.self, "balanceAdjustment") { $0.id }
@@ -711,7 +716,7 @@ final class CloudSyncCenter {
         }
         if !staged.isEmpty {
             // Parents before children so references resolve within one pull.
-            let order = ["account", "category", "recurringRule", "merchantRule", "itemRule", "budget",
+            let order = ["account", "category", "recurringRule", "merchantRule", "itemRule", "supplier", "budget",
                          "expense", "transfer", "balanceAdjustment", "debt"]
             let sorted = staged.sorted { (order.firstIndex(of: $0.type) ?? 99) < (order.firstIndex(of: $1.type) ?? 99) }
             var failed = Set<String>()
@@ -880,6 +885,7 @@ final class CloudSyncCenter {
         try add(RecurringRule.self, "recurringRule") { $0.id }
         try add(MerchantRule.self, "merchantRule") { $0.id }
         try add(ItemRule.self, "itemRule") { $0.id }
+        try add(Supplier.self, "supplier") { $0.id }
         try add(Budget.self, "budget") { $0.id }
         try add(Expense.self, "expense") { $0.id }
         try add(Transfer.self, "transfer") { $0.id }
@@ -923,6 +929,7 @@ final class CloudSyncCenter {
         try purge(RecurringRule.self)
         try purge(MerchantRule.self)
         try purge(ItemRule.self)
+        try purge(Supplier.self)
         try purge(Category.self)
         try purge(Account.self)
         try context.save()

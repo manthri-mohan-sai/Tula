@@ -107,18 +107,18 @@ final class WatchSyncManager: NSObject {
 
         let monthTotal = expenses
             .filter { $0.date >= monthStart }
-            .reduce(0) { $0 + $1.amount }
+            .reduce(0) { $0 + $1.spendAmount }
 
         var dailyTotals = Array(repeating: 0.0, count: 7)
         for expense in expenses {
             let start = calendar.startOfDay(for: expense.date)
             guard let daysAgo = calendar.dateComponents([.day], from: start, to: dayStart).day,
                   (0..<7).contains(daysAgo) else { continue }
-            dailyTotals[6 - daysAgo] += expense.amount
+            dailyTotals[6 - daysAgo] += expense.spendAmount
         }
 
         let todayExpenses = expenses.filter { $0.date >= dayStart }
-        let todayTotal = todayExpenses.reduce(0) { $0 + $1.amount }
+        let todayTotal = todayExpenses.reduce(0) { $0 + $1.spendAmount }
         let todaySplit = PrivacyFilter.split(todayExpenses, revealed: false) { scope.isPrivate($0) }
         let todayEntries = todaySplit.visible
             .prefix(25)
@@ -167,7 +167,7 @@ final class WatchSyncManager: NSObject {
             processedRequestIDs: processedRequestIDs,
             generatedAt: now,
             hideNumbers: PrivacyDisplay.shared.hideNumbers,
-            privateTodayTotal: PrivacyFilter.aggregate(todaySplit.hidden, amount: \.amount).total
+            privateTodayTotal: PrivacyFilter.aggregate(todaySplit.hidden, amount: \.spendAmount).total
         )
     }
 

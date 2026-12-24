@@ -34,8 +34,10 @@ nonisolated struct AccountsSnapshot: Sendable, Equatable {
     static func make(records: [ExpenseRecord], inputs: Inputs) -> Self {
         var snapshot = Self()
         for record in records {
+            // What left the account, less money that came back into one.
+            if let refundAccount = record.refundAccountID { snapshot.expenseTotal[refundAccount, default: 0] -= record.refundIn }
             guard let accountID = record.accountID else { continue }
-            snapshot.expenseTotal[accountID, default: 0] += record.amount
+            snapshot.expenseTotal[accountID, default: 0] += record.paid
             if record.date >= inputs.month.start && record.date < inputs.month.end {
                 snapshot.monthSpent[accountID, default: 0] += record.amount
             } else if record.date >= inputs.previousMonth.start && record.date < inputs.previousMonth.end {

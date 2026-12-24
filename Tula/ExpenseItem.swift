@@ -8,6 +8,9 @@ struct ExpenseItem: Identifiable, Equatable {
     let name: String
     let price: Double
     var quantity: Int = 1
+    /// Where the item was sorted: "Dairy & Eggs", or "Personal Care › Skin & Face"
+    /// outside the bill's category; nil when it's in no subcategory.
+    var group: String? = nil
 }
 
 /// Parses items out of an Expense's note string. Returns the parsed
@@ -234,10 +237,61 @@ struct ExpenseItemsSheet: View {
         )
     }
 
-    /// Items list. Each row: item name on left, price on right. Total
-    /// row at the bottom — styled as emphasis so the user can verify
-    /// the items sum approximately matches the expense amount.
+    /// Items under their subcategories, in the order they first appear; items in
+    /// none come last. A single group with no name keeps the plain list.
+    private var groups: [(title: String?, items: [ExpenseItem])] {
+        var order: [String?] = []
+        var byGroup: [String?: [ExpenseItem]] = [:]
+        for item in items {
+            if byGroup[item.group] == nil { order.append(item.group) }
+            byGroup[item.group, default: []].append(item)
+        }
+        if order.count > 1, let index = order.firstIndex(where: { $0 == nil }) { order.append(order.remove(at: index)) }
+        return order.map { key in (key ?? (order.count > 1 ? "Other items" : nil), byGroup[key] ?? []) }
+    }
+
+    /// Items list, grouped by subcategory when items have one, with the total
+    /// last so the user can check the items add up to the expense.
     private var itemsList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                if let title = group.title {
+                    groupHeader(title, items: group.items)
+                        .padding(.top, groupIndex == 0 ? 0 : 4)
+                }
+                itemRows(group.items)
+                if groupIndex < groups.count - 1 { Divider() }
+            }
+            totalRow
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private func groupHeader(_ title: String, items: [ExpenseItem]) -> some View {
+        let subtotal = items.reduce(0) { $0 + $1.price }
+        return HStack {
+            Text(title)
+                .font(.tula(.caption, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+            if subtotal > 0 {
+                Text(Currency.format(subtotal, code: currencyCode))
+                    .font(.tula(.caption, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func itemRows(_ items: [ExpenseItem]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 HStack {
@@ -260,6 +314,11 @@ struct ExpenseItemsSheet: View {
                     Divider().padding(.leading, 16)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var totalRow: some View {
             if let total {
                 Divider().padding(.leading, 16)
                 HStack {
@@ -273,11 +332,6 @@ struct ExpenseItemsSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
             }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-        )
     }
 
     /// Receipt thumbnail. Same treatment as the share-extension preview

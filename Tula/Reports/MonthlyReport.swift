@@ -441,7 +441,7 @@ extension MonthlyReportBuilder {
         let snapshots = expenses.map { expense in
             let shares = CategoryShare.split(expense)
             return ReportExpense(
-                amount: expense.amount,
+                amount: expense.spendAmount,
                 date: expense.date,
                 merchant: expense.merchant,
                 categoryID: expense.category?.id,

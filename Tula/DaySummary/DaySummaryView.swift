@@ -68,17 +68,17 @@ struct DaySummaryView: View {
     /// Itemised rows leave out private and vault spending; totals keep it.
     private var visibleExpenses: [Expense] { PrivacySession.shared.visible(dayExpenses) }
 
-    private var total: Double { dayExpenses.reduce(0) { $0 + $1.amount } }
+    private var total: Double { dayExpenses.reduce(0) { $0 + $1.spendAmount } }
 
     private var hiddenTotal: Double {
-        total - visibleExpenses.reduce(0) { $0 + $1.amount }
+        total - visibleExpenses.reduce(0) { $0 + $1.spendAmount }
     }
 
     /// Average of the seven days before, counting empty days as zero.
     private var usualDay: Double? {
         let before = window.filter { $0.date < day }
         guard !before.isEmpty else { return nil }
-        return before.reduce(0) { $0 + $1.amount } / Double(Self.averageDays)
+        return before.reduce(0) { $0 + $1.spendAmount } / Double(Self.averageDays)
     }
 
     private struct CategorySlice: Identifiable {
@@ -98,7 +98,7 @@ struct DaySummaryView: View {
                     name: category?.name ?? "Uncategorised",
                     icon: category?.iconKey ?? "questionmark.circle",
                     color: category.map { Color(hex: $0.colorHex) } ?? .secondary,
-                    amount: items.reduce(0) { $0 + $1.amount }
+                    amount: items.reduce(0) { $0 + $1.spendAmount }
                 )
             }
             .sorted { $0.amount > $1.amount }

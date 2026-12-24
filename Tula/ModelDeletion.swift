@@ -19,6 +19,10 @@ enum ModelDeletion {
         for rule in all(MerchantRule.self, in: context) where rule.account?.persistentModelID == target {
             rule.account = nil
         }
+        // Refunds that came into it keep counting as received, just not into any account.
+        let accountID: UUID? = account.id
+        let refunded = FetchDescriptor<Expense>(predicate: #Predicate { $0.reimbursedToAccountID == accountID })
+        for expense in (try? context.fetch(refunded)) ?? [] { expense.reimbursedToAccountID = nil }
         context.delete(account)
     }
 

@@ -25,6 +25,33 @@ struct ExpenseFilter: Equatable, Hashable {
     var addedBy: Set<AddedBy> = []
     /// Only expenses with a receipt photo (Plus and Pro).
     var hasReceipt: Bool = false
+    /// From Stats: bills with items in one subcategory (or, with no name, a
+    /// category's spending outside its subcategories). Bills match by their
+    /// items, wherever the bill itself is filed.
+    var subcategory: SubcategoryFilter? = nil
+    /// Bills marked as getting money back that hasn't come yet.
+    var awaitingReimbursement: Bool = false
+
+    struct SubcategoryFilter: Hashable {
+        let categoryID: UUID
+        let categoryName: String
+        /// nil: the category's "Everything else".
+        let name: String?
+        /// The category's subcategories when the filter was made, to tell a named one from "everything else".
+        let known: [String]
+
+        var label: String { "\(categoryName) › \(name ?? "Everything else")" }
+
+        /// The parts of a bill this filter covers; empty when none.
+        func parts(of expense: Expense) -> [CategoryShare] {
+            CategoryShare.split(expense).filter { share in
+                guard share.categoryID == categoryID else { return false }
+                let sub = share.subcategory?.lowercased()
+                if let name { return sub == name.lowercased() }
+                return sub == nil || !known.contains { $0.lowercased() == sub }
+            }
+        }
+    }
 
     static let empty = ExpenseFilter()
 
@@ -102,7 +129,17 @@ struct ExpenseFilter: Equatable, Hashable {
         }
         if !addedBy.isEmpty, !addedBy.contains(AddedBy(expense.source)) { return false }
         if hasReceipt, expense.receiptImageData == nil { return false }
+        if let subcategory, subcategory.parts(of: expense).isEmpty { return false }
+        if awaitingReimbursement, !expense.isAwaitingReimbursement { return false }
         return true
+    }
+
+    /// What a bill counts for under this filter: with a subcategory, just its
+    /// items' share (matching what Stats showed); otherwise the whole amount.
+    func amount(of expense: Expense) -> Double {
+        // Totals match Stats: money coming back for a bill isn't spending.
+        guard let subcategory else { return expense.spendAmount }
+        return subcategory.parts(of: expense).reduce(0) { $0 + $1.amount }
     }
 
     /// "₹500–₹2,000", "₹500 or more", "Up to ₹2,000".
@@ -232,6 +269,7 @@ struct FilterSheet: View {
                 amountSection
                 if !accounts.isEmpty { accountSection }
                 categorySection
+                reimbursementSection
                 moreSection
             }
             .navigationTitle("Filters")
@@ -423,6 +461,12 @@ struct FilterSheet: View {
         }
     }
 
+    private var reimbursementSection: some View {
+        Section {
+            Toggle("Waiting to be paid back", isOn: $draft.awaitingReimbursement)
+        }
+    }
+
     // MARK: Plus and Pro
 
     private var moreSection: some View {
@@ -589,6 +633,12 @@ struct ActiveFilterChipBar: View {
                     }
                 }
 
+                if filter.awaitingReimbursement {
+                    chip(label: "Waiting to be paid back", icon: "clock.arrow.circlepath", color: .orange) {
+                        filter.awaitingReimbursement = false
+                    }
+                }
+
                 if filter.hasReceipt {
                     chip(label: "Has receipt", icon: "doc.text.viewfinder", color: .secondary) {
                         filter.hasReceipt = false
@@ -604,6 +654,17 @@ struct ActiveFilterChipBar: View {
                         color: .secondary
                     ) {
                         filter.merchantSubstring = ""
+                    }
+                }
+
+                if let sub = filter.subcategory {
+                    let cat = allCategories.first { $0.id == sub.categoryID }
+                    chip(
+                        label: sub.label,
+                        icon: cat?.iconKey ?? "square.grid.2x2",
+                        color: cat.map { Color(hex: $0.colorHex) } ?? .secondary
+                    ) {
+                        filter.subcategory = nil
                     }
                 }
 
@@ -656,6 +717,8 @@ struct ActiveFilterChipBar: View {
             + (filter.includeUncategorized ? 1 : 0)
             + filter.addedBy.count
             + (filter.hasReceipt ? 1 : 0)
+            + (filter.awaitingReimbursement ? 1 : 0)
+            + (filter.subcategory == nil ? 0 : 1)
             + selectedCategories.count
             + selectedAccounts.count
     }

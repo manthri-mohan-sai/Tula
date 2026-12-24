@@ -23,6 +23,7 @@ struct AllExpensesView: View {
     @PrimaryCurrency private var currencyCode
 
     @State private var searchText: String = ""
+    @State private var showingMoneyBack = false
     @State private var editingExpense: Expense?
     @State private var expenseToDelete: Expense?
     @State private var isSearchPresented: Bool = false
@@ -147,7 +148,8 @@ struct AllExpensesView: View {
 
     private func makeSnapshot() -> Snapshot {
         let filtered = applyFilters()
-        let grandTotal = filtered.reduce(0) { $0 + $1.amount }
+        // With a subcategory filter a bill counts only its matching items' share.
+        let grandTotal = filtered.reduce(0) { $0 + filter.amount(of: $1) }
         let cal = Calendar.current
         let sections: [DaySection]
 
@@ -178,7 +180,7 @@ struct AllExpensesView: View {
                     id: day,
                     label: label,
                     expenses: dayExpenses,
-                    total: dayExpenses.reduce(0) { $0 + $1.amount }
+                    total: dayExpenses.reduce(0) { $0 + filter.amount(of: $1) }
                 )
             }
         }
@@ -290,6 +292,7 @@ struct AllExpensesView: View {
         .sheet(item: $editingExpense) { expense in
             AddExpenseView(existingExpense: expense)
         }
+        .sheet(isPresented: $showingMoneyBack) { MoneyBackSheet() }
         .sheet(isPresented: $showingFilterSheet) {
             FilterSheet(
                 filter: $filter,
@@ -343,18 +346,24 @@ struct AllExpensesView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                ForEach(SortOrder.allCases, id: \.self) { order in
-                    Button {
-                        withAnimation(AppAnimation.snappy) {
-                            sortOrder = order
-                        }
-                    } label: {
-                        if order == sortOrder {
-                            Label(order.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(order.rawValue)
+                Section("Sort") {
+                    ForEach(SortOrder.allCases, id: \.self) { order in
+                        Button {
+                            withAnimation(AppAnimation.snappy) {
+                                sortOrder = order
+                            }
+                        } label: {
+                            if order == sortOrder {
+                                Label(order.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(order.rawValue)
+                            }
                         }
                     }
+                }
+                // A yearly car allowance or one office payment covering several bills.
+                Button { showingMoneyBack = true } label: {
+                    Label("Money came back for bills…", systemImage: "arrow.uturn.backward.circle")
                 }
             } label: {
                 Image(systemName: "arrow.up.arrow.down")
@@ -404,6 +413,9 @@ struct AllExpensesView: View {
         guard !snapshot.isEmpty else { return "" }
         let count = snapshot.filtered.count
         let countText = String(AttributedString(localized: "^[\(count) transaction](inflect: true)").characters)
+        if let sub = filter.subcategory {
+            return "\(countText) · \(Currency.format(snapshot.grandTotal, code: currencyCode)) in \(sub.name ?? "everything else")"
+        }
         return "\(countText) · \(Currency.format(snapshot.grandTotal, code: currencyCode))"
     }
 

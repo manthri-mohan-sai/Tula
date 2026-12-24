@@ -51,10 +51,10 @@ enum WidgetRefresh {
         // and vault spend is left out entirely — not even as a total.
         let scope = PrivacyScope.make(in: context)
         let monthExpenses = ((try? context.fetch(monthExpenseFetch)) ?? []).filter { !scope.isPrivate($0) }
-        let monthTotal = monthExpenses.reduce(0) { $0 + $1.amount }
+        let monthTotal = monthExpenses.reduce(0) { $0 + $1.spendAmount }
         let todayTotal = monthExpenses
             .filter { $0.date >= dayStart }
-            .reduce(0) { $0 + $1.amount }
+            .reduce(0) { $0 + $1.spendAmount }
 
         // Active budgets — all periods, all scopes.
         let budgetFetch = FetchDescriptor<Budget>(
@@ -105,7 +105,7 @@ enum WidgetRefresh {
                   let end = calendar.date(byAdding: .day, value: 1, to: start) else { continue }
             let total = monthExpenses
                 .filter { $0.date >= start && $0.date < end }
-                .reduce(0) { $0 + $1.amount }
+                .reduce(0) { $0 + $1.spendAmount }
             dailyTotals[6 - daysAgo] = total
         }
 
@@ -114,7 +114,7 @@ enum WidgetRefresh {
         var monthDailyTotals = Array(repeating: 0.0, count: todayIndex + 1)
         for expense in monthExpenses {
             let index = calendar.component(.day, from: expense.date) - 1
-            if monthDailyTotals.indices.contains(index) { monthDailyTotals[index] += expense.amount }
+            if monthDailyTotals.indices.contains(index) { monthDailyTotals[index] += expense.spendAmount }
         }
 
         // Category breakdown — group this month's expenses by category.
@@ -123,18 +123,18 @@ enum WidgetRefresh {
             var privateTotal = 0.0
             for expense in monthExpenses {
                 if scope.isPrivate(expense) {
-                    privateTotal += expense.amount
+                    privateTotal += expense.spendAmount
                     continue
                 }
                 guard let cat = expense.category else { continue }
                 let key = cat.id
                 if var existing = totals[key] {
-                    existing.amount += expense.amount
+                    existing.amount += expense.spendAmount
                     totals[key] = existing
                 } else {
                     totals[key] = (
                         category: (name: cat.name, colorHex: cat.colorHex, iconKey: cat.iconKey),
-                        amount: expense.amount
+                        amount: expense.spendAmount
                     )
                 }
             }
@@ -170,7 +170,7 @@ enum WidgetRefresh {
             )
             return ((try? context.fetch(fetch)) ?? []).filter { !scope.isPrivate($0) }
         }()
-        let lastMonthTotal = lastMonthExpenses.reduce(0) { $0 + $1.amount }
+        let lastMonthTotal = lastMonthExpenses.reduce(0) { $0 + $1.spendAmount }
 
         // Same calendar day last month.
         let lastMonthSameDayTotal: Double = {
@@ -178,7 +178,7 @@ enum WidgetRefresh {
                   let sameDayEnd = calendar.date(byAdding: .day, value: 1, to: sameDay) else { return 0 }
             return lastMonthExpenses
                 .filter { $0.date >= sameDay && $0.date < sameDayEnd }
-                .reduce(0) { $0 + $1.amount }
+                .reduce(0) { $0 + $1.spendAmount }
         }()
 
         // Last month from day 1 through today's day number (month-to-date).
@@ -191,7 +191,7 @@ enum WidgetRefresh {
                   ) else { return 0 }
             return lastMonthExpenses
                 .filter { $0.date >= prevMonthStart && $0.date < cutoff }
-                .reduce(0) { $0 + $1.amount }
+                .reduce(0) { $0 + $1.spendAmount }
         }()
 
         let primaryCurrencyCode = UserDefaults.standard

@@ -40,10 +40,10 @@ nonisolated struct SyncMergeSummary: Equatable, Sendable {
 
 nonisolated enum SyncMergePlanner {
     /// Parents before children. Synced records are applied in this order too.
-    static let order = ["account", "category", "recurringRule", "merchantRule", "itemRule", "budget",
+    static let order = ["account", "category", "recurringRule", "merchantRule", "itemRule", "supplier", "budget",
                         "expense", "transfer", "balanceAdjustment", "debt"]
     private static let refs = ["categoryID", "accountID", "fromAccountID", "toAccountID", "recurringRuleID"]
-    private static let namedTypes: Set<String> = ["account", "category", "merchantRule", "recurringRule", "debt"]
+    private static let namedTypes: Set<String> = ["account", "category", "merchantRule", "recurringRule", "debt", "supplier"]
 
     static func plan(local: [SyncMergeRecord], remote: [SyncMergeRecord], calendar: Calendar = .current) -> SyncMergePlan {
         var idMap: [String: String] = [:]
@@ -88,6 +88,7 @@ nonisolated enum SyncMergePlanner {
         case "category": parts = [norm(o["name"])]
         case "merchantRule": parts = [norm(o["pattern"])]
         case "itemRule": parts = [norm(o["pattern"])]
+        case "supplier": parts = [norm(o["name"]), norm(o["item"])]
         case "budget": parts = [id(o["categoryID"]), o["periodRaw"] as? String ?? "monthly", String((o["isVault"] as? Bool) ?? false)]
         case "recurringRule": parts = [norm(o["name"]), o["kind"] as? String ?? "", money(o["amount"]), o["frequency"] as? String ?? ""]
         // A blank merchant falls back to the note so two different unnamed spends don't look alike.

@@ -117,7 +117,7 @@ enum InsightEngine {
 
         let todayStart = calendar.startOfDay(for: now)
         let todayExpenses = expenses.filter { $0.date >= todayStart }
-        let todayTotal = todayExpenses.reduce(0) { $0 + $1.amount }
+        let todayTotal = todayExpenses.reduce(0) { $0 + $1.spendAmount }
 
         if todayExpenses.isEmpty {
             // Quiet day prompt — encourages logging habit
@@ -143,14 +143,14 @@ enum InsightEngine {
             ))
 
             // Biggest single expense today
-            if let biggest = todayExpenses.max(by: { $0.amount < $1.amount }),
-               biggest.amount >= todayTotal * 0.4,
+            if let biggest = todayExpenses.max(by: { $0.spendAmount < $1.spendAmount }),
+               biggest.spendAmount >= todayTotal * 0.4,
                todayExpenses.count > 1 {
                 let label = biggest.merchant ?? biggest.category?.name ?? "Top spend"
                 insights.append(Insight(
                     id: "biggestToday",
                     kind: .biggestToday,
-                    title: Currency.format(biggest.amount, code: currencyCode),
+                    title: Currency.format(biggest.spendAmount, code: currencyCode),
                     detail: "Biggest today — \(label).",
                     icon: "flame.fill",
                     color: .red,
@@ -183,14 +183,14 @@ enum InsightEngine {
            let lastMonthStart = calendar.date(byAdding: .month, value: -1, to: monthStart) {
 
             let thisMonth = expenses.filter { $0.date >= monthStart }
-            let thisTotal = thisMonth.reduce(0) { $0 + $1.amount }
+            let thisTotal = thisMonth.reduce(0) { $0 + $1.spendAmount }
 
             // Fair comparison: same number of days elapsed.
             let day = calendar.component(.day, from: now)
             if let cap = calendar.date(byAdding: .day, value: day, to: lastMonthStart) {
                 let lastWindow = expenses
                     .filter { $0.date >= lastMonthStart && $0.date < cap }
-                    .reduce(0) { $0 + $1.amount }
+                    .reduce(0) { $0 + $1.spendAmount }
 
                 if lastWindow > 0 && thisTotal > 0 {
                     let change = (thisTotal - lastWindow) / lastWindow
@@ -218,11 +218,11 @@ enum InsightEngine {
 
         if let monthStart = calendar.dateInterval(of: .month, for: now)?.start {
             let thisMonth = expenses.filter { $0.date >= monthStart }
-            let thisMonthTotal = thisMonth.reduce(0) { $0 + $1.amount }
+            let thisMonthTotal = thisMonth.reduce(0) { $0 + $1.spendAmount }
             let categoryTotals = Dictionary(grouping: thisMonth) { $0.category?.id }
                 .compactMapValues { exps -> (Category, Double)? in
                     guard let cat = exps.first?.category else { return nil }
-                    return (cat, exps.reduce(0) { $0 + $1.amount })
+                    return (cat, exps.reduce(0) { $0 + $1.spendAmount })
                 }
 
             guard let trailingStart = calendar.date(byAdding: .day, value: -90, to: now) else {
@@ -240,7 +240,7 @@ enum InsightEngine {
                 // a large relative spike in a 1% category is noise, not signal.
                 guard thisMonthTotal > 0, amount / thisMonthTotal >= 0.05 else { continue }
 
-                let trailingTotal = catTrailing.reduce(0) { $0 + $1.amount }
+                let trailingTotal = catTrailing.reduce(0) { $0 + $1.spendAmount }
                 guard trailingTotal > 0 else { continue }
 
                 let activeMonths = Set(catTrailing.map { calendar.component(.month, from: $0.date) }).count
@@ -313,10 +313,10 @@ enum InsightEngine {
             if day >= 4, let cap = calendar.date(byAdding: .day, value: day, to: lastMonthStart) {
                 let lastWindow = expenses
                     .filter { $0.date >= lastMonthStart && $0.date < cap }
-                    .reduce(0) { $0 + $1.amount }
+                    .reduce(0) { $0 + $1.spendAmount }
                 let thisTotal = expenses
                     .filter { $0.date >= monthStart }
-                    .reduce(0) { $0 + $1.amount }
+                    .reduce(0) { $0 + $1.spendAmount }
 
                 if lastWindow > 0, thisTotal > 0, thisTotal < lastWindow {
                     let saved = lastWindow - thisTotal
@@ -338,18 +338,18 @@ enum InsightEngine {
 
         // MARK: Spending anomaly (single expense unusually large)
 
-        if let biggest = todayExpenses.max(by: { $0.amount < $1.amount }) {
+        if let biggest = todayExpenses.max(by: { $0.spendAmount < $1.spendAmount }) {
             let trailing30Start = calendar.date(byAdding: .day, value: -30, to: now) ?? now
             let trailing = expenses.filter { $0.date >= trailing30Start && $0.date < todayStart }
             if !trailing.isEmpty {
-                let avg = trailing.reduce(0) { $0 + $1.amount } / Double(trailing.count)
-                if avg > 0 && biggest.amount > avg * 5 && biggest.amount > 500 {
+                let avg = trailing.reduce(0) { $0 + $1.spendAmount } / Double(trailing.count)
+                if avg > 0 && biggest.spendAmount > avg * 5 && biggest.spendAmount > 500 {
                     let label = biggest.merchant ?? biggest.category?.name ?? "expense"
                     insights.append(Insight(
                         id: "anomaly-\(biggest.id)",
                         kind: .anomaly,
                         title: "\(label) is unusually high",
-                        detail: "\(Currency.format(biggest.amount, code: currencyCode)) — \(Int((biggest.amount / avg).rounded()))x your average transaction.",
+                        detail: "\(Currency.format(biggest.spendAmount, code: currencyCode)) — \(Int((biggest.spendAmount / avg).rounded()))x your average transaction.",
                         icon: "exclamationmark.triangle.fill",
                         color: .red,
                         priority: 5
@@ -501,7 +501,7 @@ enum InsightEngine {
         var spendByDay: [Date: Double] = [:]
         for expense in expenses {
             let day = calendar.startOfDay(for: expense.date)
-            spendByDay[day, default: 0] += expense.amount
+            spendByDay[day, default: 0] += expense.spendAmount
         }
 
         var streak = 0

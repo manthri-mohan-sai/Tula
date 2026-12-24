@@ -81,6 +81,8 @@ struct ExpenseRow: View {
             }
         }
         if let category = expense.category {
+            // "Groceries · Groceries": an item or note that just repeats the category.
+            if parts.last?.caseInsensitiveCompare(category.name) == .orderedSame { parts.removeLast() }
             parts.append(category.name)
         }
         if let account = expense.account {
@@ -108,6 +110,35 @@ struct ExpenseRow: View {
             return expense.orderedItems.map { ExpenseItem(name: $0.name, price: $0.price ?? 0, quantity: $0.quantity) }
         }
         return parsedItems.items
+    }
+
+    /// The sheet's items with where each was sorted, worked out the way Stats
+    /// counts them (CategoryShare), so the two always agree. Built only when
+    /// the sheet opens.
+    private func sheetItems() -> [ExpenseItem] {
+        guard !expense.items.isEmpty else { return parsedItems.items }
+        let bill = expense.category
+        var names: [UUID: String] = [:]
+        if let context = expense.modelContext {
+            let other = Set(expense.items.compactMap(\.categoryID)).subtracting([bill?.id].compactMap { $0 })
+            for id in other {
+                var descriptor = FetchDescriptor<Category>(predicate: #Predicate { $0.id == id })
+                descriptor.fetchLimit = 1
+                if let category = try? context.fetch(descriptor).first { names[id] = category.name }
+            }
+        }
+        return expense.orderedItems.map { item in
+            let elsewhere = item.categoryID.flatMap { $0 == bill?.id ? nil : $0 }
+            let subcategory = item.subcategory ?? (elsewhere == nil
+                ? ItemTaxonomy.classify(item.name, billCategory: bill?.name, available: [])?.subcategory
+                : nil)
+            let group: String? = if let elsewhere, let name = names[elsewhere] {
+                subcategory.map { "\(name) › \($0)" } ?? name
+            } else {
+                subcategory
+            }
+            return ExpenseItem(name: item.name, price: item.price ?? 0, quantity: item.quantity, group: group)
+        }
     }
 
     /// Total shown in the items sheet: the expense amount once items carry prices.
@@ -209,6 +240,7 @@ struct ExpenseRow: View {
                         .font(.tula(.caption2, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
+                ReimbursementTag(expense: expense)
                 Text(relativeDateString(for: expense.date))
                     .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
@@ -235,7 +267,7 @@ struct ExpenseRow: View {
                 date: expense.date,
                 categoryName: expense.category?.name ?? "Uncategorized",
                 receiptImageData: expense.receiptImageData,
-                items: displayItems,
+                items: sheetItems(),
                 total: itemsTotal
             )
             .presentationDetents([.medium, .large])
@@ -337,6 +369,11 @@ struct ExpenseRow: View {
         }
         if let discount = expense.discount, discount > 0 {
             parts.append("\(Currency.format(discount, code: currencyCode)) discount")
+        }
+        if expense.isAwaitingReimbursement {
+            parts.append("waiting to be paid back \(Currency.format(expense.reimburseExpectedAmount, code: currencyCode))")
+        } else if let back = expense.reimbursedAmount, expense.reimbursedAt != nil {
+            parts.append("\(Currency.format(back, code: currencyCode)) paid back")
         }
         if let cat = expense.category { parts.append(cat.name) } else { parts.append("Needs review") }
         if let acc = expense.account { parts.append(acc.name) }

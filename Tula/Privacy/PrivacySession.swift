@@ -311,7 +311,7 @@ final class PrivacySession {
     func privateAggregate(_ expenses: [Expense]) -> PrivateAggregate {
         guard !scope.isEmpty || expenses.contains(where: \.isPrivate) else { return .none }
         let hidden = expenses.filter { isHiddenFromMainViews($0) }
-        return PrivacyFilter.aggregate(hidden, amount: \.amount)
+        return PrivacyFilter.aggregate(hidden, amount: \.spendAmount)
     }
 
     func visibleAccounts(_ accounts: [Account]) -> [Account] {
