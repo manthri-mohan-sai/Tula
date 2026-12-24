@@ -67,9 +67,7 @@ final class AppServices {
             await relayAppCheckToken()
         }
         account = backend.accountSummary
-        UserName.adopt(account.displayName)
-        // Names set on this phone before they were kept on the account reach it here.
-        await saveNameToAccount()
+        await syncName()
         purchases.configureIfPossible(appUserID: uid)
         if let uid {
             await purchases.logIn(uid)
@@ -78,6 +76,7 @@ final class AppServices {
         await trial.startIfNeeded(backend: backend, store: entitlements)
         lastForegroundRefresh = .now
         entitlementsDidChange()
+        await syncName(refresh: true)
     }
 
     func handleBecameActive() {
@@ -103,6 +102,7 @@ final class AppServices {
                 await trial.startIfNeeded(backend: backend, store: entitlements)
             }
             entitlementsDidChange()
+            await syncName(refresh: true)
         }
     }
 
@@ -162,8 +162,7 @@ final class AppServices {
 
     private func completeSignIn(_ outcome: SignInOutcome) async -> SignInOutcome {
         account = backend.accountSummary
-        UserName.adopt(account.displayName)
-        await saveNameToAccount()
+        await syncName()
         switch outcome {
         case .linked(let uid), .switchedToExisting(let uid):
             await purchases.logIn(uid)
@@ -176,16 +175,35 @@ final class AppServices {
         return outcome
     }
 
-    /// Saves the name set on this phone to the signed-in account, so other phones
-    /// pick it up when they sign in. Best effort: the name always stays here.
-    func saveNameToAccount() async {
-        guard account.isSignedIn else { return }
+    /// Keeps the profile name the same on every phone signed in to the
+    /// account (see `UserName.reconcile`). `refresh` asks the server for the
+    /// account first; without it only the cached account is compared.
+    /// Best effort: the name always stays on this phone.
+    func syncName(refresh: Bool = false) async {
+        guard account.isSignedIn, let uid = account.uid else { return }
+        if refresh {
+            await backend.reloadAccount()
+            account = backend.accountSummary
+        }
         let defaults = UserDefaults.standard
-        let name = UserName.fullName(first: defaults.string(forKey: UserName.key) ?? "",
-                                     last: defaults.string(forKey: UserName.lastKey) ?? "")
-        guard name != account.displayName else { return }
-        try? await backend.setDisplayName(name)
-        account = backend.accountSummary
+        let syncedKey = UserName.syncedKeyPrefix + uid
+        let local = UserName.fullName(first: defaults.string(forKey: UserName.key) ?? "",
+                                      last: defaults.string(forKey: UserName.lastKey) ?? "")
+        let trimmed = account.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let accountName = trimmed.isEmpty ? nil : trimmed
+        switch UserName.reconcile(local: local, account: accountName,
+                                  lastSynced: defaults.string(forKey: syncedKey)) {
+        case .inSync:
+            defaults.set(local, forKey: syncedKey)
+        case .adopt(let name):
+            UserName.replace(with: name)
+            defaults.set(name, forKey: syncedKey)
+        case .push(let name):
+            try? await backend.setDisplayName(name)
+            account = backend.accountSummary
+            // Only once the account really has it; a failed save is retried on the next sync.
+            if account.displayName == name { defaults.set(name, forKey: syncedKey) }
+        }
     }
 
     /// Signs out of the linked account and continues as a fresh anonymous

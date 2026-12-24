@@ -79,6 +79,8 @@ protocol TulaBackend: AnyObject, Sendable {
     func signOut() throws
     /// Saves the name on the signed-in account so other devices pick it up. No-op when anonymous.
     func setDisplayName(_ name: String?) async throws
+    /// Reloads the signed-in account from the server, to see a name set on another device.
+    func reloadAccount() async
     /// Monthly report email opt-in (CONTRACT.md v1.3).
     func setReportEmail(enabled: Bool) async throws
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws
@@ -126,6 +128,7 @@ final class UnavailableTulaBackend: TulaBackend {
     func reauthenticateGoogle(idToken: String, accessToken: String) async -> Bool { false }
     func signOut() throws {}
     func setDisplayName(_ name: String?) async throws {}
+    func reloadAccount() async {}
     func setReportEmail(enabled: Bool) async throws { throw BackendError.notConfigured }
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws {
         throw BackendError.notConfigured
@@ -315,6 +318,11 @@ final class FirebaseTulaBackend: TulaBackend {
         } catch {
             throw Self.map(error)
         }
+    }
+
+    func reloadAccount() async {
+        guard isConfigured, let user = Auth.auth().currentUser, !user.isAnonymous else { return }
+        try? await user.reload()
     }
 
     func signOut() throws {

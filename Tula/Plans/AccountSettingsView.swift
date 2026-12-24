@@ -2,9 +2,9 @@
 //  AccountSettingsView.swift
 //  Tula
 //
-//  Settings › Account: name, Tula ID, optional Sign in with Apple (links the
-//  anonymous account, keeping the uid), sign out, export all data, delete
-//  account.
+//  Settings › Account: who is signed in and on which plan, logins (linking
+//  keeps the anonymous uid), export all data, support with the Tula ID,
+//  sign out, delete account.
 //
 
 import SwiftUI
@@ -28,6 +28,7 @@ struct AccountSettingsView: View {
     @State private var errorMessage: String?
     @State private var infoMessage: String?
     @State private var copied = false
+    @State private var showingNameEditor = false
     @State private var exportedFile: ExportedFile?
     @State private var showingExportPrivacyChoice = false
     @State private var showingIncludePrivateConfirm = false
@@ -40,15 +41,18 @@ struct AccountSettingsView: View {
 
     var body: some View {
         List {
-            nameSection
-            tulaIDSection
+            profileSection
             signInSection
-            dataSection
+            helpSection
+            signOutSection
+            deleteSection
         }
+        .listSectionSpacing(Spacing.lg)
         .navigationTitle("Account")
-        // Names save on every keystroke here; the account copy is written once, on leaving.
-        .onDisappear { Task { await services.saveNameToAccount() } }
+        .navigationDestination(isPresented: $showingNameEditor) { AccountNameView() }
         .navigationBarTitleDisplayMode(.inline)
+        // Confirmation dialogs sit on the rows that open them: on iOS 26 a dialog
+        // animates out of the view it is attached to, and has no origin when attached here.
         .disabled(isWorking)
         .overlay {
             if isWorking {
@@ -61,12 +65,6 @@ struct AccountSettingsView: View {
                 .padding(Spacing.xl)
                 .tulaGlass(cornerRadius: CornerRadius.large)
             }
-        }
-        .confirmationDialog("Private items", isPresented: $showingExportPrivacyChoice, titleVisibility: .visible) {
-            Button("Export without private items") { runExportAll(includePrivate: false) }
-            Button("Include private items…") { showingIncludePrivateConfirm = true }
-        } message: {
-            Text("Private expenses and the vault are left out unless you include them.")
         }
         .alert("Include private items?", isPresented: $showingIncludePrivateConfirm) {
             Button("Include", role: .destructive) { runExportAll(includePrivate: true) }
@@ -91,19 +89,6 @@ struct AccountSettingsView: View {
         )) {
             Button("OK", role: .cancel) { infoMessage = nil }
         }
-        .confirmationDialog("Sign out?", isPresented: $showingSignOutConfirm, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { signOut() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Your data stays on this iPhone. Subscriptions follow your Apple Account — use Restore purchases if you sign in again.")
-        }
-        .confirmationDialog("Delete your account and all data?", isPresented: $showingDeleteConfirm,
-                            titleVisibility: .visible) {
-            Button("Delete everything", role: .destructive) { deleteAccount() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This permanently deletes every expense, account, budget, receipt and setting on this iPhone, and your Tula account on our servers. Export first if you want a copy. This can't be undone.")
-        }
         .alert("Cancel your subscription first", isPresented: $showingCancelSubscriptionFirst) {
             Button("Manage subscription") {
                 Task { await services.purchases.showManageSubscriptions() }
@@ -119,63 +104,71 @@ struct AccountSettingsView: View {
 
     // MARK: Sections
 
-    private var nameSection: some View {
+    private var profileSection: some View {
         Section {
-            TextField("First name", text: $firstName)
-                .textContentType(.givenName)
-                .textInputAutocapitalization(.words)
-                .onChange(of: firstName) { _, new in firstName = String(new.prefix(TextLimits.name)) }
-            TextField("Last name", text: $lastName)
-                .textContentType(.familyName)
-                .textInputAutocapitalization(.words)
-                .onChange(of: lastName) { _, new in lastName = String(new.prefix(TextLimits.name)) }
-        } header: {
-            Text("Name")
-                .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Text("Home greets you by your first name. Signed in, your name is saved to your account so your other phones get it too.")
-                .font(.tula(.footnote))
+            // A button, not a NavigationLink: the row shows an edit icon where the link would put its chevron.
+            Button {
+                showingNameEditor = true
+            } label: {
+                HStack(spacing: Spacing.md) {
+                    profileBadge
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        HStack(spacing: Spacing.sm) {
+                            Text(fullName ?? "Add your name")
+                                .font(.tula(.headline))
+                                .lineLimit(1)
+                            PlanPill(text: services.entitlements.current.plan.displayName.uppercased())
+                        }
+                        Text(profileSubtitle)
+                            .font(.tula(.caption))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "pencil")
+                        .font(.tula(.body, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, Spacing.xs)
+                .contentShape(Rectangle())
+            }
+            .tint(Color.primary)
+            .accessibilityHint("Edits your name")
         }
     }
 
-    private var tulaIDSection: some View {
-        Section {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tula ID")
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                    Text(services.tulaID ?? "Not available")
-                        .font(.tula(.title3).monospaced().weight(.semibold))
-                        .textSelection(.enabled)
-                }
-                Spacer()
-                if let tulaID = services.tulaID {
-                    Button {
-                        UIPasteboard.general.string = tulaID
-                        Haptics.success()
-                        withAnimation { copied = true }
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.5))
-                            withAnimation { copied = false }
-                        }
-                    } label: {
-                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.tula(.subheadline, weight: .semibold))
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(Color.tulaBrandFallback)
-                }
+    private var profileBadge: some View {
+        Group {
+            if let initials {
+                Text(initials).font(.tula(.headline, weight: .semibold))
+            } else {
+                Image(systemName: "person.fill").font(.tula(.headline))
             }
-            .accessibilityElement(children: .combine)
-        } footer: {
-            Group {
-                Text(services.isOnlineServicesAvailable
-                     ? "Share your Tula ID with support if you ever need help with your plan."
-                     : "Tula's online services aren't set up in this build. Everything else works on this device.")
-            }
-            .font(.tula(.footnote))
         }
+        .foregroundStyle(Color.tulaBrandFallback)
+        .frame(width: 48, height: 48)
+        .background(Circle().fill(Color.tulaBrandFallback.opacity(0.14)))
+        .accessibilityHidden(true)
+    }
+
+    private var fullName: String? { UserName.fullName(first: firstName, last: lastName) }
+
+    private var initials: String? {
+        let letters = [firstName, lastName]
+            .compactMap { $0.trimmingCharacters(in: .whitespaces).first }
+            .map { String($0).uppercased() }
+        return letters.isEmpty ? nil : letters.joined()
+    }
+
+    /// Backup state rather than the email, which the login rows already show.
+    private var profileSubtitle: String {
+        guard account.isSignedIn else { return "On this iPhone only" }
+        guard let last = CloudBackupCenter.shared.lastBackupAt else { return "Signed in" }
+        return "Backed up \(last.formatted(.relative(presentation: .named)))"
+    }
+
+    private static func isAppleRelay(_ email: String) -> Bool {
+        email.lowercased().hasSuffix("@privaterelay.appleid.com")
     }
 
     @ViewBuilder
@@ -184,15 +177,13 @@ struct AccountSettingsView: View {
             Section {
                 if account.isSignedIn {
                     loginRow("Apple", providerID: "apple.com", linked: account.isLinkedWithApple, action: startAppleLink) {
-                        Image(systemName: "apple.logo").font(.tula(.title3))
+                        Image(systemName: "apple.logo")
                     }
                     if GoogleSignInFlow.isAvailable || account.isLinkedWithGoogle {
                         loginRow("Google", providerID: "google.com", linked: account.isLinkedWithGoogle, action: startGoogleSignIn) {
-                            Text("G").font(.tulaSystem(size: 19, weight: .bold, design: .rounded))
-                                .foregroundStyle(Color(red: 0.26, green: 0.52, blue: 0.96))
+                            Text("G").font(.tulaSystem(size: 19, weight: .medium, design: .rounded))
                         }
                     }
-                    Button("Sign out", role: .destructive) { showingSignOutConfirm = true }
                 } else {
                     appleButton(.signIn)
                     if GoogleSignInFlow.isAvailable {
@@ -204,37 +195,45 @@ struct AccountSettingsView: View {
                 Text(account.isSignedIn ? "Logins" : "Sign in")
                     .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Group {
-                    Text(account.isSignedIn
-                         ? "Your plan and backups follow this account on any iPhone or Android phone. Link both logins to reach it either way."
-                         : "Optional. Keeps your plan and Tula ID if you reinstall or switch phones, and turns on cloud backup.")
+                if let loginsFooter {
+                    Text(loginsFooter)
+                        .font(.tula(.footnote))
                 }
-                .font(.tula(.footnote))
             }
         }
     }
 
+    /// Nothing once both logins are linked: there is nothing left to do.
+    private var loginsFooter: String? {
+        guard account.isSignedIn else {
+            return "Optional. Keeps your plan and Tula ID if you reinstall or switch phones, and turns on cloud backup."
+        }
+        let googleMissing = GoogleSignInFlow.isAvailable && !account.isLinkedWithGoogle
+        guard !account.isLinkedWithApple || googleMissing else { return nil }
+        return "Your plan and backups follow this account. Link both logins to reach it from an iPhone or an Android phone."
+    }
+
     /// One login in the signed-in card: its address when linked, "Link" when not.
+    /// Apple's relay address means nothing to the user, so it reads "Email hidden".
     private func loginRow<Icon: View>(_ provider: String, providerID: String, linked: Bool,
                                       action: @escaping () -> Void,
                                       @ViewBuilder icon: () -> Icon) -> some View {
-        HStack(spacing: 12) {
-            icon()
-                .frame(width: 28)
-                .accessibilityHidden(true)
+        row(icon: icon) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider)
-                Text(linked ? (account.providerEmails[providerID] ?? "Linked") : "Not linked")
-                    .font(.tula(.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if let email = account.providerEmails[providerID], linked {
+                    Text(Self.isAppleRelay(email) ? "Email hidden" : email)
+                        .font(.tula(.caption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             Spacer()
             if linked {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .accessibilityLabel("Linked")
+                Text("Linked")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
             } else {
                 Button("Link", action: action)
                     .buttonStyle(.bordered)
@@ -244,6 +243,7 @@ struct AccountSettingsView: View {
             }
         }
         .padding(.vertical, 2)
+        .fullWidthSeparator()
     }
 
     private func startAppleLink() {
@@ -290,28 +290,118 @@ struct AccountSettingsView: View {
         }
     }
 
-    private var dataSection: some View {
+    /// Export, support and the Tula ID share one card: three one-line rows don't earn two headers.
+    private var helpSection: some View {
         Section {
-            Button {
-                exportAll()
-            } label: {
-                Label("Export all my data", systemImage: "square.and.arrow.up")
+            actionRow("Export all my data", systemImage: "square.and.arrow.up", action: exportAll)
+                .confirmationDialog("Private items", isPresented: $showingExportPrivacyChoice, titleVisibility: .visible) {
+                    Button("Export without private items") { runExportAll(includePrivate: false) }
+                    Button("Include private items…") { showingIncludePrivateConfirm = true }
+                } message: {
+                    Text("Private expenses and the vault are left out unless you include them.")
+                }
+            actionRow("Contact support", systemImage: "envelope", action: contactSupport)
+            if let tulaID = services.tulaID {
+                Button {
+                    copyTulaID(tulaID)
+                } label: {
+                    row {
+                        Image(systemName: "person.text.rectangle")
+                    } content: {
+                        Text("Tula ID")
+                            .foregroundStyle(Color.primary)
+                        Spacer()
+                        Text(tulaID)
+                            .font(.tulaSystem(.subheadline, design: .monospaced))
+                            .foregroundStyle(Color.secondary)
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.tula(.footnote))
+                            .foregroundStyle(Color.primary)
+                    }
+                }
+                .fullWidthSeparator()
+                .accessibilityLabel("Tula ID \(tulaID)")
+                .accessibilityHint("Copies your Tula ID")
             }
-            Button(role: .destructive) {
+        } footer: {
+            if !services.isOnlineServicesAvailable {
+                Text("Tula's online services aren't set up in this build. Everything else works on this device.")
+                    .font(.tula(.footnote))
+            }
+        }
+    }
+
+    /// A row that does something: icon, label, and a chevron marking it as tappable.
+    private func actionRow(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            row {
+                Image(systemName: systemImage)
+            } content: {
+                Text(title)
+                    .foregroundStyle(Color.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.tula(.caption2, weight: .semibold))
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .accessibilityHidden(true)
+            }
+        }
+        .fullWidthSeparator()
+    }
+
+    /// The one layout every row uses: a fixed icon column in the text colour, so rows
+    /// line up and match whatever the glyph's shape. Colours are explicit because a
+    /// list button would otherwise tint icons and hierarchical styles amber.
+    private func row<Icon: View, Content: View>(@ViewBuilder icon: () -> Icon,
+                                                @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: Spacing.md) {
+            icon()
+                .font(.tula(.body))
+                .foregroundStyle(Color.primary)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            content()
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Kept apart from the logins so a stray tap on a login row can't reach it.
+    @ViewBuilder
+    private var signOutSection: some View {
+        if services.isOnlineServicesAvailable && account.isSignedIn {
+            Section {
+                Button("Sign out") { showingSignOutConfirm = true }
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .confirmationDialog("Sign out?", isPresented: $showingSignOutConfirm, titleVisibility: .visible) {
+                        Button("Sign out", role: .destructive) { signOut() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Your data stays on this iPhone. Subscriptions follow your Apple Account — use Restore purchases if you sign in again.")
+                    }
+            }
+        }
+    }
+
+    private var deleteSection: some View {
+        Section {
+            Button("Delete account", role: .destructive) {
                 if services.purchases.hasActiveSubscription {
                     showingCancelSubscriptionFirst = true
                 } else {
                     showingDeleteConfirm = true
                 }
-            } label: {
-                Label("Delete account", systemImage: "trash")
             }
-        } header: {
-            Text("Your data")
-                .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Text("Export creates a ZIP with every expense (CSV and JSON), your receipt photos and what our servers hold about you. Export and delete are free on every plan.")
-                .font(.tula(.footnote))
+            .font(.tula(.subheadline))
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .confirmationDialog("Delete your account and all data?", isPresented: $showingDeleteConfirm,
+                                titleVisibility: .visible) {
+                Button("Delete everything", role: .destructive) { deleteAccount() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently deletes every expense, account, budget, receipt and setting on this iPhone, and your Tula account on our servers. Export first if you want a copy. This can't be undone.")
+            }
         }
     }
 
@@ -338,6 +428,34 @@ struct AccountSettingsView: View {
                     infoMessage = "Signed in to your existing Tula account. Your plan from that account now applies here."
                 }
             }
+        }
+    }
+
+    private func copyTulaID(_ tulaID: String) {
+        UIPasteboard.general.string = tulaID
+        Haptics.success()
+        withAnimation { copied = true }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { copied = false }
+        }
+    }
+
+    /// Opens a mail draft that already carries the Tula ID, so support never has to ask for it.
+    private func contactSupport() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = TulaSupport.email
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: "Tula support"),
+            URLQueryItem(name: "body", value: "\n\n---\nTula ID: \(services.tulaID ?? "not available")\nApp version: \(version) (iOS)"),
+        ]
+        guard let url = components.url else { return }
+        Task {
+            if await UIApplication.shared.open(url) { return }
+            UIPasteboard.general.string = TulaSupport.email
+            infoMessage = "No mail app is set up. Write to \(TulaSupport.email) — the address has been copied."
         }
     }
 
@@ -406,4 +524,15 @@ struct AccountSettingsView: View {
     static func sha256(_ input: String) -> String {
         SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+private extension View {
+    /// Starts the row divider at the row's leading edge instead of at its text.
+    func fullWidthSeparator() -> some View {
+        alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+}
+
+enum TulaSupport {
+    static let email = "tula.support@gmail.com"
 }

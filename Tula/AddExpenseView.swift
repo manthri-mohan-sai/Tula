@@ -323,14 +323,8 @@ struct AddExpenseView: View {
                     itemsSection
                         .padding(.horizontal, Spacing.xl)
 
-                    if !splitModeActive && (amount > 0 || reimburse.isSet) {
-                        ReimbursementCard(draft: $reimburse, amount: amount, paidFrom: selectedAccount?.id)
-                            .padding(.horizontal, Spacing.xl)
-                    }
-
-                    // Receipt photo — optional attachment with OCR pre-fill.
-                    // Lives after the main fields so the photo workflow
-                    // doesn't disrupt the primary text-entry flow.
+                    // Receipt and money back: the optional extras, after the main
+                    // fields so they don't disrupt the primary text-entry flow.
                     receiptSection
                         .padding(.horizontal, Spacing.xl)
 
@@ -1531,7 +1525,11 @@ struct AddExpenseView: View {
                         }
                         if let tally = ItemsTally.of(items, tax: tax, discount: discount, expense: amount) {
                             Divider()
-                            itemsTallyRow(tally)
+                            if tally.expense > 0, !tally.matches {
+                                itemsMismatchRow(tally)
+                            } else {
+                                itemsTallyRow(tally)
+                            }
                         }
                     }
                 }
@@ -1586,6 +1584,41 @@ struct AddExpenseView: View {
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.vertical, Spacing.md - 2)
+    }
+
+    /// Says how far the items are from the expense, with the one tap that closes the gap:
+    /// an item for what's unlisted, or the total moved to what the items come to.
+    private func itemsMismatchRow(_ tally: ItemsTally) -> some View {
+        let fmt = { (v: Double) in Currency.format(v, code: currencyCode, showDecimals: v.rounded() != v) }
+        let short = tally.gap > 0
+        return HStack(spacing: Spacing.sm) {
+            Text(short ? "\(fmt(tally.expected)) of \(fmt(tally.expense)) listed"
+                       : "\(fmt(-tally.gap)) over \(fmt(tally.expense))")
+                .font(.tula(.footnote, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: Spacing.sm)
+            Button(short ? "Add \(fmt(tally.gap)) item" : "Set total to \(fmt(tally.expected))") {
+                Haptics.tap()
+                withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+                    if short {
+                        items.append(EditableItem(name: "Other", price: tally.gap))
+                    } else {
+                        amount = tally.expected
+                    }
+                }
+            }
+            .font(.tula(.footnote, weight: .semibold))
+            .buttonStyle(.borderless)
+        }
+        .foregroundStyle(.orange)
+        .padding(.horizontal, Spacing.lg)
+        .padding(.vertical, Spacing.md - 2)
+        .background(
+            UnevenRoundedRectangle(bottomLeadingRadius: CornerRadius.medium, bottomTrailingRadius: CornerRadius.medium,
+                                   style: .continuous)
+                .fill(Color.orange.opacity(0.12))
+        )
     }
 
     private var taxDiscountRows: some View {
@@ -1668,12 +1701,25 @@ struct AddExpenseView: View {
     // merchant fields receive a small sparkle marker (in their detail row)
     // indicating "Tula filled this from the receipt — verify before save."
 
+    private var showsMoneyBack: Bool { !splitModeActive && (amount > 0 || reimburse.isSet) }
+
+    /// "Receipt" and "Money back" as rows of one card. An attached receipt keeps a card
+    /// of its own above: it is a photo with actions, not a row.
     private var receiptSection: some View {
-        Group {
+        VStack(spacing: Spacing.xl) {
             if let image = receiptImage {
                 receiptThumbnailCard(image: image)
-            } else {
-                receiptEmptyCard
+            }
+            if receiptImage == nil || showsMoneyBack {
+                Card(padding: 0, cornerRadius: CornerRadius.medium) {
+                    VStack(spacing: 0) {
+                        if receiptImage == nil { receiptEmptyRow }
+                        if receiptImage == nil && showsMoneyBack { Divider().padding(.leading, 56) }
+                        if showsMoneyBack {
+                            ReimbursementRows(draft: $reimburse, amount: amount, paidFrom: selectedAccount?.id)
+                        }
+                    }
+                }
             }
         }
         .confirmationDialog(
@@ -1735,20 +1781,19 @@ struct AddExpenseView: View {
         }
     }
 
-    /// Empty receipt card — invites the user to add a photo. Quiet,
-    /// optional-looking by design; receipts are extra, not required.
-    private var receiptEmptyCard: some View {
+    /// The receipt row while none is attached. Quiet by design: receipts are extra, not required.
+    private var receiptEmptyRow: some View {
         Button {
             Haptics.tap()
             showingReceiptSourcePicker = true
         } label: {
             HStack(spacing: Spacing.md) {
                 Image(systemName: "doc.text.viewfinder")
-                    .font(.tula(.title3))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Add receipt")
+                    Text("Receipt")
                         .font(.tula(.subheadline, weight: .medium))
                         .foregroundStyle(.primary)
                     Text(EntitlementsStore.shared.access(.scanCloud).isGranted
@@ -1758,30 +1803,18 @@ struct AddExpenseView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Text("Add")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
                 Image(systemName: "chevron.right")
-                    .font(.tula(.caption, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
-            .padding(Spacing.md)
-            .background(
-                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
-                    .fill(Color.tulaCardSurface)
-            )
+            .padding(Spacing.lg)
+            .contentShape(Rectangle())
             .accessibilityHint("Opens camera or photo library to scan a receipt")
-            .overlay(
-                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            )
         }
-        .buttonStyle(PressableScaleStyle(scale: 0.98))
-        .confirmationDialog("Delete this expense?",
-                            isPresented: $showingDeleteConfirm,
-                            titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { delete() }
-            Button("Cancel", role: .cancel) { }
-        } message: {
-            Text("This action can't be undone.")
-        }
+        .buttonStyle(.plain)
     }
 
     @State private var showingFullReceipt = false
@@ -2755,6 +2788,16 @@ struct AddExpenseView: View {
             )
         }
         .buttonStyle(PressableScaleStyle(scale: 0.98))
+        // On the button itself: it used to hang off the empty receipt row, so an
+        // expense with a receipt attached had nowhere to show it.
+        .confirmationDialog("Delete this expense?",
+                            isPresented: $showingDeleteConfirm,
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { delete() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("This action can't be undone.")
+        }
     }
 
     // MARK: - Account Priority
