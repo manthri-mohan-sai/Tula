@@ -94,7 +94,11 @@ final class MonthlyReportCenter {
         if !reports.contains(where: { $0.month == key }) {
             months.append(previous)
         }
-        for stale in reports where stale.verdict == nil || stale.recap == nil {
+        // Once, so reports saved before "Paid back" existed gain it.
+        let paidBackKey = "monthlyReports.rebuiltForPaidBack"
+        let rebuildAll = !UserDefaults.standard.bool(forKey: paidBackKey)
+        if rebuildAll { UserDefaults.standard.set(true, forKey: paidBackKey) }
+        for stale in reports where rebuildAll || stale.verdict == nil || stale.recap == nil {
             if let date = DayKey.date(from: stale.month + "-15", calendar: calendar) {
                 months.append(date)
             }

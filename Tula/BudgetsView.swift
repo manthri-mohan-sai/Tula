@@ -227,7 +227,8 @@ struct BudgetsView: View {
                 } label: {
                     BudgetCard(budget: budget,
                                spent: shownSpend.spent(budget),
-                               currencyCode: currencyCode)
+                               currencyCode: currencyCode,
+                               waiting: shownSpend.waiting(budget))
                         .overlay(alignment: .topTrailing) {
                             if pausedBudgetIDs.contains(budget.id) {
                                 PausedPlanBadge()
@@ -835,6 +836,8 @@ struct BudgetCard: View {
     let budget: Budget
     let spent: Double
     let currencyCode: String
+    /// Waiting to be paid back; still counts toward the budget.
+    var waiting: Double = 0
 
     private var progressValue: Double { budget.progress(spent: spent) }
     private var remaining: Double { budget.amount - spent }
@@ -956,6 +959,12 @@ struct BudgetCard: View {
                         .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                    if waiting > 0 {
+                        Text("Includes \(Currency.format(waiting, code: currencyCode)) waiting to be paid back")
+                            .font(.tula(.caption2))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 Spacer(minLength: 8)
                 budgetRing

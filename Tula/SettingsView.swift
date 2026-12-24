@@ -233,6 +233,16 @@ struct SettingsView: View {
             settingsLinkRow(title: "Recurring", icon: "arrow.clockwise.circle.fill", color: .orange) {
                 showingRecurring = true
             }
+            NavigationLink {
+                DeliveriesView()
+            } label: {
+                settingsLabel("Daily deliveries", icon: "shippingbox.fill", color: .brown)
+            }
+            NavigationLink {
+                RenewalsView()
+            } label: {
+                settingsLabel("Renewals", icon: "shield.fill", color: .indigo)
+            }
         } header: {
             Text("General")
                 .font(.tula(.subheadline, weight: .medium))

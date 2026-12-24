@@ -183,6 +183,24 @@ struct MonthlyReportTests {
         #expect(MonthlyReportCenter.submissionOutcome(for: .resourceExhausted(reason: "rate")) == .retryLater)
     }
 
+    @Test("paid back counts money received this month and what's still waiting")
+    func paidBack() {
+        let refunds = [
+            // October bill, paid back in December.
+            ReportRefund(date: TestCalendar.day(2026, 10, 5), expected: 68_000, received: 68_000, receivedAt: TestCalendar.day(2026, 12, 3)),
+            // December bill, paid back in January: still waiting at December's end.
+            ReportRefund(date: TestCalendar.day(2026, 12, 20), expected: 1_200, received: 1_200, receivedAt: TestCalendar.day(2027, 1, 4)),
+            // Waiting, private: left out by default.
+            ReportRefund(date: TestCalendar.day(2026, 12, 21), expected: 500, isPrivate: true),
+        ]
+        let report = MonthlyReportBuilder.build(month: TestCalendar.day(2026, 12, 15), expenses: [], budgets: [],
+                                                noSpendKeys: [], streakDays: 0, currency: "INR", calendar: calendar,
+                                                refunds: refunds)
+        #expect(report.paidBack == MonthlyReport.PaidBack(received: 6_800_000, bills: 1, waiting: 120_000))
+        #expect(report.wirePayload.paidBack == nil)
+        #expect(build([]).paidBack == nil)
+    }
+
     @Test("server accepts the previous month and two before it")
     func eligibleMonths() {
         let months = MonthlyReportCenter.eligibleMonths(now: TestCalendar.day(2027, 1, 1), calendar: calendar)

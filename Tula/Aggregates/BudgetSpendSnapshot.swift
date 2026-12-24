@@ -45,6 +45,8 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
     }
 
     var spentByBudget: [UUID: Double] = [:]
+    /// Of that spend, what's waiting to be paid back (still counted as spending).
+    var waitingByBudget: [UUID: Double] = [:]
     var monthTotal: Double = 0
     var lastMonthTotal: Double = 0
     var todayTotal: Double = 0
@@ -54,6 +56,7 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.spentByBudget == rhs.spentByBudget
+            && lhs.waitingByBudget == rhs.waitingByBudget
             && lhs.monthTotal == rhs.monthTotal
             && lhs.lastMonthTotal == rhs.lastMonthTotal
             && lhs.todayTotal == rhs.todayTotal
@@ -65,6 +68,11 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
     @MainActor
     func spent(_ budget: Budget) -> Double {
         spentByBudget[budget.id] ?? 0
+    }
+
+    @MainActor
+    func waiting(_ budget: Budget) -> Double {
+        waitingByBudget[budget.id] ?? 0
     }
 
     static func make(records: [ExpenseRecord], inputs: Inputs) -> Self {
@@ -87,6 +95,7 @@ nonisolated struct BudgetSpendSnapshot: Sendable, Equatable {
             }
             for spec in inputs.specs where spec.counts(record) {
                 snapshot.spentByBudget[spec.id, default: 0] += record.amount
+                if record.awaiting > 0 { snapshot.waitingByBudget[spec.id, default: 0] += record.awaiting }
             }
             if inputs.month.contains(record.date), record.date < inputs.month.end {
                 snapshot.monthTotal += record.amount

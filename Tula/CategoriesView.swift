@@ -1,12 +1,101 @@
 import SwiftUI
 import SwiftData
 
-/// Manage categories — list, add, edit, archive, reorder.
-///
-/// Switched from a custom scroll-of-cards layout to a native List so we
-/// get free `.onMove` reordering, `EditButton`, and consistent platform
-/// behavior. Two sections — Active (with drag-to-reorder in edit mode)
-/// and Archived (with an unarchive button on each row).
+// MARK: - This month's spend by category
+
+/// This month's spend by category and subcategory, plus the same days of
+/// last month for the change pills. Built off the main thread from the
+/// spending index with the Stats screen's own snapshot, so the numbers match
+/// Stats exactly. Android's categories screen shows the same.
+nonisolated struct CategoryMonthSpend: Sendable {
+    var current = StatsSnapshot()
+    /// Last month up to the same point, for "▲ 18%".
+    var before = StatsSnapshot()
+    var monthStart = Date.distantPast
+
+    nonisolated struct Key: Hashable, Sendable { var version: Int; var built: Int; var revealed: Bool; var minute: Date }
+
+    static func make(records: [ExpenseRecord], now: Date, revealed: Bool, calendar: Calendar = .current) -> CategoryMonthSpend {
+        let month = calendar.dateInterval(of: .month, for: now) ?? DateInterval(start: now, duration: 1)
+        let lastStart = calendar.date(byAdding: .month, value: -1, to: month.start) ?? month.start
+        let last = DateInterval(start: lastStart, end: month.start)
+        let elapsed = now.timeIntervalSince(month.start)
+        let cap = min(last.end, lastStart.addingTimeInterval(max(elapsed, 1)))
+        let current = StatsSnapshot.make(records: records, inputs: .init(
+            range: month, previousRange: last, isCurrentPeriod: true, monthlyBuckets: false, revealed: revealed, now: now
+        ), calendar: calendar)
+        let before = StatsSnapshot.make(records: records, inputs: .init(
+            range: DateInterval(start: lastStart, end: cap), previousRange: DateInterval(start: lastStart, duration: 0),
+            isCurrentPeriod: false, monthlyBuckets: false, revealed: revealed, now: now
+        ), calendar: calendar)
+        return CategoryMonthSpend(current: current, before: before, monthStart: month.start)
+    }
+
+    func amount(_ id: UUID) -> Double { current.categoryTotals.first { $0.id == id }?.amount ?? 0 }
+    func amountBefore(_ id: UUID) -> Double { before.categoryTotals.first { $0.id == id }?.amount ?? 0 }
+
+    /// The category's parts by its current subcategories, named ones largest
+    /// first and the rest (nil) last. A name since deleted counts as the rest,
+    /// as on Stats.
+    @MainActor
+    static func parts(_ raw: [(name: String?, amount: Double)]?, of category: Category) -> [(name: String?, amount: Double)] {
+        SubcategoryParts.merge(raw, of: category)
+    }
+
+    @MainActor
+    func parts(of category: Category) -> [(name: String?, amount: Double)] {
+        Self.parts(current.subcategoryTotals[category.id], of: category)
+    }
+
+    @MainActor
+    func partsBefore(of category: Category) -> [(name: String?, amount: Double)] {
+        Self.parts(before.subcategoryTotals[category.id], of: category)
+    }
+
+    /// The change pill's value; nil when there's nothing fair to compare.
+    static func change(_ now: Double, _ then: Double) -> SpendChange? {
+        SpendChange.between(now, then)
+    }
+}
+
+/// Recomputes `CategoryMonthSpend` whenever the index or privacy changes.
+@MainActor
+struct CategorySpendLoader: ViewModifier {
+    @Binding var spend: CategoryMonthSpend?
+    private let index = SpendingIndex.shared
+    private let privacy = PrivacySession.shared
+
+    private var key: CategoryMonthSpend.Key {
+        let minute = Date(timeIntervalSinceReferenceDate: (Date.now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60)
+        return .init(version: index.version, built: index.builtVersion, revealed: privacy.privateRevealed, minute: minute)
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: key) {
+            let minute = key.minute, revealed = key.revealed
+            guard let result = await SnapshotRunner.compute({ CategoryMonthSpend.make(records: $0, now: minute, revealed: revealed) })
+            else { return }
+            // New numbers never animate the list: rows would slide into place.
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { spend = result.snapshot }
+        }
+    }
+}
+
+extension Color {
+    /// Steps of one colour for a category's subcategories, lightest last;
+    /// "everything else" is always neutral grey.
+    static func shades(of base: Color, count: Int) -> [Color] {
+        (0..<count).map { i in base.opacity(max(0.28, 1 - Double(i) * 0.17)) }
+    }
+}
+
+// MARK: - Categories
+
+/// This month's spend by category, with each one's subcategory split one tap
+/// away. Edit turns the same list into ordering, renaming and archiving.
+/// Mirrors the "ship on both" design; Android's CategoriesScreen matches.
 struct CategoriesView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -18,56 +107,105 @@ struct CategoriesView: View {
     @State private var editingCategory: Category?
     @State private var editMode: EditMode = .inactive
     @State private var showingPaywall = false
+    @State private var spend: CategoryMonthSpend?
+    @State private var expanded: UUID?
+    /// Row order by spend, fixed once the numbers first arrive so later
+    /// updates don't reshuffle rows under the finger.
+    @State private var order: [UUID] = []
+    /// Rows wait for the first numbers (or a moment), so they appear once, in place.
+    @State private var ready = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let privacy = PrivacySession.shared
 
     /// Private categories are listed only while private items are revealed.
     private var shownCategories: [Category] { privacy.visibleCategories(allCategories) }
+    private var activeCategories: [Category] { shownCategories.filter { !$0.isArchived } }
+    private var archivedCategories: [Category] { shownCategories.filter { $0.isArchived } }
+    private var hiddenPrivateCount: Int { allCategories.count - shownCategories.count }
+    private var isEditing: Bool { editMode.isEditing }
 
-    private var activeCategories: [Category] {
-        shownCategories.filter { !$0.isArchived }
+    /// Largest spend first while browsing (in the order fixed by `freezeOrder`);
+    /// picker order while editing. Categories added since go last.
+    private var rows: [Category] {
+        guard !isEditing, !order.isEmpty else { return activeCategories }
+        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+        return activeCategories.enumerated().sorted { a, b in
+            let x = rank[a.element.id] ?? Int.max, y = rank[b.element.id] ?? Int.max
+            return x != y ? x < y : a.offset < b.offset
+        }.map(\.element)
     }
 
-    private var archivedCategories: [Category] {
-        shownCategories.filter { $0.isArchived }
+    private func freezeOrder() {
+        guard let spend else { return }
+        order = activeCategories.enumerated().sorted { a, b in
+            let x = spend.amount(a.element.id), y = spend.amount(b.element.id)
+            return x != y ? x > y : a.offset < b.offset
+        }.map(\.element.id)
     }
 
-    private var hiddenPrivateCount: Int {
-        allCategories.count - shownCategories.count
+    private var expandAnimation: Animation? { reduceMotion ? nil : .snappy(duration: 0.3) }
+
+    private var largest: Double {
+        activeCategories.map { spend?.amount($0.id) ?? 0 }.max() ?? 0
     }
 
     var body: some View {
         NavigationStack {
+            categoryList
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .navigationTitle("Categories")
+            .navigationBarTitleDisplayMode(.large)
+            .environment(\.editMode, $editMode)
+            .modifier(CategorySpendLoader(spend: $spend))
+            .onChange(of: spend == nil) { _, missing in
+                guard !missing else { return }
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                withTransaction(quiet) {
+                    if order.isEmpty { freezeOrder() }
+                    ready = true
+                }
+            }
+            .task {
+                // If the index is still building, list rows anyway after a moment.
+                try? await Task.sleep(for: .milliseconds(600))
+                ready = true
+            }
+            .toolbar { toolbarItems }
+            .safeAreaInset(edge: .bottom) { newCategoryButton }
+            .sheet(isPresented: $showingAdd) { CategoryFormView() }
+            .sheet(item: $editingCategory) { cat in CategoryFormView(category: cat) }
+            .paywallSheet(isPresented: $showingPaywall, highlight: .pro)
+        }
+    }
+
+    private var categoryList: some View {
             List {
-                Section("Active") {
-                    ForEach(activeCategories) { cat in
-                        Button {
-                            Haptics.tap()
-                            editingCategory = cat
-                        } label: {
-                            CategoryListRow(
-                                category: cat,
-                                currencyCode: currencyCode
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button {
-                                Task {
-                                    await PrivacyActions.setCategoryPrivate(
-                                        cat, !cat.isPrivate, context: context,
-                                        onNeedsPro: { showingPaywall = true })
-                                }
-                            } label: {
-                                if cat.isPrivate {
-                                    Label("Remove from private", systemImage: "lock.open")
-                                } else {
-                                    Label("Mark private", systemImage: "lock")
-                                }
+                Section {
+                    MonthSummary(spend: spend, categories: activeCategories, currencyCode: currencyCode)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
+
+                Section {
+                    if ready {
+                        ForEach(rows) { cat in
+                            row(cat)
+                                // Rows follow spend while browsing; only edit mode reorders.
+                                .moveDisabled(!isEditing)
+                            if isOpen(cat) {
+                                splitRow(cat)
                             }
                         }
+                        .onMove(perform: moveActive)
                     }
-                    .onMove(perform: moveActive)
+                } footer: {
+                    if isEditing {
+                        Text("Drag to set the order in pickers. Tap one to rename it, change its colour or archive it.")
+                            .font(.tula(.footnote))
+                    }
                 }
 
                 if hiddenPrivateCount > 0 {
@@ -86,80 +224,142 @@ struct CategoriesView: View {
 
                 if !archivedCategories.isEmpty {
                     Section("Archived") {
-                        ForEach(archivedCategories) { cat in
-                            HStack {
-                                CategoryListRow(
-                                    category: cat,
-                                    currencyCode: currencyCode
-                                )
-                                Spacer(minLength: 8)
-                                Button {
-                                    Haptics.tap()
-                                    unarchive(cat)
-                                } label: {
-                                    Text("Unarchive")
-                                        .font(.tula(.caption, weight: .semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            Color.tulaBrandFallback.opacity(0.15),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(Color.tulaBrandFallback)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                Haptics.tap()
-                                editingCategory = cat
-                            }
-                        }
+                        ForEach(archivedCategories) { cat in archivedRow(cat) }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Categories")
-            .navigationBarTitleDisplayMode(.large)
-            .environment(\.editMode, $editMode)
-            .toolbar {
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarItems: some ToolbarContent {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 12) {
-                        // Show Edit toggle only when there's something to reorder.
-                        if activeCategories.count > 1 {
-                            Button(editMode.isEditing ? "Done" : "Edit") {
-                                withAnimation {
-                                    editMode = editMode.isEditing ? .inactive : .active
-                                }
+                    if activeCategories.count > 1 {
+                        Button(isEditing ? "Done" : "Edit") {
+                            Haptics.tap()
+                            let leaving = isEditing
+                            withAnimation(reduceMotion ? nil : AppAnimation.gentle) {
+                                expanded = nil
+                                editMode = leaving ? .inactive : .active
+                                if leaving { freezeOrder() }
                             }
                         }
-                        Button {
-                            Haptics.tap()
-                            showingAdd = true
-                        } label: {
-                            Image(systemName: "plus")
-                        }
+                        .fontWeight(isEditing ? .semibold : .regular)
                     }
                 }
+    }
+
+    private var newCategoryButton: some View {
+                Button {
+                    Haptics.tap()
+                    showingAdd = true
+                } label: {
+                    Label("New category", systemImage: "plus")
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .padding(.horizontal, Spacing.sm)
+                        .padding(.vertical, 4)
+                }
+                .tulaProminentButtonStyle()
+                .tint(Color.tulaBrandFallback)
+                .padding(.bottom, Spacing.sm)
+    }
+
+    @ViewBuilder
+    private func row(_ cat: Category) -> some View {
+        if cat.isGone {
+            EmptyView()
+        } else {
+            let parts = spend?.parts(of: cat) ?? []
+            let open = isOpen(cat)
+            Button {
+                Haptics.tap()
+                if isEditing || parts.isEmpty {
+                    editingCategory = cat
+                } else {
+                    withAnimation(expandAnimation) { expanded = open ? nil : cat.id }
+                }
+            } label: {
+                    CategorySpendRow(
+                        category: cat,
+                        amount: spend?.amount(cat.id) ?? 0,
+                        change: spend.flatMap { CategoryMonthSpend.change($0.amount(cat.id), $0.amountBefore(cat.id)) },
+                        largest: largest,
+                        editing: isEditing,
+                        expandable: !parts.isEmpty,
+                        open: open,
+                        currencyCode: currencyCode
+                    )
             }
-            .sheet(isPresented: $showingAdd) {
-                CategoryFormView()
+            .buttonStyle(.plain)
+            .listRowSeparator(open ? .hidden : .automatic, edges: .bottom)
+            .contextMenu { contextActions(cat) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button("Archive") { archive(cat) }.tint(.orange)
+                Button("Edit") { editingCategory = cat }.tint(.gray)
             }
-            .sheet(item: $editingCategory) { cat in
-                CategoryFormView(category: cat)
+        }
+    }
+
+    private func isOpen(_ cat: Category) -> Bool {
+        !isEditing && expanded == cat.id && !(spend?.parts(of: cat) ?? []).isEmpty
+    }
+
+    /// The opened category's split, as its own row so the list animates it
+    /// like any inserted row instead of stretching the category row.
+    private func splitRow(_ cat: Category) -> some View {
+        CategorySplitPanel(category: cat, parts: spend?.parts(of: cat) ?? [],
+                           monthStart: spend?.monthStart ?? .now, currencyCode: currencyCode)
+            .listRowSeparator(.hidden, edges: .top)
+            .moveDisabled(true)
+            .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func contextActions(_ cat: Category) -> some View {
+        Button { editingCategory = cat } label: { Label("Edit", systemImage: "pencil") }
+        Button {
+            Task {
+                await PrivacyActions.setCategoryPrivate(cat, !cat.isPrivate, context: context, onNeedsPro: { showingPaywall = true })
             }
-            .paywallSheet(isPresented: $showingPaywall, highlight: .pro)
+        } label: {
+            if cat.isPrivate {
+                Label("Remove from private", systemImage: "lock.open")
+            } else {
+                Label("Mark private", systemImage: "lock")
+            }
+        }
+        Button { archive(cat) } label: { Label("Archive", systemImage: "archivebox") }
+    }
+
+    private func archivedRow(_ cat: Category) -> some View {
+        HStack(spacing: Spacing.md) {
+            CategoryIcon(category: cat, size: 34)
+            Text(cat.name)
+                .font(.tula(.subheadline, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Button("Unarchive") {
+                Haptics.tap()
+                unarchive(cat)
+            }
+            .font(.tula(.caption, weight: .semibold))
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .tint(Color.tulaBrandFallback)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Haptics.tap()
+            editingCategory = cat
         }
     }
 
     // MARK: - Reorder
 
-    /// Updates the `sortOrder` field of every active category to match the
-    /// new on-screen order. Uses 10-step increments so future manual edits
-    /// don't immediately need a renumber.
+    /// Updates the `sortOrder` of every active category to match the new
+    /// order, in steps of 10 so later edits rarely need a renumber.
     private func moveActive(from source: IndexSet, to destination: Int) {
         var items = activeCategories
         items.move(fromOffsets: source, toOffset: destination)
@@ -170,6 +370,12 @@ struct CategoriesView: View {
         Haptics.tap()
     }
 
+    private func archive(_ cat: Category) {
+        cat.isArchived = true
+        context.safeSave()
+        Haptics.success()
+    }
+
     private func unarchive(_ cat: Category) {
         cat.isArchived = false
         context.safeSave()
@@ -177,75 +383,238 @@ struct CategoriesView: View {
     }
 }
 
-// MARK: - Row
+// MARK: - Pieces
 
-/// Single category line in the list. Three pieces of info:
-///   • icon in category color
-///   • name + total spent (lifetime — most actionable summary)
-///   • transaction count (smaller, supporting)
-private struct CategoryListRow: View {
+/// The category's symbol in a tinted rounded square.
+struct CategoryIcon: View {
     let category: Category
-    let currencyCode: String
-
-    private var color: Color { Color(hex: category.colorHex) }
-
-    private var totalSpent: Double {
-        category.expenses.reduce(0) { $0 + $1.amount }
-    }
-
-    private var countLabel: String {
-        let n = category.expenses.count
-        return "\(n) \(n == 1 ? "expense" : "expenses")"
-    }
+    var size: CGFloat = 36
 
     var body: some View {
-        // A row redraws from its model's deletion before the list drops it; never read a deleted model.
-        if category.isGone {
-            EmptyView()
-        } else {
-            liveBody
+        let color = Color(hex: category.colorHex)
+        Image(systemName: category.iconKey)
+            .font(.system(size: size * 0.44, weight: .semibold))
+            .foregroundStyle(color)
+            .frame(width: size, height: size)
+            .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(color.opacity(0.16)))
+            .opacity(category.isArchived ? 0.6 : 1)
+            .accessibilityHidden(true)
+    }
+}
+
+/// "December 2026 · ₹24,680 · ₹1,920 less than November · 7 categories",
+/// with every category's share in one bar.
+private struct MonthSummary: View {
+    let spend: CategoryMonthSpend?
+    let categories: [Category]
+    let currencyCode: String
+
+    var body: some View {
+        let s = spend?.current
+        let shown = categories.compactMap { c -> (Category, Double)? in
+            let a = spend?.amount(c.id) ?? 0
+            return a > 0 ? (c, a) : nil
+        }.sorted { $0.1 > $1.1 }
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text((spend?.monthStart ?? .now).formatted(.dateTime.month(.wide).year()))
+                .font(.tula(.subheadline, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(Currency.format(s?.total ?? 0, code: currencyCode))
+                .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .redacted(reason: spend == nil ? .placeholder : [])
+            Text(caption(s, count: shown.count))
+                .font(.tula(.footnote))
+                .foregroundStyle(.secondary)
+            if !shown.isEmpty {
+                SpendBlocks(amounts: shown.map(\.1), colors: shown.map { Color(hex: $0.0.colorHex) }, height: 12)
+                    .padding(.top, 4)
+            }
         }
+        .padding(Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous).fill(Color.tulaCardSurface))
+        .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var liveBody: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(color.opacity(0.18))
-                    .frame(width: 38, height: 38)
-                Image(systemName: category.iconKey)
+    private func caption(_ s: StatsSnapshot?, count: Int) -> String {
+        guard let s else { return " " }
+        let cats = "\(count) \(count == 1 ? "category" : "categories")"
+        let diff = s.total - s.comparablePreviousTotal
+        guard s.comparablePreviousTotal > 0, abs(diff) >= 1 else { return cats }
+        let lastMonth = Calendar.current.date(byAdding: .month, value: -1, to: spend?.monthStart ?? .now) ?? .now
+        let name = lastMonth.formatted(.dateTime.month(.wide))
+        return "\(Currency.format(abs(diff), code: currencyCode)) \(diff < 0 ? "less" : "more") than \(name) by now · \(cats)"
+    }
+}
+
+/// Icon, name, change from last month, share of the biggest, amount.
+private struct CategorySpendRow: View {
+    let category: Category
+    let amount: Double
+    let change: SpendChange?
+    let largest: Double
+    let editing: Bool
+    let expandable: Bool
+    let open: Bool
+    let currencyCode: String
+
+    var body: some View {
+        HStack(spacing: Spacing.md) {
+            CategoryIcon(category: category)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(category.name)
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if SubcategoryReview.pending(category.id) != nil {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 7, height: 7)
+                            .accessibilityLabel("Subcategories to review")
+                    }
+                    if !editing, let change { ChangePill(change: change) }
+                }
+                if !editing && largest > 0 {
+                    FractionBar(fraction: amount / largest, color: Color(hex: category.colorHex).opacity(0.85))
+                }
+            }
+            Spacer(minLength: Spacing.sm)
+            if editing {
+                Image(systemName: "pencil")
+                    .font(.tula(.footnote, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text(Currency.format(amount, code: currencyCode))
                     .font(.tula(.subheadline, weight: .semibold))
-                    .foregroundStyle(color)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(category.name)
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(countLabel)
-                    .font(.tula(.caption))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if SubcategoryReview.pending(category.id) != nil {
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 8, height: 8)
-                    .accessibilityLabel("Subcategories to review")
-            }
-
-            if totalSpent > 0 {
-                Text(Currency.format(totalSpent, code: currencyCode))
-                    .font(.tula(.subheadline, weight: .medium))
-                    .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .foregroundStyle(amount > 0 ? HierarchicalShapeStyle.primary : HierarchicalShapeStyle.tertiary)
+                Image(systemName: expandable ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(expandable && open ? 180 : 0))
             }
         }
         .padding(.vertical, 4)
-        .opacity(category.isArchived ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(editing ? "Edit" : expandable ? (open ? "Hide subcategories" : "Show subcategories") : "Edit")
+    }
+}
+
+/// Under an opened category: its split by subcategory, then the way to its
+/// bills and to its subcategories.
+private struct CategorySplitPanel: View {
+    let category: Category
+    let parts: [(name: String?, amount: Double)]
+    let monthStart: Date
+    let currencyCode: String
+
+    var body: some View {
+        let split = SplitLayout(parts)
+        let shown = Array(split.named.prefix(3))
+        let more = split.named.dropFirst(3).reduce(0) { $0 + $1.amount }
+        let colors = Color.shades(of: Color(hex: category.colorHex), count: max(split.named.count, 1))
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            SpendBlocks(amounts: split.barAmounts(), colors: split.barColors(colors))
+            if split.restDominates {
+                Text("\(Currency.format(split.itemised, code: currencyCode)) of \(Currency.format(split.total, code: currencyCode)) from bill items")
+                    .font(.tula(.caption))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { i, part in
+                line(part.name ?? "", part.amount, colors[min(i, colors.count - 1)])
+            }
+            if more > 0 { line("\(split.named.count - 3) more", more, colors[min(3, colors.count - 1)]) }
+            if split.rest > 0 {
+                CategoryRestNote(amount: split.rest, asLine: split.showsRestInBar, currencyCode: currencyCode)
+            }
+            HStack(spacing: Spacing.sm) {
+                NavigationLink {
+                    AllExpensesView(presetFilter: filter)
+                } label: {
+                    Text("All of \(category.name)")
+                        .font(.tula(.footnote, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                NavigationLink {
+                    SubcategoriesEditorView(category: category)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Subcategories").font(.tula(.footnote, weight: .semibold))
+                        if SubcategoryReview.pending(category.id) != nil {
+                            Circle().fill(Color.orange).frame(width: 6, height: 6)
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+            }
+            .tint(Color(hex: category.colorHex))
+            .padding(.top, 2)
+        }
+        .padding(.leading, 36 + Spacing.md)
+        .padding(.bottom, 4)
+    }
+
+    private var filter: ExpenseFilter {
+        var f = ExpenseFilter.empty
+        f.dateRange = .custom(start: monthStart, end: Calendar.current.date(byAdding: .month, value: 1, to: monthStart) ?? .now)
+        f.categoryIDs = [category.id]
+        return f
+    }
+
+    private func line(_ name: String, _ amount: Double, _ color: Color) -> some View {
+        HStack(spacing: Spacing.sm) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: 8, height: 8)
+            Text(name)
+                .font(.tula(.footnote, weight: name == "Everything else" ? .regular : .medium))
+                .foregroundStyle(name == "Everything else" ? HierarchicalShapeStyle.secondary : HierarchicalShapeStyle.primary)
+                .lineLimit(1)
+            Spacer()
+            Text(Currency.format(amount, code: currencyCode))
+                .font(.tula(.footnote))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Everything else" under a split: a swatch line when it's drawn in the
+/// bar, otherwise just text, since it's most of the money and would drown the
+/// subcategories.
+struct CategoryRestNote: View {
+    let amount: Double
+    /// Drawn as a line with a swatch (it's in the bar).
+    let asLine: Bool
+    let currencyCode: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Spacing.sm) {
+                if asLine {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color(.systemGray4))
+                        .frame(width: 8, height: 8)
+                }
+                Text("Everything else")
+                    .font(.tula(.footnote))
+                Spacer()
+                Text(Currency.format(amount, code: currencyCode))
+                    .font(.tula(.footnote))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.secondary)
+            Text("Bills saved without item details, or items not sorted.")
+                .font(.tula(.caption))
+                .foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

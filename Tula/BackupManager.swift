@@ -34,6 +34,8 @@ struct BackupBundle: Codable {
     var itemRules: [ItemRuleDTO]? = nil
     /// Daily deliveries (milk, newspaper, house help). Optional so older backups still decode.
     var suppliers: [SupplierDTO]? = nil
+    /// Insurance, warranties, documents and memberships. Optional so older backups still decode.
+    var renewals: [RenewalDTO]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -144,6 +146,7 @@ struct SupplierDTO: Codable {
     let startDate: Date
     var isPaused: Bool? = nil
     var categoryID: UUID? = nil
+    var subcategory: String? = nil
     var accountID: UUID? = nil
     var marks: [String: Int]? = nil
     var priceChanges: [String: Double]? = nil
@@ -155,7 +158,7 @@ struct SupplierDTO: Codable {
     static func from(_ s: Supplier) -> SupplierDTO {
         SupplierDTO(id: s.id, name: s.name, item: s.item.isEmpty ? nil : s.item, price: s.price, billing: s.billing,
                     weekdaysMask: s.weekdaysMask, startDate: s.startDate, isPaused: s.isPaused ? true : nil,
-                    categoryID: s.categoryID, accountID: s.accountID,
+                    categoryID: s.categoryID, subcategory: s.subcategory, accountID: s.accountID,
                     marks: s.marks.isEmpty ? nil : s.marks, priceChanges: s.priceChanges.isEmpty ? nil : s.priceChanges,
                     settledThrough: s.settledThrough, createdAt: s.createdAt, updatedAt: s.updatedAt)
     }
@@ -170,12 +173,53 @@ struct SupplierDTO: Codable {
         s.startDate = startDate
         s.isPaused = isPaused ?? false
         s.categoryID = categoryID
+        s.subcategory = subcategory
         s.accountID = accountID
         s.marks = marks ?? [:]
         s.priceChanges = priceChanges ?? [:]
         s.settledThrough = settledThrough
         s.createdAt = createdAt
         s.updatedAt = updatedAt
+    }
+}
+
+/// Same keys as Android's `RenewalDto`.
+struct RenewalDTO: Codable {
+    let id: UUID
+    var kind: String = RenewalKind.insurance.rawValue
+    let title: String
+    var provider: String? = nil
+    var cover: String? = nil
+    let endDate: Date
+    var amount: Double? = nil
+    var expenseID: UUID? = nil
+    var note: String? = nil
+    var closedAt: Date? = nil
+    let createdAt: Date
+    var updatedAt: Date? = nil
+    var typeName: String? = nil
+
+    @MainActor
+    static func from(_ r: Renewal) -> RenewalDTO {
+        RenewalDTO(id: r.id, kind: r.kind, title: r.title, provider: r.provider, cover: r.cover, endDate: r.endDate,
+                   amount: r.amount, expenseID: r.expenseID, note: r.note, closedAt: r.closedAt,
+                   createdAt: r.createdAt, updatedAt: r.updatedAt, typeName: r.typeName)
+    }
+
+    @MainActor
+    func apply(to r: Renewal) {
+        r.kind = kind
+        r.title = title
+        r.provider = provider
+        r.cover = cover
+        r.endDate = endDate
+        r.amount = amount
+        r.expenseID = expenseID
+        r.note = note
+        r.closedAt = closedAt
+        r.typeName = typeName
+        r.createdAt = createdAt
+        r.updatedAt = updatedAt ?? createdAt
     }
 }
 
@@ -451,6 +495,7 @@ enum BackupManager {
         let adjustments = (try? context.fetch(FetchDescriptor<BalanceAdjustment>())) ?? []
         let itemRules = (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
         let suppliers = (try? context.fetch(FetchDescriptor<Supplier>())) ?? []
+        let renewals = (try? context.fetch(FetchDescriptor<Renewal>())) ?? []
 
         guard !accounts.isEmpty || !expenses.isEmpty || !debts.isEmpty else {
             throw BackupError.noData
@@ -467,7 +512,8 @@ enum BackupManager {
             debts: debts.map(DebtDTO.from),
             balanceAdjustments: adjustments.compactMap(BalanceAdjustmentDTO.from),
             itemRules: itemRules.map(ItemRuleDTO.from),
-            suppliers: suppliers.isEmpty ? nil : suppliers.map(SupplierDTO.from)
+            suppliers: suppliers.isEmpty ? nil : suppliers.map(SupplierDTO.from),
+            renewals: renewals.isEmpty ? nil : renewals.map(RenewalDTO.from)
         )
     }
 
@@ -590,6 +636,13 @@ enum BackupManager {
             dto.apply(to: supplier)
             supplier.id = dto.id
             context.insert(supplier)
+        }
+
+        for dto in bundle.renewals ?? [] {
+            let renewal = Renewal(kind: RenewalKind(rawValue: dto.kind) ?? .insurance, title: dto.title, endDate: dto.endDate)
+            dto.apply(to: renewal)
+            renewal.id = dto.id
+            context.insert(renewal)
         }
 
         for dto in bundle.itemRules ?? [] {
@@ -776,6 +829,15 @@ enum BackupManager {
         }
         for account in (try? context.fetch(FetchDescriptor<Account>())) ?? [] {
             context.delete(account)
+        }
+        for renewal in (try? context.fetch(FetchDescriptor<Renewal>())) ?? [] {
+            context.delete(renewal)
+        }
+        for supplier in (try? context.fetch(FetchDescriptor<Supplier>())) ?? [] {
+            context.delete(supplier)
+        }
+        for rule in (try? context.fetch(FetchDescriptor<ItemRule>())) ?? [] {
+            context.delete(rule)
         }
         try context.save()
     }

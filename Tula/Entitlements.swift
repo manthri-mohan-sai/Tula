@@ -61,12 +61,15 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     case cloudBackup
     /// Encrypted sync across devices (contract v2.8, beta).
     case cloudSync
+    /// Warranties and more than `RenewalRules.freeActive` active renewals.
+    /// App-side only, derived from the plan (Android `Feature.RENEWALS`).
+    case renewals
 
     /// Cheapest plan that unlocks the feature — drives upsell copy.
     var minimumPlan: PlanTier {
         switch self {
         case .byok, .pdfExport, .themes, .onDeviceScanFallback, .scanCloud, .receiptItems, .tulaAi,
-             .lendBorrow, .cloudBackup:
+             .lendBorrow, .cloudBackup, .renewals:
             return .plus
         case .aiReview, .privateExpenses, .privateVault, .cloudSync:
             return .pro
@@ -77,7 +80,7 @@ nonisolated enum PlanFeature: String, Codable, CaseIterable, Sendable {
     /// list predates them (nothing server-side depends on them).
     var isImpliedByPlan: Bool {
         switch self {
-        case .privateExpenses, .privateVault, .lendBorrow: return true
+        case .privateExpenses, .privateVault, .lendBorrow, .renewals: return true
         default: return false
         }
     }

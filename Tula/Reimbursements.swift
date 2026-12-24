@@ -161,6 +161,7 @@ struct ReimbursementSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .tulaKeyboardDismissal()
             .navigationTitle(receivedMode ? "Got money back" : "Paid back")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -738,6 +739,7 @@ struct MoneyBackSheet: View {
                         .font(.tula(.footnote))
                 }
             }
+            .tulaKeyboardDismissal()
             .navigationTitle("Money came back")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

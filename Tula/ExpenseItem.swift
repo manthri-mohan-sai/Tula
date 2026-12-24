@@ -176,6 +176,10 @@ struct ExpenseItemsSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @PrimaryCurrency private var currencyCode
+    @State private var showingPricePaywall = false
+
+    /// Price memory: a priced item opens what you paid for it before (Plus).
+    private var pricesUnlocked: Bool { EntitlementsStore.shared.access(.receiptItems).isGranted }
 
     var body: some View {
         NavigationStack {
@@ -192,6 +196,7 @@ struct ExpenseItemsSheet: View {
                 .padding(.vertical, 12)
             }
             .background(Color(.systemGroupedBackground))
+            .paywallSheet(isPresented: $showingPricePaywall, highlight: .plus)
             .navigationTitle("Items")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -294,27 +299,47 @@ struct ExpenseItemsSheet: View {
     private func itemRows(_ items: [ExpenseItem]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                HStack {
-                    Text(item.quantity > 1 ? "\(item.name) ×\(item.quantity)" : item.name)
-                        .font(.tula(.subheadline))
-                        .lineLimit(2)
-                    Spacer()
-                    // Voice / quick-log items have no per-item price — show the
-                    // amount only when it's known (receipts).
-                    if item.price > 0 {
-                        Text(Currency.format(item.price, code: currencyCode))
-                            .font(.tula(.subheadline, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
+                if item.price > 0 && pricesUnlocked {
+                    NavigationLink { PriceItemView(itemName: item.name) } label: { itemRow(item, chevron: true) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows what you paid for it before")
+                } else if item.price > 0 {
+                    Button { showingPricePaywall = true } label: { itemRow(item, chevron: false) }
+                        .buttonStyle(.plain)
+                } else {
+                    itemRow(item, chevron: false)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
                 if index < items.count - 1 {
                     Divider().padding(.leading, 16)
                 }
             }
         }
+    }
+
+    private func itemRow(_ item: ExpenseItem, chevron: Bool) -> some View {
+        HStack {
+            Text(item.quantity > 1 ? "\(item.name) ×\(item.quantity)" : item.name)
+                .font(.tula(.subheadline))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer()
+            // Voice / quick-log items have no per-item price — show the
+            // amount only when it's known (receipts).
+            if item.price > 0 {
+                Text(Currency.format(item.price, code: currencyCode))
+                    .font(.tula(.subheadline, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder

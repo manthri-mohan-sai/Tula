@@ -74,11 +74,7 @@ struct TulaApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     let sharedContainer: ModelContainer = {
-        let schema = Schema([
-            Account.self, Category.self, Expense.self, Transfer.self,
-            RecurringRule.self, MerchantRule.self, Budget.self,
-            BalanceAdjustment.self, LineItem.self, Debt.self, DebtEntry.self,
-        ])
+        let schema = SharedStorage.schema
 
         // **Primary path**: shared App Group container. This is the
         // location both the main app AND the TulaShare extension open
@@ -426,6 +422,7 @@ struct RootTabView: View {
     @AppStorage("onboardingComplete") private var onboardingComplete: Bool = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    @State private var renewalOffers = RenewalOfferCenter.shared
     /// One root-level plan sheet at a time (terms update, trial ending,
     /// Tula AI consent). Re-evaluated on launch, foreground and dismissal.
     @State private var planSheet: RootPlanSheet?
@@ -490,6 +487,14 @@ struct RootTabView: View {
         return .search
     }
 
+    /// The tracked renewal an offer would move on, when it extends one.
+    private func renewalToExtend(_ offer: RenewalOfferCenter.Offer) -> Renewal? {
+        guard let id = offer.suggestion.extend?.id else { return nil }
+        var d = FetchDescriptor<Renewal>(predicate: #Predicate { $0.id == id })
+        d.fetchLimit = 1
+        return try? modelContext.fetch(d).first
+    }
+
     var body: some View {
         TabView(selection: tabBinding) {
             Tab("Home", systemImage: "house.fill", value: TulaTab.home) {
@@ -541,6 +546,11 @@ struct RootTabView: View {
         .sheet(item: $planSheet, onDismiss: { planSheetTick += 1 }) { sheet in
             planSheetContent(sheet)
         }
+        // "Remind before it ends?" after saving a payment that looks like a renewal.
+        .sheet(item: $renewalOffers.pending) { offer in
+            RenewalFormView(existing: renewalToExtend(offer), offer: offer)
+        }
+        .task { RenewalNotifications.rescheduleAll(context: modelContext) }
         .overlay { AppNoticeOverlay() }
         .task(id: planSheetTrigger) {
             try? await Task.sleep(for: .seconds(1.2))

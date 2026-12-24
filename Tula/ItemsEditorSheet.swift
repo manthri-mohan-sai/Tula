@@ -322,6 +322,9 @@ struct ItemsEditorSheet: View {
     @State private var priceSelection: TextSelection?
     /// Creates a subcategory on the category (the host saves it); nil hides the option.
     var onNewSubcategory: ((UUID, String) -> Void)? = nil
+    /// Last unit price in paise by `ItemTaxonomy` key, for "₹33 → ₹35 since last time".
+    /// Empty (the share extension, Free) shows no hint.
+    var lastUnitPrices: [String: Int] = [:]
 
     private struct PlacementNotice: Equatable {
         let rowID: UUID
@@ -538,9 +541,31 @@ struct ItemsEditorSheet: View {
                 priceField(row, id: id, name: name)
             }
             .font(.tula(.subheadline))
+            if let change = priceChange(row.wrappedValue) {
+                priceHint(change)
+            }
         }
         .padding(.vertical, 4)
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+
+    /// The last unit price and this one, in paise, when they differ.
+    private func priceChange(_ row: EditableItem) -> (was: Int, now: Int)? {
+        guard !lastUnitPrices.isEmpty, let total = row.price, total > 0,
+              let was = lastUnitPrices[ItemTaxonomy.key(row.trimmedName)] else { return nil }
+        let now = Int((total * 100 / Double(max(row.quantity, 1))).rounded())
+        return was == now ? nil : (was, now)
+    }
+
+    private func priceHint(_ change: (was: Int, now: Int)) -> some View {
+        func money(_ paise: Int) -> String {
+            Currency.format(Double(paise) / 100, code: currencyCode, showDecimals: paise % 100 != 0)
+        }
+        return Text("\(money(change.was)) → \(money(change.now)) since last time")
+            .font(.tula(.caption, weight: .medium))
+            .foregroundStyle(change.now > change.was ? Color.red : Color.green)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityLabel("Price \(change.now > change.was ? "up" : "down") from \(money(change.was)) to \(money(change.now)) since last time")
     }
 
     /// "₹ 899", the symbol beside the digits; the whole box focuses the field.

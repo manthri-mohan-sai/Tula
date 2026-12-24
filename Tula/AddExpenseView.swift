@@ -84,6 +84,8 @@ struct AddExpenseView: View {
     /// them (new ids would resync every item).
     @State private var originalItems: [EditableItem] = []
     @State private var showingItemsEditor = false
+    /// Last unit prices for the items editor's hint; filled when it opens, on Plus.
+    @State private var lastItemPrices: [String: Int] = [:]
 
     /// Tracks which predictive chip (if any) is currently animating its
     /// "I notice this matches your history" pulse.
@@ -526,6 +528,10 @@ struct AddExpenseView: View {
             } message: {
                 Text(scanErrorMessage ?? "The receipt could not be processed. You can enter the details manually.")
             }
+            .onChange(of: showingItemsEditor) { _, open in
+                guard open, EntitlementsStore.shared.access(.receiptItems).isGranted else { return }
+                lastItemPrices = PriceMemoryStore.lastUnits(in: context, excluding: existingExpense?.id)
+            }
             .sheet(isPresented: $showingItemsEditor) {
                 ItemsEditorSheet(initial: items, amount: amount, tax: tax, discount: discount, sortContext: sortContext,
                                  onDone: { edited in
@@ -536,7 +542,8 @@ struct AddExpenseView: View {
                                  onNewSubcategory: { categoryID, name in
                                      queriedCategories.first { $0.id == categoryID }?.addSubcategory(name)
                                      context.safeSave()
-                                 })
+                                 },
+                                 lastUnitPrices: lastItemPrices)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -2938,6 +2945,7 @@ struct AddExpenseView: View {
         // photos the user might still discard before saving. Returns nil
         // on encode failure or when no receipt was attached.
         let receiptData: Data? = receiptImage.flatMap { ReceiptStorage.compress($0) }
+        var created: Expense?
 
         if let existingExpense {
             existingExpense.amount = amount
@@ -2981,6 +2989,7 @@ struct AddExpenseView: View {
             if reimburse.isSet { reimburse.apply(to: expense) }
             expense.items = savedItems()
             recordReceiptFingerprint(for: expense)
+            created = expense
             UserLearningEngine.learn(
                 merchant: expense.merchant,
                 category: expense.category?.name,
@@ -2998,6 +3007,8 @@ struct AddExpenseView: View {
         lastUsedAccountID = account.id.uuidString
         Haptics.success()
         NotificationCenter.default.post(name: .tulaExpenseSaved, object: nil)
+        // A new payment that looks like a policy or warranty: offer to remind before it ends.
+        if let created { RenewalOfferCenter.shared.consider(created, context: context) }
         dismiss()
         runAfterSaveWork()
     }

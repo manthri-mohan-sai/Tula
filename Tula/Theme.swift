@@ -410,6 +410,16 @@ struct HeroAmountText: View {
 // `.tulaNavigationSubtitle(text)`. Same surface area, but compiles
 // against earlier deployment targets.
 extension View {
+    /// Prominent Liquid Glass button on iOS 26; filled capsule before.
+    @ViewBuilder
+    func tulaProminentButtonStyle() -> some View {
+        if #available(iOS 26.0, *) {
+            self.buttonStyle(.glassProminent)
+        } else {
+            self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        }
+    }
+
     @ViewBuilder
     func tulaNavigationSubtitle(_ text: String) -> some View {
         if #available(iOS 26.0, *) {

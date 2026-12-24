@@ -75,6 +75,18 @@ enum SharedStorage {
         return dir
     }
 
+    /// The only model list. Every container (app, intents, notification
+    /// actions, share extension) opens the store with this schema; a model
+    /// missing from one of them can't be saved there.
+    static var schema: Schema {
+        Schema([
+            Account.self, Category.self, Expense.self, Transfer.self,
+            RecurringRule.self, MerchantRule.self, ItemRule.self,
+            Supplier.self, Renewal.self, Budget.self, LineItem.self,
+            BalanceAdjustment.self, Debt.self, DebtEntry.self,
+        ])
+    }
+
     /// Build a `ModelContainer` configured to use the shared store.
     /// Both targets call this — the main app at `TulaApp` init, the
     /// extension when it needs to write. Same schema, same store.
@@ -85,21 +97,7 @@ enum SharedStorage {
     @MainActor
     static func makeSharedContainer() -> ModelContainer? {
         guard let storeURL = sharedStoreURL else { return nil }
-        let schema = Schema([
-            Account.self,
-            Category.self,
-            Expense.self,
-            Transfer.self,
-            RecurringRule.self,
-            MerchantRule.self,
-            ItemRule.self,
-            Supplier.self,
-            Budget.self,
-            LineItem.self,
-            BalanceAdjustment.self,
-            Debt.self,
-            DebtEntry.self
-        ])
+        let schema = SharedStorage.schema
         let configuration = ModelConfiguration(
             schema: schema,
             url: storeURL,

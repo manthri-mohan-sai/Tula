@@ -322,6 +322,8 @@ final class Supplier {
     var startDate: Date = Date()
     var isPaused: Bool = false
     var categoryID: UUID? = nil
+    /// Within `categoryID`; settling logs one item with it so it counts in subcategory stats.
+    var subcategory: String? = nil
     var accountID: UUID? = nil
     /// `DayKey` → quantity on days that differ from the usual one.
     var marks: [String: Int] = [:]
@@ -345,6 +347,68 @@ nonisolated enum SupplierBilling: String, CaseIterable, Sendable {
     case perDelivery
     /// A fixed amount a month (house help, a monthly tiffin).
     case monthly
+}
+
+// MARK: - Renewals
+
+/// Something that runs out and gets renewed: a policy, a warranty, a document
+/// or a membership. Tula reminds before `endDate`; renewing moves it on, and
+/// "not renewing" (`closedAt`) stops the reminders. Android's `Renewal` and
+/// `RenewalRules` follow the same rules (Renewals.swift).
+@Model
+final class Renewal {
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
+    /// `RenewalKind` raw value.
+    var kind: String = RenewalKind.insurance.rawValue
+    var title: String = ""
+    var provider: String? = nil
+    /// `InsuranceCover` raw value; insurance only.
+    var cover: String? = nil
+    var endDate: Date = Date()
+    /// The last premium or price paid.
+    var amount: Double? = nil
+    /// The expense it came from, for the bill.
+    var expenseID: UUID? = nil
+    var note: String? = nil
+    var closedAt: Date? = nil
+    /// The person's own type when `kind` is other, e.g. "Domain".
+    var typeName: String? = nil
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+
+    init(kind: RenewalKind, title: String, endDate: Date) {
+        self.kind = kind.rawValue
+        self.title = title
+        self.endDate = endDate
+    }
+}
+
+nonisolated enum RenewalKind: String, CaseIterable, Sendable {
+    case insurance, warranty, document, membership, other
+
+    var label: String {
+        switch self {
+        case .insurance: "Insurance"
+        case .warranty: "Warranty"
+        case .document: "Document"
+        case .membership: "Membership"
+        case .other: "Other"
+        }
+    }
+}
+
+/// The kind of insurance, which decides the reminder days.
+nonisolated enum InsuranceCover: String, CaseIterable, Sendable {
+    case vehicle, health, life, other
+
+    var label: String {
+        switch self {
+        case .vehicle: "Vehicle"
+        case .health: "Health"
+        case .life: "Life"
+        case .other: "Other"
+        }
+    }
 }
 
 // MARK: - Reimbursement

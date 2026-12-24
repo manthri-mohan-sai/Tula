@@ -33,6 +33,16 @@ nonisolated struct MonthlyReport: Codable, Equatable, Identifiable, Sendable {
         var over: [OverBudget]
     }
 
+    /// Money that came back for bills (work claims, refunds).
+    nonisolated struct PaidBack: Codable, Equatable, Sendable {
+        /// Received this month, whatever month the bills were from.
+        var received: Int
+        /// Bills it came back for.
+        var bills: Int
+        /// Still waiting at the month's end; counted in full as spending.
+        var waiting: Int
+    }
+
     nonisolated struct BiggestExpense: Codable, Equatable, Sendable {
         var merchant: String?
         var amount: Int
@@ -68,10 +78,14 @@ nonisolated struct MonthlyReport: Codable, Equatable, Identifiable, Sendable {
     /// stripped by `wirePayload` because the server rejects unknown fields.
     var recap: MonthlyRecap? = nil
 
-    /// What may leave the device (CONTRACT.md): the report without `recap`.
+    /// Local only, like `recap`: the email contract has no field for it yet.
+    var paidBack: PaidBack? = nil
+
+    /// What may leave the device (CONTRACT.md): the report without `recap` or `paidBack`.
     var wirePayload: MonthlyReport {
         var copy = self
         copy.recap = nil
+        copy.paidBack = nil
         return copy
     }
 
@@ -104,6 +118,16 @@ nonisolated struct ReportExpense: Equatable, Sendable {
     var categoryShares: [ReportShare] {
         shares.isEmpty ? [ReportShare(categoryID: categoryID, categoryName: categoryName, amount: amount)] : shares
     }
+}
+
+/// A bill money is coming back for, as the report sees it.
+nonisolated struct ReportRefund: Equatable, Sendable {
+    /// The bill's date.
+    var date: Date
+    var expected: Double
+    var received: Double?
+    var receivedAt: Date?
+    var isPrivate: Bool = false
 }
 
 nonisolated struct ReportShare: Equatable, Sendable {
@@ -193,7 +217,8 @@ enum MonthlyReportBuilder {
                       currency: String,
                       calendar: Calendar,
                       billsDue: Int = 0,
-                      privacy: ReportPrivacyMode = .exclude) -> MonthlyReport {
+                      privacy: ReportPrivacyMode = .exclude,
+                      refunds: [ReportRefund] = []) -> MonthlyReport {
         // Private items are filtered before any maths, so neither the
         // in-app report nor the email payload can carry them itemised.
         let expenses = ReportPrivacyMode.prepare(expenses, mode: privacy)
@@ -413,8 +438,22 @@ enum MonthlyReportBuilder {
             watch: story.watch,
             nextStep: story.nextStep,
             setAside: setAside,
-            recap: story.recap
+            recap: story.recap,
+            // Private bills stay out even as one total: the line would name what came back.
+            paidBack: paidBack(refunds.filter { !$0.isPrivate }, in: interval)
         )
+    }
+
+    /// Received this month, and what's still waiting at the month's end. Nil when neither.
+    static func paidBack(_ refunds: [ReportRefund], in interval: DateInterval) -> MonthlyReport.PaidBack? {
+        let received = refunds.filter { $0.receivedAt.map { $0 >= interval.start && $0 < interval.end } ?? false }
+        let waiting = refunds.filter { $0.date < interval.end && ($0.receivedAt.map { $0 >= interval.end } ?? true) }
+        let result = MonthlyReport.PaidBack(
+            received: received.reduce(0) { $0 + paise($1.received ?? 0) },
+            bills: received.count,
+            waiting: waiting.reduce(0) { $0 + paise($1.expected) }
+        )
+        return result.received > 0 || result.waiting > 0 ? result : nil
     }
 }
 
@@ -474,8 +513,14 @@ extension MonthlyReportBuilder {
                 && (rule.endDate.map { $0 >= interval.start } ?? true)
         }.count
 
+        let refundDescriptor = FetchDescriptor<Expense>(predicate: #Predicate { $0.reimburseKind != nil && $0.date < end })
+        let refunds = ((try? context.fetch(refundDescriptor)) ?? []).map {
+            ReportRefund(date: $0.date, expected: $0.reimburseExpectedAmount, received: $0.reimbursedAmount,
+                         receivedAt: $0.reimbursedAt, isPrivate: scope.isPrivate($0))
+        }
+
         return build(month: month, expenses: snapshots, budgets: budgets, noSpendKeys: noSpendKeys,
                      streakDays: streak, currency: currency, calendar: calendar, billsDue: billsDue,
-                     privacy: privacy)
+                     privacy: privacy, refunds: refunds)
     }
 }

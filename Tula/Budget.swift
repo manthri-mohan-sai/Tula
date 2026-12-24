@@ -130,7 +130,8 @@ extension Budget {
                 guard let cat = category else { return true }  // Overall: all expenses count
                 return exp.category?.id == cat.id
             }
-            .reduce(0) { $0 + $1.amount }
+            // Money already paid back doesn't count, as in every other total.
+            .reduce(0) { $0 + $1.spendAmount }
     }
 
     /// Progress ratio (0...n). Can exceed 1.0 when over budget.

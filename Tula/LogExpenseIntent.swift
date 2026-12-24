@@ -235,21 +235,7 @@ struct ShowMonthlySpendIntent: AppIntent {
 /// Used by every App Intent.
 @MainActor
 private func sharedModelContext() throws -> ModelContext {
-    let schema = Schema([
-        Account.self,
-        Category.self,
-        Expense.self,
-        Transfer.self,
-        RecurringRule.self,
-        MerchantRule.self,
-        ItemRule.self,
-            Supplier.self,
-        Budget.self,
-        BalanceAdjustment.self,
-        LineItem.self,
-        Debt.self,
-        DebtEntry.self,
-    ])
+    let schema = SharedStorage.schema
     if let storeURL = SharedStorage.sharedStoreURL {
         let config = ModelConfiguration("Tula", schema: schema, url: storeURL)
         if let container = try? ModelContainer(for: schema, configurations: [config]) {

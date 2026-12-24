@@ -40,6 +40,10 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
     /// part not sorted (or not itemised). Only categories with at least one
     /// named subcategory are listed.
     var subcategoryTotals: [UUID: [(name: String?, amount: Double)]] = [:]
+    /// The previous period up to the same point (all of it when browsing a
+    /// past period), per visible category and named subcategory: the change pills.
+    var previousCategoryTotals: [UUID: Double] = [:]
+    var previousSubcategoryTotals: [UUID: [String: Double]] = [:]
     var hiddenTotal: Double = 0
     var topMerchants: [Merchant] = []
     var chart: [(label: Date, total: Double)] = []
@@ -70,7 +74,17 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
         for record in records {
             if record.date >= previous.start && record.date < previous.end {
                 s.previousTotal += record.amount
-                if record.date < comparableCap { s.comparablePreviousTotal += record.amount }
+                let comparable = record.date < comparableCap
+                if comparable { s.comparablePreviousTotal += record.amount }
+                if comparable || !inputs.isCurrentPeriod, !record.isHidden(revealed: inputs.revealed) {
+                    for share in record.categoryShares {
+                        guard let categoryID = share.categoryID else { continue }
+                        s.previousCategoryTotals[categoryID, default: 0] += share.amount
+                        if let name = share.subcategory {
+                            s.previousSubcategoryTotals[categoryID, default: [:]][name, default: 0] += share.amount
+                        }
+                    }
+                }
                 continue
             }
             guard record.date >= range.start && record.date < range.end else { continue }
@@ -154,5 +168,7 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
             && lhs.categoryTotals.map(\.id) == rhs.categoryTotals.map(\.id)
             && lhs.categoryTotals.map(\.amount) == rhs.categoryTotals.map(\.amount)
             && lhs.subcategoryTotals.mapValues { $0.map(\.amount) } == rhs.subcategoryTotals.mapValues { $0.map(\.amount) }
+            && lhs.previousCategoryTotals == rhs.previousCategoryTotals
+            && lhs.previousSubcategoryTotals == rhs.previousSubcategoryTotals
     }
 }

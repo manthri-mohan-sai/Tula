@@ -1051,6 +1051,10 @@ struct HomeView: View {
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             AwaitingReimbursementCard()
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
+            DeliveriesHomeCard()
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
+            RenewalsHomeCard()
+                .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
             contextSections
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.10))
             recentSection

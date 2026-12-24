@@ -58,6 +58,7 @@ enum SyncRecordCodec {
         case "merchantRule": return try one(MerchantRule.self, uuid, context).map { try encoder.encode(MerchantRuleDTO.from($0)) }
         case "itemRule": return try one(ItemRule.self, uuid, context).map { try encoder.encode(ItemRuleDTO.from($0)) }
         case "supplier": return try one(Supplier.self, uuid, context).map { try encoder.encode(SupplierDTO.from($0)) }
+        case "renewal": return try one(Renewal.self, uuid, context).map { try encoder.encode(RenewalDTO.from($0)) }
         case "budget": return try one(Budget.self, uuid, context).map { try encoder.encode(BudgetDTO.from($0)) }
         case "debt": return try one(Debt.self, uuid, context).map { try encoder.encode(DebtDTO.from($0)) }
         default: return nil
@@ -212,6 +213,11 @@ enum SyncRecordCodec {
             let d = try decoder.decode(SupplierDTO.self, from: json)
             let m = try one(Supplier.self, d.id, context) ?? insert(Supplier(name: d.name, price: d.price), id: d.id, context)
             d.apply(to: m)
+        case "renewal":
+            let d = try decoder.decode(RenewalDTO.self, from: json)
+            let m = try one(Renewal.self, d.id, context)
+                ?? insert(Renewal(kind: RenewalKind(rawValue: d.kind) ?? .insurance, title: d.title, endDate: d.endDate), id: d.id, context)
+            d.apply(to: m)
         case "itemRule":
             let d = try decoder.decode(ItemRuleDTO.self, from: json)
             let m = try one(ItemRule.self, d.id, context)
@@ -281,6 +287,7 @@ enum SyncRecordCodec {
         case "merchantRule": try one(MerchantRule.self, uuid, context)
         case "itemRule": try one(ItemRule.self, uuid, context)
         case "supplier": try one(Supplier.self, uuid, context)
+        case "renewal": try one(Renewal.self, uuid, context)
         case "budget": try one(Budget.self, uuid, context)
         case "debt": try one(Debt.self, uuid, context)
         default: nil
@@ -307,6 +314,7 @@ enum SyncRecordCodec {
         case let m as MerchantRule: m.id = id
         case let m as ItemRule: m.id = id
         case let m as Supplier: m.id = id
+        case let m as Renewal: m.id = id
         case let m as Budget: m.id = id
         case let m as Debt: m.id = id
         default: break
@@ -325,6 +333,7 @@ enum SyncRecordCodec {
         case is MerchantRule.Type: descriptor = FetchDescriptor<MerchantRule>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is ItemRule.Type: descriptor = FetchDescriptor<ItemRule>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is Supplier.Type: descriptor = FetchDescriptor<Supplier>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
+        case is Renewal.Type: descriptor = FetchDescriptor<Renewal>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is Budget.Type: descriptor = FetchDescriptor<Budget>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is Debt.Type: descriptor = FetchDescriptor<Debt>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         default: return nil

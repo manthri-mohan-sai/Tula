@@ -246,7 +246,8 @@ struct ExportView: View {
                     expenses: exportableExpenses,
                     range: selectedRange,
                     format: selectedFormat,
-                    currencyCode: currencyCode
+                    currencyCode: currencyCode,
+                    privateLeftOut: hasPrivateExpenses && !includePrivate
                 )
                 let urls = try encrypt ? EncryptedExport.sealFile(at: url, password: password) : [url]
                 password = ""

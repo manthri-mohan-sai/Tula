@@ -156,6 +156,7 @@ struct MonthlyReportDetailView: View {
                 numbersSection
                 if let biggest = report.biggestExpense { biggestSection(biggest) }
                 if let setAside = report.setAside, setAside.total > 0 { setAsideSection(setAside) }
+                if let paidBack = report.paidBack { paidBackSection(paidBack) }
                 Text("Built on this iPhone from your own entries. Nothing is shared unless you turn on the monthly email.")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
@@ -504,6 +505,45 @@ struct MonthlyReportDetailView: View {
                 }
             }
         }
+    }
+
+    // MARK: Paid back
+
+    private func paidBackSection(_ paidBack: MonthlyReport.PaidBack) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            SectionHeader(title: "Paid back")
+            Card {
+                VStack(alignment: .leading, spacing: Spacing.md) {
+                    if paidBack.received > 0 {
+                        paidBackRow("Came back for \(paidBack.bills) \(paidBack.bills == 1 ? "bill" : "bills")", nil,
+                                    icon: "arrow.uturn.backward.circle.fill", tint: .green, amount: paidBack.received)
+                    }
+                    if paidBack.waiting > 0 {
+                        paidBackRow("Still waiting", "Counts as spending until it comes back.",
+                                    icon: "clock.fill", tint: .orange, amount: paidBack.waiting)
+                    }
+                }
+            }
+        }
+    }
+
+    private func paidBackRow(_ title: String, _ subtitle: String?, icon: String, tint: Color, amount: Int) -> some View {
+        HStack(spacing: Spacing.md) {
+            Image(systemName: icon)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.tula(.subheadline, weight: .semibold))
+                if let subtitle {
+                    Text(subtitle).font(.tula(.caption)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(money(amount))
+                .font(.tula(.subheadline, weight: .semibold))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Next month

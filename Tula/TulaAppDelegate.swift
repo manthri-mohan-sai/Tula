@@ -329,11 +329,7 @@ enum RecurringConfirmationHandler {
     }
 
     private static func makeContainer() -> ModelContainer? {
-        let schema = Schema([
-            Account.self, Category.self, Expense.self, Transfer.self,
-            RecurringRule.self, MerchantRule.self, Budget.self,
-            BalanceAdjustment.self, LineItem.self, Debt.self, DebtEntry.self,
-        ])
+        let schema = SharedStorage.schema
         if let storeURL = SharedStorage.sharedStoreURL {
             let config = ModelConfiguration("Tula", schema: schema, url: storeURL)
             return try? ModelContainer(for: schema, configurations: [config])
