@@ -293,7 +293,9 @@ struct ItemsEditorSheet: View {
         }
         // Names chosen here that the lists don't have yet (just created).
         order += byKey.keys.filter { !order.contains($0) && $0 != .none }.sorted { (sortContext.label($0) ?? "") < (sortContext.label($1) ?? "") }
-        order.append(.none)
+        // The bill's own category without a subcategory is the same key as "not sorted": list it once, last.
+        var seen = Set<ItemPlacement>()
+        order = order.filter { $0 != .none && seen.insert($0).inserted } + [.none]
         return order.compactMap { key in
             guard let ids = byKey[key], !ids.isEmpty else { return nil }
             let title = key == .none ? (sortContext.categories.isEmpty ? nil : "Not sorted") : (sortContext.label(key) ?? sortContext.bill?.name)
@@ -315,6 +317,9 @@ struct ItemsEditorSheet: View {
     /// Category a new subcategory is being named for.
     @State private var naming: (row: UUID, category: ItemSortContext.CategoryRef)?
     @State private var newSubcategoryName = ""
+    /// The focused price's cursor. A tap usually lands left of the right-aligned
+    /// digits and would put the cursor before them; it goes to the end instead.
+    @State private var priceSelection: TextSelection?
     /// Creates a subcategory on the category (the host saves it); nil hides the option.
     var onNewSubcategory: ((UUID, String) -> Void)? = nil
 
@@ -327,11 +332,12 @@ struct ItemsEditorSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 ForEach(groups) { group in
                     Section {
                         ForEach(group.ids, id: \.self) { id in
-                            if let row = binding(for: id) { itemRow(row) }
+                            if let row = binding(for: id) { itemRow(row).id(id) }
                         }
                         .onDelete { offsets in
                             let doomed = Set(offsets.map { group.ids[$0] })
@@ -347,6 +353,13 @@ struct ItemsEditorSheet: View {
             }
             .listStyle(.insetGrouped)
             .animation(.snappy(duration: 0.3), value: groups.map(\.ids))
+            .onChange(of: focus) { _, new in
+                // Keep the field being typed in on screen (Next item can land on a row below the keyboard).
+                let id: UUID? = switch new { case .name(let id), .price(let id): id; case nil: nil }
+                guard let id else { return }
+                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
+            }
             .navigationTitle("Items")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -370,11 +383,14 @@ struct ItemsEditorSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
+                // While typing, the keyboard's Next item adds rows; the big button only crowds the keyboard.
                 VStack(spacing: Spacing.sm) {
                     if let notice { noticeBanner(notice) }
-                    addButton
+                    if focus == nil { addButton }
                 }
+                .padding(.bottom, focus == nil ? 0 : Spacing.sm)
                 .animation(.snappy(duration: 0.25), value: notice)
+                .animation(.snappy(duration: 0.2), value: focus == nil)
             }
         }
         .onAppear {
@@ -388,6 +404,14 @@ struct ItemsEditorSheet: View {
             if case .name(let id) = old, new != .name(id) { frozen[id] = nil }
             if case .name(let id) = new, let row = rows.first(where: { $0.id == id }) {
                 frozen[id] = row.trimmedName.isEmpty ? .none : sortContext.resolve(row)
+            }
+            if case .price(let id) = new {
+                // After the tap has placed its cursor.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(60))
+                    guard focus == .price(id), let text = rows.first(where: { $0.id == id })?.priceText else { return }
+                    priceSelection = TextSelection(insertionPoint: text.endIndex)
+                }
             }
         }
         .alert("New subcategory", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
@@ -454,7 +478,7 @@ struct ItemsEditorSheet: View {
                 HStack(spacing: 2) {
                     Text(Currency.symbol(for: currencyCode))
                         .foregroundStyle(.secondary)
-                    TextField("0", text: row.priceText)
+                    TextField("0", text: row.priceText, selection: focus == .price(id) ? $priceSelection : .constant(nil))
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .monospacedDigit()
@@ -510,14 +534,21 @@ struct ItemsEditorSheet: View {
                 Label("Delete item", systemImage: "trash")
             }
         } label: {
-            Label("Move", systemImage: "arrow.turn.down.right")
-                .labelStyle(.titleAndIcon)
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("Move")
+            }
                 .font(.tula(.caption, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(Capsule().fill(Color(.tertiarySystemFill)))
         }
+        // In a List row a plain menu also takes the row's tap, so it opened twice.
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
         .accessibilityLabel("Move \(item.trimmedName), now in \(sortContext.label(current) ?? "not sorted")")
     }
 
@@ -619,15 +650,18 @@ struct ItemsEditorSheet: View {
         }
         .buttonStyle(PressableScaleStyle(scale: 0.98))
         .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.sm)
+        .padding(.top, Spacing.sm)
+        .padding(.bottom, Spacing.md)
         .background(.bar)
     }
 
-    /// From a row's price to the next row's name, adding a row at the end.
+    /// From a row's price to the next row's name as the list shows them
+    /// (grouped), adding a row at the end.
     private func advance(from id: UUID) {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        if index + 1 < rows.count {
-            focus = .name(rows[index + 1].id)
+        let order = groups.flatMap(\.ids)
+        guard let index = order.firstIndex(of: id) else { return }
+        if index + 1 < order.count {
+            focus = .name(order[index + 1])
         } else {
             let row = EditableItem(name: "")
             rows.append(row)

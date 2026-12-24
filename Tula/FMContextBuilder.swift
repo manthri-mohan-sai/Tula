@@ -92,10 +92,16 @@ enum FMContextBuilder {
             .sorted { $0.key < $1.key }
             .prefix(15)
             .map { TulaAICloudContext.Correction(from: $0.key, to: $0.value) }
+        let categories = (try? modelContext.fetch(FetchDescriptor<Category>())) ?? []
+        var subcategories: [String: [String]] = [:]
+        for category in categories where !category.isArchived {
+            subcategories[category.name] = category.subcategoryNames
+        }
         return TulaAICloudContext(
             merchants: byUse.prefix(12).map(\.key),
             corrections: Array(corrections),
-            ranges: Array(ranges)
+            ranges: Array(ranges),
+            subcategories: subcategories
         )
     }
 

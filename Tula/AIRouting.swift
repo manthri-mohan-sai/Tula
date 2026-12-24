@@ -229,6 +229,9 @@ nonisolated struct TulaAICloudContext: Equatable, Sendable {
     var merchants: [String] = []
     var corrections: [Correction] = []
     var ranges: [AmountRange] = []
+    /// Each category's subcategories by name, sent with receipts so items
+    /// sort into the person's own (CONTRACT.md v2.9).
+    var subcategories: [String: [String]] = [:]
 
     static let empty = TulaAICloudContext()
 }
@@ -266,7 +269,17 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
         var input: [String: Any] = [
             "today": day.string(from: now),
             "weekday": weekday.string(from: now),
-            "categories": Array(categories.prefix(40)).map { ["name": String($0.prefix(60))] },
+            "categories": Array(categories.prefix(40)).map { name -> [String: Any] in
+                var entry: [String: Any] = ["name": String(name.prefix(60))]
+                // Receipts only; the server falls back to the fixed list for a default category without one.
+                if task == "receipt", let subs = context.subcategories[name] {
+                    var seen = Set<String>()
+                    entry["subcategories"] = subs.map { String($0.trimmingCharacters(in: .whitespaces).prefix(30)) }
+                        .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+                        .prefix(30).map { $0 }
+                }
+                return entry
+            },
             "accounts": Array(accounts.prefix(20)).map { account -> [String: Any] in
                 var entry: [String: Any] = ["name": String(account.name.prefix(60)), "kind": String(account.kind.prefix(20))]
                 if let last4 = account.last4, last4.count == 4, last4.allSatisfy(\.isNumber) { entry["last4"] = last4 }

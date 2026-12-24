@@ -230,6 +230,13 @@ private struct CategoryListRow: View {
 
             Spacer()
 
+            if SubcategoryReview.pending(category.id) != nil {
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel("Subcategories to review")
+            }
+
             if totalSpent > 0 {
                 Text(Currency.format(totalSpent, code: currencyCode))
                     .font(.tula(.subheadline, weight: .medium))
@@ -294,6 +301,34 @@ struct CategoryFormView: View {
 
                 Section("Color") { colorPicker }
                 Section("Icon") { iconPicker }
+
+                if let existingCategory {
+                    Section {
+                        NavigationLink {
+                            SubcategoriesEditorView(category: existingCategory)
+                        } label: {
+                            HStack {
+                                Text("Subcategories")
+                                Spacer()
+                                if SubcategoryReview.pending(existingCategory.id) != nil {
+                                    Text("Review")
+                                        .font(.tula(.caption, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.orange))
+                                } else {
+                                    Text("\(existingCategory.subcategoryNames.count)")
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                    } footer: {
+                        Text("Bill items are sorted into these.")
+                            .font(.tula(.footnote))
+                    }
+                }
 
                 if isEditing {
                     Section {
