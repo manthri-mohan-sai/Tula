@@ -163,7 +163,7 @@ struct ExportReportContent {
     static func make(inRange: [Expense], all: [Expense], insights: ExportInsights, range: ExportRange,
                      privateLeftOut: Bool, now: Date = .now, calendar: Calendar = .current) -> ExportReportContent {
         let kind = kind(of: range)
-        let window = range.interval(now: now, calendar: calendar)
+        let window = range.interval(calendar: calendar)
         let first = insights.dailyTotals.first?.day ?? window.start
         let last = insights.dailyTotals.last?.day ?? first
         let context = all.first?.modelContext ?? inRange.first?.modelContext
@@ -221,9 +221,9 @@ struct ExportReportContent {
 
     static func kind(of range: ExportRange) -> Kind {
         switch range {
-        case .thisMonth, .lastMonth: .monthly
-        case .thisYear, .lastYear: .yearly
-        case .allTime: .custom
+        case .month: .monthly
+        case .year: .yearly
+        case .allTime, .custom: .custom
         }
     }
 
@@ -282,19 +282,20 @@ struct ExportReportContent {
     /// The period of the same length just before: the month before, the year before, or the N days before.
     /// A month or year still running compares with the same days of the one before.
     private static func comparison(range: ExportRange, first: Date, last: Date, now: Date, calendar: Calendar) -> Compare? {
-        let w = range.interval(now: now, calendar: calendar)
+        let w = range.interval(calendar: calendar)
+        let running = range.isRunning(now: now, calendar: calendar)
         func back(_ d: Date, _ unit: Calendar.Component) -> Date? { calendar.date(byAdding: unit, value: -1, to: d) }
         switch range {
-        case .thisMonth, .lastMonth:
+        case .month:
             guard let s = back(w.start, .month) else { return nil }
-            let e = range == .thisMonth ? (back(now, .month) ?? w.start) : w.start
+            let e = running ? (back(now, .month) ?? w.start) : w.start
             return Compare(start: s, end: e, name: formatter("MMMM").string(from: s), long: formatter("MMMM yyyy").string(from: s))
-        case .thisYear, .lastYear:
+        case .year:
             guard let s = back(w.start, .year) else { return nil }
-            let e = range == .thisYear ? (back(now, .year) ?? w.start) : w.start
+            let e = running ? (back(now, .year) ?? w.start) : w.start
             let year = formatter("yyyy").string(from: s)
             return Compare(start: s, end: e, name: year, long: year)
-        case .allTime:
+        case .allTime, .custom:
             let startDay = calendar.startOfDay(for: first)
             let length = (calendar.dateComponents([.day], from: startDay, to: calendar.startOfDay(for: last)).day ?? 0) + 1
             guard let s = calendar.date(byAdding: .day, value: -length, to: startDay) else { return nil }
@@ -551,6 +552,8 @@ enum ExportReportPDF {
 
     static let ground = UIColor.from(hex: "#F6F4F0")
     static let brand = UIColor.from(hex: "#E8A33D")
+    static let markUpper = UIColor.from(hex: "#F5A53A")
+    static let markLower = UIColor.from(hex: "#E8692C")
     static let brandInk = UIColor.from(hex: "#8A4E00")
     static let ink = UIColor(white: 0.10, alpha: 1)
     static let ink2 = UIColor(white: 0.38, alpha: 1)
@@ -611,14 +614,23 @@ enum ExportReportPDF {
         return (data, pages)
     }
 
+    /// The app icon's two beams: a light upper one over a deeper lower one, with a gap between them
+    /// (a ground-coloured stroke around the upper beam) so they never read as one shape.
     static func mark(in rect: CGRect) {
         guard let cg = UIGraphicsGetCurrentContext() else { return }
+        let upper = TulaMarkPart.upper.path(in: rect).cgPath
         cg.saveGState()
-        cg.setFillColor(brand.cgColor)
-        for part in [TulaMarkPart.upper, .lower] {
-            cg.addPath(part.path(in: rect).cgPath)
-            cg.fillPath()
-        }
+        cg.setFillColor(markLower.cgColor)
+        cg.addPath(TulaMarkPart.lower.path(in: rect).cgPath)
+        cg.fillPath()
+        cg.setStrokeColor(ground.cgColor)
+        cg.setLineWidth(max(0.8, rect.width * 0.09))
+        cg.setLineJoin(.round)
+        cg.addPath(upper)
+        cg.strokePath()
+        cg.setFillColor(markUpper.cgColor)
+        cg.addPath(upper)
+        cg.fillPath()
         cg.restoreGState()
     }
 
@@ -650,7 +662,7 @@ enum ExportReportPDF {
             open = true
             let pen = Pen(on: true)
             pen.rect(CGRect(origin: .zero, size: L.page), ExportReportPDF.ground)
-            ExportReportPDF.mark(in: CGRect(x: L.marginX, y: L.marginY, width: 12, height: 12))
+            ExportReportPDF.mark(in: CGRect(x: L.marginX, y: L.marginY + 1, width: 10, height: 10))
             pen.text("Tula", ExportReportPDF.sans(9.5, .bold), ExportReportPDF.ink, x: L.marginX + 17, y: L.marginY - 1, w: 80)
             pen.text(header, ExportReportPDF.sans(8), ExportReportPDF.ink2, x: L.marginX + 100, y: L.marginY + 1,
                      w: L.contentWidth - 100, align: .right)
@@ -661,7 +673,7 @@ enum ExportReportPDF {
             guard open else { return }
             let pen = Pen(on: true)
             pen.rect(CGRect(x: L.marginX, y: L.footerRuleY, width: L.contentWidth, height: 0.5), ExportReportPDF.rule)
-            ExportReportPDF.mark(in: CGRect(x: L.marginX, y: L.footerTextY, width: 9, height: 9))
+            ExportReportPDF.mark(in: CGRect(x: L.marginX, y: L.footerTextY + 1, width: 7, height: 7))
             pen.text(footer, ExportReportPDF.sans(7.5), ExportReportPDF.ink2, x: L.marginX + 13, y: L.footerTextY - 0.5, w: L.contentWidth - 100)
             let pageText = total > 0 ? "Page \(number) of \(total)" : "Page \(number)"
             pen.text(pageText, ExportReportPDF.sans(7.5, tabular: true), ExportReportPDF.ink2, x: L.marginX, y: L.footerTextY - 0.5,
@@ -688,6 +700,8 @@ enum ExportReportPDF {
         @discardableResult
         func text(_ s: String, _ font: UIFont, _ color: UIColor, x: CGFloat, y: CGFloat, w: CGFloat,
                   align: NSTextAlignment = .left, wrap: Bool = false) -> CGFloat {
+            // Names typed with stray spaces ("Investments ") never leave double gaps in a sentence.
+            let s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
             let p = NSMutableParagraphStyle()
             p.alignment = align
             p.lineBreakMode = wrap ? .byWordWrapping : .byTruncatingTail
@@ -730,6 +744,15 @@ enum ExportReportPDF {
             return w
         }
 
+        /// The width a pill takes, for sizing a column of them.
+        func pillWidth(_ s: String) -> CGFloat { width(s, ExportReportPDF.sans(7.5, .bold, tabular: true)) + 12 }
+
+        /// A pill that leads a row: left-aligned at `left`.
+        @discardableResult
+        func pill(_ s: String, left: CGFloat, midY: CGFloat, tone: Tone) -> CGFloat {
+            pill(s, right: left + pillWidth(s), midY: midY, tone: tone)
+        }
+
         func symbol(_ name: String, _ color: UIColor, in r: CGRect, pointSize: CGFloat) {
             guard on else { return }
             let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
@@ -758,7 +781,13 @@ extension ExportReportPDF {
         let code: String
         let pager: Pager
 
+        /// Exact amounts, for tables of expenses, totals and the grand total.
         func money(_ v: Double) -> String { Currency.plainFormat(v, code: code) }
+        /// Whole amounts, for sentences, pills and derived figures, where paise are noise.
+        func whole(_ v: Double) -> String { Currency.plainFormat(v.rounded(), code: code) }
+
+        /// Top of a single line of `font` centred on `midY`.
+        func centred(_ font: UIFont, _ midY: CGFloat) -> CGFloat { midY - font.lineHeight / 2 }
 
         func run() {
             pager.begin()
@@ -766,7 +795,7 @@ extension ExportReportPDF {
             guard c.count > 0 else { place(empty); return }
             place(summary)
             if c.shownCategories.count > 1 { place(blocks) }
-            if c.chart != nil { place(chart) }
+            if c.chart != nil { placeChart() }
             if c.kind == .yearly {
                 if !c.months.isEmpty { place(monthByMonth) }
                 if !c.budgetYear.isEmpty { place(budgetYear) }
@@ -785,6 +814,19 @@ extension ExportReportPDF {
             place(grandTotal)
             place(notes)
         }
+
+        /// The chart takes what's left on the page (a plot of 80–120pt) so it stays beside the cover;
+        /// with less room than that it moves to the next page at full height.
+        func placeChart() {
+            let fixed = chart(Pen(on: false), 0, height: 0)
+            let room = pager.room - fixed
+            let height: CGFloat = room >= chartMin ? min(chartMax, room) : chartMax
+            place { chart($0, $1, height: height) }
+        }
+
+        /// Plot area plus the axis labels under it (26pt).
+        var chartMin: CGFloat { 80 + 26 }
+        var chartMax: CGFloat { 120 + 26 }
 
         /// Measures a card, moves to a new page when it doesn't fit, then draws it.
         func place(_ block: (Pen, CGFloat) -> CGFloat) {
@@ -869,12 +911,12 @@ extension ExportReportPDF {
             let spread = "\(c.count.formatted()) \(c.count == 1 ? "expense" : "expenses") in \(categories) \(categories == 1 ? "category" : "categories")"
             switch c.kind {
             case .yearly:
-                return "\(money(c.perMonth)) a month on average · \(spread)"
+                return "\(whole(c.perMonth)) a month on average · \(spread)"
             case .custom:
-                return "\(c.days) days · \(money(c.perDay)) a day · \(spread)"
+                return "\(c.days) days · \(whole(c.perDay)) a day · \(spread)"
             case .monthly:
                 guard let prev = c.previousTotal, let name = c.compareName, abs(c.total - prev) >= 1 else { return spread }
-                return "\(money(abs(c.total - prev))) \(c.total >= prev ? "more" : "less") than \(name) · \(spread)"
+                return "\(whole(abs(c.total - prev))) \(c.total >= prev ? "more" : "less") than \(name) · \(spread)"
             }
         }
 
@@ -883,7 +925,7 @@ extension ExportReportPDF {
             if c.categories.count == 1 { return "All of it went to \(top.name)." }
             let share = Int((top.amount / max(c.total, 1) * 100).rounded())
             var s = c.kind == .monthly
-                ? "Most of it went to \(top.name) (\(money(top.amount)), \(share)%)."
+                ? "Most of it went to \(top.name) (\(whole(top.amount)), \(share)%)."
                 : "Most of it went to \(top.name) (\(share)%)."
             if c.kind == .yearly {
                 if let month = c.biggestMonth { s += " \(month.longName) was the biggest month." }
@@ -904,10 +946,10 @@ extension ExportReportPDF {
             }
             rows.append(("Expenses", c.count.formatted()))
             if c.kind == .yearly {
-                rows.append(("Monthly average", money(c.perMonth)))
+                rows.append(("Monthly average", whole(c.perMonth)))
                 if let m = c.biggestMonth { rows.append(("Biggest month", "\(m.name.prefix(3)) · \(money(m.spent))")) }
             } else {
-                rows.append(("Daily average", money(c.perDay)))
+                rows.append(("Daily average", whole(c.perDay)))
                 if c.kind == .monthly, let d = c.biggestDay {
                     rows.append(("Biggest day", "\(ExportReportContent.formatter("d MMM").string(from: d.day)) · \(money(d.total))"))
                 }
@@ -933,8 +975,10 @@ extension ExportReportPDF {
                 for (i, row) in rows.enumerated() {
                     let x = L.innerLeft + CGFloat(i / perColumn) * (colW + colGap)
                     let ry = yy + CGFloat(i % perColumn) * L.rowHeight
-                    p.text(row.label, sans(8.5), ink2, x: x, y: ry + 5, w: colW * 0.55)
-                    p.text(row.value, sans(9, .semibold, tabular: true), ink, x: x + colW * 0.4, y: ry + 4.5, w: colW * 0.6, align: .right)
+                    let mid = ry + L.rowHeight / 2
+                    p.text(row.label, sans(8.5), ink2, x: x, y: centred(sans(8.5), mid), w: colW * 0.55)
+                    p.text(row.value, sans(9, .semibold, tabular: true), ink, x: x + colW * 0.4, y: centred(sans(9, .semibold, tabular: true), mid),
+                           w: colW * 0.6, align: .right)
                     p.hairline(y: ry + L.rowHeight - 0.5, from: x, to: x + colW)
                 }
                 yy += CGFloat(perColumn) * L.rowHeight
@@ -962,8 +1006,9 @@ extension ExportReportPDF {
                 let note = c.kind == .yearly
                     ? "Each block is a category, sized by how much went to it over the year."
                     : "Each block is a category, sized by how much went to it."
-                let yy = top + heading(p, y: top, "Where it went", note: note, aside: "of \(money(c.total))")
-                let height: CGFloat = 118
+                let yy = top + heading(p, y: top, "Where it went", note: note, aside: "of \(whole(c.total))")
+                // Short enough that cover, summary, blocks and the chart share page 1.
+                let height: CGFloat = 96
                 drawBlocks(p, CGRect(x: L.innerLeft, y: yy, width: L.innerWidth, height: height))
                 return yy - top + height
             }
@@ -1008,7 +1053,7 @@ extension ExportReportPDF {
 
         // MARK: Chart
 
-        func chart(_ pen: Pen, _ y: CGFloat) -> CGFloat {
+        func chart(_ pen: Pen, _ y: CGFloat, height: CGFloat) -> CGFloat {
             guard let chart = c.chart else { return 0 }
             return cardBlock(pen, y) { p, top in
                 let title: String
@@ -1025,7 +1070,6 @@ extension ExportReportPDF {
                 let unit = c.kind == .yearly ? "month" : chart.weekly ? "week" : "day"
                 let aside = chart.biggestLabel.map { "Biggest \(unit): \($0)" }
                 let yy = top + heading(p, y: top, title, note: note, aside: aside)
-                let height: CGFloat = 132
                 let r = CGRect(x: L.innerLeft, y: yy, width: L.innerWidth, height: height)
                 if c.kind == .yearly { drawMonthBars(p, chart, r) } else { drawRunning(p, chart, r) }
                 return yy - top + height
@@ -1045,7 +1089,7 @@ extension ExportReportPDF {
             let symbol = Currency.symbol(for: code)
             if v >= 100_000 { return "\(symbol)\(String(format: "%.1fL", v / 100_000))" }
             if v >= 1_000 { return "\(symbol)\(String(format: "%.0fk", v / 1_000))" }
-            return money(v)
+            return whole(v)
         }
 
         /// Three light gridlines with amounts on the left; returns the plot area.
@@ -1144,13 +1188,18 @@ extension ExportReportPDF {
         func moves(_ pen: Pen, _ y: CGFloat) -> CGFloat {
             cardBlock(pen, y) { p, top in
                 var yy = top + heading(p, y: top, "What changed \(sinceWords)", note: "The three biggest moves, in plain words.")
+                func label(_ m: (row: Content.CategoryRow, change: Double)) -> String { "\(m.change > 0 ? "▲" : "▼") \(whole(abs(m.change)))" }
+                let textX = L.innerLeft + (c.moves.map { p.pillWidth(label($0)) }.max() ?? 0) + 10
+                let font = sans(9)
                 for (i, m) in c.moves.enumerated() {
                     let up = m.change > 0
-                    p.pill("\(up ? "▲" : "▼") \(money(abs(m.change)))", right: L.innerLeft + 84, midY: yy + L.rowHeight / 2,
-                           tone: up ? .up : .down)
-                    let sentence = "\(m.row.name) went \(up ? "up" : "down") from \(money(m.row.previous ?? 0)) to \(money(m.row.amount))."
-                    let h = p.text(sentence, sans(9), ink, x: L.innerLeft + 94, y: yy + 4.5, w: L.innerWidth - 94, wrap: true)
-                    yy += max(L.rowHeight, h + 9)
+                    let sentence = "\(m.row.name) went \(up ? "up" : "down") from \(whole(m.row.previous ?? 0)) to \(whole(m.row.amount))."
+                    let textH = Pen(on: false).text(sentence, font, ink, x: textX, y: 0, w: L.innerRight - textX, wrap: true)
+                    let rowH = max(L.rowHeight, textH + 8)
+                    let mid = yy + rowH / 2
+                    p.pill(label(m), left: L.innerLeft, midY: mid, tone: up ? .up : .down)
+                    p.text(sentence, font, ink, x: textX, y: mid - textH / 2, w: L.innerRight - textX, wrap: true)
+                    yy += rowH
                     if i < c.moves.count - 1 { p.hairline(y: yy - 0.5) }
                 }
                 return yy - top
@@ -1161,22 +1210,22 @@ extension ExportReportPDF {
 
         /// Right edges of the number columns, so every amount lines up on the same edge.
         var columns: (amount: CGFloat, change: CGFloat, share: CGFloat, count: CGFloat) {
-            let amount = L.innerRight - L.cellPadding
+            let amount = L.innerRight
             return (amount, amount - 96, amount - 172, amount - 228)
         }
 
-        var nameLeft: CGFloat { L.innerLeft + L.cellPadding + 20 }
+        var nameLeft: CGFloat { L.innerLeft + 20 }
 
         func changeCell(_ p: Pen, now: Double, before: Double?, right: CGFloat, midY: CGFloat) {
             guard let before else {
-                p.text("—", sans(8.5), ink3, x: right - 60, y: midY - 6, w: 60, align: .right)
+                p.text("—", sans(8.5), ink3, x: right - 60, y: centred(sans(8.5), midY), w: 60, align: .right)
                 return
             }
             if let change = SpendChange.between(now, before) {
                 p.pill("\(change.isUp ? "▲" : "▼") \(change.label)", right: right, midY: midY, tone: change.isUp ? .up : .down)
             } else {
                 let text = before >= SpendChange.minimumBase && now > 0 ? "No change" : "—"
-                p.text(text, sans(8), ink3, x: right - 60, y: midY - 6, w: 60, align: .right)
+                p.text(text, sans(8), ink3, x: right - 60, y: centred(sans(8), midY), w: 60, align: .right)
             }
         }
 
@@ -1190,7 +1239,10 @@ extension ExportReportPDF {
         }
 
         func zebra(_ p: Pen, y: CGFloat, index: Int, height: CGFloat = L.rowHeight) {
-            if index % 2 == 1 { p.rect(CGRect(x: L.innerLeft, y: y, width: L.innerWidth, height: height), zebraFill, radius: 4) }
+            // Stripes reach half the card padding past the text edges, so text keeps one left and right edge.
+            if index % 2 == 1 {
+                p.rect(CGRect(x: L.innerLeft - L.cellPadding, y: y, width: L.innerWidth + 2 * L.cellPadding, height: height), zebraFill, radius: 4)
+            }
         }
 
         func categoryTable(_ pen: Pen, _ y: CGFloat) -> CGFloat {
@@ -1204,7 +1256,7 @@ extension ExportReportPDF {
                 }
                 var yy = top + heading(p, y: top, "Spending by category", note: note)
                 let col = columns
-                yy += tableHeader(p, y: yy, [("Category", L.innerLeft + L.cellPadding, .left), ("Expenses", col.count, .right),
+                yy += tableHeader(p, y: yy, [("Category", L.innerLeft, .left), ("Expenses", col.count, .right),
                                              ("Share", col.share, .right), ("Change", col.change, .right), ("Amount", col.amount, .right)])
                 for (i, row) in c.shownCategories.enumerated() {
                     zebra(p, y: yy, index: i)
@@ -1216,11 +1268,11 @@ extension ExportReportPDF {
                 }
                 p.hairline(y: yy)
                 let mid = yy + L.rowHeight / 2
-                p.text("Total", sans(9, .bold), ink, x: L.innerLeft + L.cellPadding, y: mid - 6.5, w: 120)
-                p.text(c.count.formatted(), sans(8.5, .semibold, tabular: true), ink, x: col.count - 60, y: mid - 6, w: 60, align: .right)
-                p.text("100%", sans(8.5, .semibold, tabular: true), ink, x: col.share - 60, y: mid - 6, w: 60, align: .right)
+                p.text("Total", sans(9, .bold), ink, x: L.innerLeft, y: centred(sans(9, .bold), mid), w: 120)
+                p.text(c.count.formatted(), sans(8.5, .semibold, tabular: true), ink, x: col.count - 60, y: centred(sans(8.5, .semibold, tabular: true), mid), w: 60, align: .right)
+                p.text("100%", sans(8.5, .semibold, tabular: true), ink, x: col.share - 60, y: centred(sans(8.5, .semibold, tabular: true), mid), w: 60, align: .right)
                 changeCell(p, now: c.total, before: c.previousTotal, right: col.change, midY: mid)
-                p.text(money(c.total), sans(9, .bold, tabular: true), ink, x: col.amount - 90, y: mid - 6.5, w: 90, align: .right)
+                p.text(money(c.total), sans(9, .bold, tabular: true), ink, x: col.amount - 90, y: centred(sans(9, .bold, tabular: true), mid), w: 90, align: .right)
                 return yy + L.rowHeight - top
             }
         }
@@ -1228,12 +1280,12 @@ extension ExportReportPDF {
         func categoryRow(_ p: Pen, _ row: Content.CategoryRow, y: CGFloat) {
             let col = columns
             let mid = y + L.rowHeight / 2
-            p.icon(row.iconKey, hex: row.colorHex, at: CGPoint(x: L.innerLeft + L.cellPadding, y: mid - 7), size: 14)
-            p.text(row.name, sans(9, .medium), ink, x: nameLeft, y: mid - 6.5, w: col.count - 64 - nameLeft)
-            p.text("\(row.count)", sans(8.5, tabular: true), ink2, x: col.count - 60, y: mid - 6, w: 60, align: .right)
-            p.text(percent(row.amount), sans(8.5, tabular: true), ink2, x: col.share - 60, y: mid - 6, w: 60, align: .right)
+            p.icon(row.iconKey, hex: row.colorHex, at: CGPoint(x: L.innerLeft, y: mid - 7), size: 14)
+            p.text(row.name, sans(9, .medium), ink, x: nameLeft, y: centred(sans(9, .medium), mid), w: col.count - 64 - nameLeft)
+            p.text("\(row.count)", sans(8.5, tabular: true), ink2, x: col.count - 60, y: centred(sans(8.5, tabular: true), mid), w: 60, align: .right)
+            p.text(percent(row.amount), sans(8.5, tabular: true), ink2, x: col.share - 60, y: centred(sans(8.5, tabular: true), mid), w: 60, align: .right)
             changeCell(p, now: row.amount, before: row.previous, right: col.change, midY: mid)
-            p.text(money(row.amount), sans(9, .semibold, tabular: true), ink, x: col.amount - 90, y: mid - 6.5, w: 90, align: .right)
+            p.text(money(row.amount), sans(9, .semibold, tabular: true), ink, x: col.amount - 90, y: centred(sans(9, .semibold, tabular: true), mid), w: 90, align: .right)
         }
 
         func percent(_ v: Double) -> String { String(format: "%.1f%%", v / max(c.total, 1) * 100) }
@@ -1249,11 +1301,11 @@ extension ExportReportPDF {
             let height = L.rowHeight + CGFloat(perColumn) * lineH + 6
             zebra(p, y: y, index: index, height: height)
             let mid = y + L.rowHeight / 2
-            p.text("\(rows.count) smaller categories", sans(9, .medium), ink, x: nameLeft, y: mid - 6.5, w: col.count - 64 - nameLeft)
-            p.text("\(rows.reduce(0) { $0 + $1.count })", sans(8.5, tabular: true), ink2, x: col.count - 60, y: mid - 6, w: 60, align: .right)
-            p.text(percent(amount), sans(8.5, tabular: true), ink2, x: col.share - 60, y: mid - 6, w: 60, align: .right)
+            p.text("\(rows.count) smaller categories", sans(9, .medium), ink, x: nameLeft, y: centred(sans(9, .medium), mid), w: col.count - 64 - nameLeft)
+            p.text("\(rows.reduce(0) { $0 + $1.count })", sans(8.5, tabular: true), ink2, x: col.count - 60, y: centred(sans(8.5, tabular: true), mid), w: 60, align: .right)
+            p.text(percent(amount), sans(8.5, tabular: true), ink2, x: col.share - 60, y: centred(sans(8.5, tabular: true), mid), w: 60, align: .right)
             changeCell(p, now: amount, before: before, right: col.change, midY: mid)
-            p.text(money(amount), sans(9, .semibold, tabular: true), ink, x: col.amount - 90, y: mid - 6.5, w: 90, align: .right)
+            p.text(money(amount), sans(9, .semibold, tabular: true), ink, x: col.amount - 90, y: centred(sans(9, .semibold, tabular: true), mid), w: 90, align: .right)
             let listW = (col.change - 70 - nameLeft - 16) / 2
             for (i, r) in rows.enumerated() {
                 let x = nameLeft + CGFloat(i / perColumn) * (listW + 16)
@@ -1297,7 +1349,7 @@ extension ExportReportPDF {
             let itemised = named.reduce(0) { $0 + $1.amount }
             let restDominates = rest > row.amount * 0.7
             if restDominates {
-                yy += p.text("Only \(money(itemised)) of \(money(row.amount)) was split into items.", sans(8), ink2,
+                yy += p.text("Only \(whole(itemised)) of \(whole(row.amount)) was split into items.", sans(8), ink2,
                              x: x, y: yy, w: width, wrap: true) + 6
             }
             let base = UIColor.from(hex: row.colorHex)
@@ -1331,7 +1383,7 @@ extension ExportReportPDF {
 
         func splitLine(_ p: Pen, _ name: String, _ amount: Double, _ color: UIColor, x: CGFloat, y: CGFloat,
                        width: CGFloat, muted: Bool = false) -> CGFloat {
-            p.rect(CGRect(x: x, y: y + 4, width: 6, height: 6), color, radius: 1.5)
+            p.rect(CGRect(x: x, y: y + (sans(8.5).lineHeight - 6) / 2, width: 6, height: 6), color, radius: 1.5)
             p.text(name, sans(8.5, muted ? .regular : .medium), muted ? ink2 : ink, x: x + 11, y: y, w: width - 80)
             p.text(money(amount), sans(8.5, tabular: true), ink2, x: x, y: y, w: width, align: .right)
             return 16
@@ -1351,10 +1403,13 @@ extension ExportReportPDF {
                     let over = b.spent > b.limit
                     let tone: Tone = over ? .over : used >= 0.9 ? .wait : .good
                     ring(p, center: CGPoint(x: L.innerLeft + 10, y: mid), fraction: used, color: tone.text)
-                    p.text(b.name, sans(9, .semibold), ink, x: L.innerLeft + 28, y: mid - 12, w: 200)
-                    p.text("\(money(b.spent)) of \(money(b.limit))", sans(8, tabular: true), ink2, x: L.innerLeft + 28, y: mid + 1, w: 220)
-                    p.text("\(Int((used * 100).rounded()))%", sans(9, .semibold, tabular: true), ink, x: L.innerRight - 200, y: mid - 6.5, w: 60, align: .right)
-                    p.pill(over ? "Over by \(money(b.spent - b.limit))" : "Within budget", right: L.innerRight, midY: mid, tone: tone, square: true)
+                    let nameFont = sans(9, .semibold), subFont = sans(8, tabular: true)
+                    let nameTop = mid - (nameFont.lineHeight + 1 + subFont.lineHeight) / 2
+                    p.text(b.name, nameFont, ink, x: L.innerLeft + 28, y: nameTop, w: L.innerRight - 200 - L.innerLeft - 36)
+                    p.text("\(whole(b.spent)) of \(whole(b.limit))", subFont, ink2, x: L.innerLeft + 28, y: nameTop + nameFont.lineHeight + 1,
+                           w: L.innerRight - 200 - L.innerLeft - 36)
+                    p.text("\(Int((used * 100).rounded()))%", sans(9, .semibold, tabular: true), ink, x: L.innerRight - 200, y: centred(sans(9, .semibold, tabular: true), mid), w: 60, align: .right)
+                    p.pill(over ? "Over by \(whole(b.spent - b.limit))" : "Within budget", right: L.innerRight, midY: mid, tone: tone, square: true)
                     yy += rowH
                     if i < c.budgets.count - 1 { p.hairline(y: yy - 0.5) }
                 }
@@ -1383,26 +1438,26 @@ extension ExportReportPDF {
             cardBlock(pen, y) { p, top in
                 var yy = top + heading(p, y: top, "Money coming back",
                                        note: "Work claims and refunds. Bills still waiting count as spending until the money arrives.")
-                let amountRight = L.innerRight - L.cellPadding
+                let amountRight = L.innerRight
                 let statusRight = amountRight - 96
                 let fromX = L.innerLeft + L.innerWidth * 0.4
-                yy += tableHeader(p, y: yy, [("Bill", L.innerLeft + L.cellPadding, .left), ("From", fromX, .left),
+                yy += tableHeader(p, y: yy, [("Bill", L.innerLeft, .left), ("From", fromX, .left),
                                              ("Status", statusRight, .right), ("Amount", amountRight, .right)])
                 for (i, m) in c.moneyBack.enumerated() {
                     zebra(p, y: yy, index: i)
                     let mid = yy + L.rowHeight / 2
-                    p.text(m.bill, sans(8.5, .medium), ink, x: L.innerLeft + L.cellPadding, y: mid - 6, w: fromX - L.innerLeft - 18)
-                    p.text(m.from, sans(8.5), ink2, x: fromX, y: mid - 6, w: statusRight - fromX - 120)
+                    p.text(m.bill, sans(8.5, .medium), ink, x: L.innerLeft, y: centred(sans(8.5, .medium), mid), w: fromX - L.innerLeft - 18)
+                    p.text(m.from, sans(8.5), ink2, x: fromX, y: centred(sans(8.5), mid), w: statusRight - fromX - 120)
                     p.pill(m.status, right: statusRight, midY: mid, tone: m.cameBack ? .good : .wait, square: true)
-                    p.text(money(m.amount), sans(9, .semibold, tabular: true), ink, x: amountRight - 90, y: mid - 6.5, w: 90, align: .right)
+                    p.text(money(m.amount), sans(9, .semibold, tabular: true), ink, x: amountRight - 90, y: centred(sans(9, .semibold, tabular: true), mid), w: 90, align: .right)
                     yy += L.rowHeight
                 }
                 p.hairline(y: yy)
                 let came = c.moneyBack.filter(\.cameBack).reduce(0) { $0 + $1.amount }
                 let wait = c.moneyBack.filter { !$0.cameBack }.reduce(0) { $0 + $1.amount }
                 let mid = yy + L.rowHeight / 2
-                p.text("Came back \(money(came)) · still waiting \(money(wait))", sans(8.5), ink2, x: L.innerLeft + L.cellPadding, y: mid - 6, w: 320)
-                p.text(money(came + wait), sans(9, .bold, tabular: true), ink, x: amountRight - 90, y: mid - 6.5, w: 90, align: .right)
+                p.text("Came back \(whole(came)) · still waiting \(whole(wait))", sans(8.5), ink2, x: L.innerLeft, y: centred(sans(8.5), mid), w: 320)
+                p.text(money(came + wait), sans(9, .bold, tabular: true), ink, x: amountRight - 90, y: centred(sans(9, .bold, tabular: true), mid), w: 90, align: .right)
                 return yy + L.rowHeight - top
             }
         }
@@ -1412,14 +1467,14 @@ extension ExportReportPDF {
         func list(_ pen: Pen, _ y: CGFloat, title: String, note: String, lines: [Content.Line]) -> CGFloat {
             cardBlock(pen, y) { p, top in
                 var yy = top + heading(p, y: top, title, note: note)
-                let amountRight = L.innerRight - L.cellPadding
+                let amountRight = L.innerRight
                 for (i, line) in lines.enumerated() {
                     let mid = yy + L.rowHeight / 2
-                    p.text(line.title, sans(9, .medium), ink, x: L.innerLeft + L.cellPadding, y: mid - 6.5, w: L.innerWidth * 0.48)
+                    p.text(line.title, sans(9, .medium), ink, x: L.innerLeft, y: centred(sans(9, .medium), mid), w: L.innerWidth * 0.48)
                     if !line.detail.isEmpty {
-                        p.text(line.detail, sans(8.5), ink2, x: L.innerLeft + L.innerWidth * 0.52, y: mid - 6, w: L.innerWidth * 0.28)
+                        p.text(line.detail, sans(8.5), ink2, x: L.innerLeft + L.innerWidth * 0.52, y: centred(sans(8.5), mid), w: L.innerWidth * 0.28)
                     }
-                    p.text(money(line.amount), sans(9, .semibold, tabular: true), ink, x: amountRight - 100, y: mid - 6.5, w: 100, align: .right)
+                    p.text(money(line.amount), sans(9, .semibold, tabular: true), ink, x: amountRight - 100, y: centred(sans(9, .semibold, tabular: true), mid), w: 100, align: .right)
                     yy += L.rowHeight
                     if i < lines.count - 1 { p.hairline(y: yy - 0.5) }
                 }
@@ -1444,11 +1499,11 @@ extension ExportReportPDF {
         func monthByMonth(_ pen: Pen, _ y: CGFloat) -> CGFloat {
             cardBlock(pen, y) { p, top in
                 var yy = top + heading(p, y: top, "Month by month", note: "Change compares each month with the one before.")
-                let monthX = L.innerLeft + L.cellPadding
+                let monthX = L.innerLeft
                 let spentRight = L.innerLeft + 170
                 let changeRight = L.innerLeft + 250
                 let topX = L.innerLeft + 268
-                let keptRight = L.innerRight - L.cellPadding
+                let keptRight = L.innerRight
                 let showBudgets = (c.months.first?.budgets ?? 0) > 0
                 var labels: [(text: String, x: CGFloat, align: NSTextAlignment)] = [("Month", monthX, .left), ("Spent", spentRight, .right),
                                                                                     ("Change", changeRight, .right), ("Biggest category", topX, .left)]
@@ -1457,12 +1512,12 @@ extension ExportReportPDF {
                 for (i, m) in c.months.enumerated() {
                     zebra(p, y: yy, index: i)
                     let mid = yy + L.rowHeight / 2
-                    p.text(m.name, sans(8.5, .medium), ink, x: monthX, y: mid - 6, w: 90)
-                    p.text(money(m.spent), sans(9, .semibold, tabular: true), ink, x: spentRight - 100, y: mid - 6.5, w: 100, align: .right)
+                    p.text(m.name, sans(8.5, .medium), ink, x: monthX, y: centred(sans(8.5, .medium), mid), w: 90)
+                    p.text(money(m.spent), sans(9, .semibold, tabular: true), ink, x: spentRight - 100, y: centred(sans(9, .semibold, tabular: true), mid), w: 100, align: .right)
                     changeCell(p, now: m.spent, before: m.previous, right: changeRight, midY: mid)
-                    p.text(m.top, sans(8.5), ink2, x: topX, y: mid - 6, w: keptRight - topX - 80)
+                    p.text(m.top, sans(8.5), ink2, x: topX, y: centred(sans(8.5), mid), w: keptRight - topX - 80)
                     if showBudgets {
-                        p.text("\(m.kept) of \(m.budgets)", sans(8.5, tabular: true), ink2, x: keptRight - 80, y: mid - 6, w: 80, align: .right)
+                        p.text("\(m.kept) of \(m.budgets)", sans(8.5, tabular: true), ink2, x: keptRight - 80, y: centred(sans(8.5, tabular: true), mid), w: 80, align: .right)
                     }
                     yy += L.rowHeight
                 }
@@ -1475,15 +1530,15 @@ extension ExportReportPDF {
                 var yy = top + heading(p, y: top, "Budgets across the year", note: "Each square is a month. Green means you stayed within that budget.")
                 for b in c.budgetYear {
                     let mid = yy + L.rowHeight / 2
-                    p.dot(CGPoint(x: L.innerLeft + L.cellPadding + 3, y: mid), 3, .from(hex: b.colorHex))
-                    p.text(b.name, sans(9, .medium), ink, x: L.innerLeft + L.cellPadding + 12, y: mid - 6.5, w: 130)
+                    p.dot(CGPoint(x: L.innerLeft + 3, y: mid), 3, .from(hex: b.colorHex))
+                    p.text(b.name, sans(9, .medium), ink, x: L.innerLeft + 12, y: centred(sans(9, .medium), mid), w: 130)
                     for m in 0..<12 {
                         let color: UIColor = m < b.months.count ? (b.months[m] ? Tone.good.text.withAlphaComponent(0.85) : Tone.over.text.withAlphaComponent(0.75)) : track
                         p.rect(CGRect(x: L.innerLeft + 170 + CGFloat(m) * 15, y: mid - 5.5, width: 11, height: 11), color, radius: 2)
                     }
                     let kept = b.months.filter { $0 }.count
                     p.text("\(kept) of \(b.months.count) months", sans(8.5, tabular: true), ink2,
-                           x: L.innerRight - L.cellPadding - 110, y: mid - 6, w: 110, align: .right)
+                           x: L.innerRight - 110, y: centred(sans(8.5, tabular: true), mid), w: 110, align: .right)
                     yy += L.rowHeight
                 }
                 return yy - top
@@ -1494,14 +1549,15 @@ extension ExportReportPDF {
             cardBlock(pen, y) { p, top in
                 var yy = top + heading(p, y: top, "Worth knowing", note: "What shaped the year.")
                 var lines: [String] = []
-                if let m = c.biggestMonth { lines.append("\(m.longName) was the biggest month, at \(money(m.spent)).") }
+                if let m = c.biggestMonth { lines.append("\(m.longName) was the biggest month, at \(whole(m.spent)).") }
                 let rises = c.months.compactMap { m -> (month: Content.MonthRow, rise: Double)? in m.previous.map { (month: m, rise: m.spent - $0) } }
                 if let jump = rises.max(by: { $0.rise < $1.rise }), jump.rise >= 1 {
-                    lines.append("\(jump.month.longName) went up the most from the month before, by \(money(jump.rise)).")
+                    lines.append("\(jump.month.longName) went up the most from the month before, by \(whole(jump.rise)).")
                 }
-                for line in lines {
-                    p.dot(CGPoint(x: L.innerLeft + 3, y: yy + 7), 2.5, brand)
-                    yy += p.text(line, sans(9), ink, x: L.innerLeft + 12, y: yy, w: L.innerWidth - 12, wrap: true) + 6
+                for (i, line) in lines.enumerated() {
+                    if i > 0 { yy += 6 }
+                    p.dot(CGPoint(x: L.innerLeft + 3, y: yy + sans(9).lineHeight / 2), 2.5, brand)
+                    yy += p.text(line, sans(9), ink, x: L.innerLeft + 12, y: yy, w: L.innerWidth - 12, wrap: true)
                 }
                 return yy - top
             }
@@ -1514,8 +1570,9 @@ extension ExportReportPDF {
                 let between = c.emptyRange.replacingOccurrences(of: " – ", with: " and ").replacingOccurrences(of: "–", with: " and ")
                 var yy = top + heading(p, y: top, "Why this page is empty", note: "No expenses were saved between \(between).")
                 for line in ["If you did spend, add those bills in Tula and export this report again.",
-                             "Private expenses are never included, so a period with only private expenses also shows as empty."] {
-                    yy += p.text(line, sans(9), ink, x: L.innerLeft, y: yy, w: L.innerWidth, wrap: true) + 6
+                             "Private expenses are never included, so a period with only private expenses also shows as empty."].enumerated() {
+                    if line.offset > 0 { yy += 6 }
+                    yy += p.text(line.element, sans(9), ink, x: L.innerLeft, y: yy, w: L.innerWidth, wrap: true)
                 }
                 return yy - top
             }
@@ -1524,7 +1581,7 @@ extension ExportReportPDF {
         // MARK: All expenses
 
         var txColumns: (date: CGFloat, desc: CGFloat, category: CGFloat, account: CGFloat, amount: CGFloat) {
-            (L.innerLeft + L.cellPadding, L.innerLeft + 58, L.innerLeft + 250, L.innerLeft + 360, L.innerRight - L.cellPadding)
+            (L.innerLeft, L.innerLeft + 58, L.innerLeft + 250, L.innerLeft + 360, L.innerRight)
         }
 
         /// Every expense in a zebra table, one card per page, each with the total of its rows.
@@ -1560,7 +1617,7 @@ extension ExportReportPDF {
                 let day = ExportReportContent.formatter("d MMM")
                 for (i, t) in rows.enumerated() {
                     zebra(p, y: yy, index: i)
-                    let ty = yy + L.rowHeight / 2 - 6
+                    let ty = centred(sans(8.5), yy + L.rowHeight / 2)
                     p.text(day.string(from: t.date), sans(8.5, tabular: true), ink2, x: col.date, y: ty, w: 48)
                     p.text(t.description, sans(8.5, .medium), ink, x: col.desc, y: ty, w: col.category - col.desc - 10)
                     p.dot(CGPoint(x: col.category + 3, y: yy + L.rowHeight / 2), 2.5, .from(hex: t.colorHex))
@@ -1572,8 +1629,8 @@ extension ExportReportPDF {
                 p.hairline(y: yy)
                 let total = rows.reduce(0) { $0 + $1.amount }
                 let mid = yy + L.rowHeight / 2
-                p.text("Page total · \(rows.count) \(rows.count == 1 ? "expense" : "expenses")", sans(8.5, .semibold), ink, x: col.date, y: mid - 6, w: 240)
-                p.text(money(total), sans(9, .bold, tabular: true), ink, x: col.amount - 90, y: mid - 6.5, w: 90, align: .right)
+                p.text("Page total · \(rows.count) \(rows.count == 1 ? "expense" : "expenses")", sans(8.5, .semibold), ink, x: col.date, y: centred(sans(8.5, .semibold), mid), w: 240)
+                p.text(money(total), sans(9, .bold, tabular: true), ink, x: col.amount - 90, y: centred(sans(9, .bold, tabular: true), mid), w: 90, align: .right)
                 yy += L.rowHeight
                 if more { yy += p.text("Continued on the next page.", sans(8), ink3, x: col.date, y: yy, w: L.innerWidth) }
                 return yy - top
@@ -1584,9 +1641,12 @@ extension ExportReportPDF {
             let h: CGFloat = 52
             pen.rect(CGRect(x: L.marginX, y: y, width: L.contentWidth, height: h), ink, radius: L.cardRadius)
             let label = "Total of all \(c.count.formatted()) \(c.count == 1 ? "expense" : "expenses") · \(c.periodLong)"
-            pen.text(label, sans(9.5, .semibold), .white, x: L.innerLeft, y: y + 12, w: L.innerWidth - 140)
-            pen.text("Matches the total on page 1.", sans(8), UIColor(white: 1, alpha: 0.72), x: L.innerLeft, y: y + 28, w: L.innerWidth - 140)
-            pen.text(money(c.total), sans(16, .bold, tabular: true), .white, x: L.innerRight - 140, y: y + 15, w: 140, align: .right)
+            let labelFont = sans(9.5, .semibold), subFont = sans(8), totalFont = sans(16, .bold, tabular: true)
+            let labelTop = y + (h - labelFont.lineHeight - 2 - subFont.lineHeight) / 2
+            pen.text(label, labelFont, .white, x: L.innerLeft, y: labelTop, w: L.innerWidth - 150)
+            pen.text("Matches the total on page 1.", subFont, UIColor(white: 1, alpha: 0.72), x: L.innerLeft,
+                     y: labelTop + labelFont.lineHeight + 2, w: L.innerWidth - 150)
+            pen.text(money(c.total), totalFont, .white, x: L.innerRight - 140, y: centred(totalFont, y + h / 2), w: 140, align: .right)
             return h
         }
 
@@ -1602,8 +1662,9 @@ extension ExportReportPDF {
                 if let long = c.compareLong { points.append("Change compares with the previous period of the same length: \(long) for this report.") }
                 if c.privateLeftOut { points.append("Private expenses are left out of every total and list in this report.") }
                 for (i, point) in points.enumerated() {
+                    if i > 0 { yy += 5 }
                     p.text("\(i + 1)", sans(8.5, .bold, tabular: true), brandInk, x: L.innerLeft, y: yy, w: 14)
-                    yy += p.text(point, sans(8.5), ink, x: L.innerLeft + 16, y: yy, w: L.innerWidth - 16, wrap: true) + 5
+                    yy += p.text(point, sans(8.5), ink, x: L.innerLeft + 16, y: yy, w: L.innerWidth - 16, wrap: true)
                 }
                 return yy - top
             }

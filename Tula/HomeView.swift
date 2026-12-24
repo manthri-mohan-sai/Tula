@@ -10,6 +10,7 @@ import SwiftUI
 enum HomeDestination: Hashable {
     case reviewQueue
     case allExpenses(filter: ExpenseFilter?, searchFocused: Bool)
+    case deliveries
 }
 
 /// Data needed to present the "Log recurring expense" sheet.
@@ -133,6 +134,8 @@ struct HomeView: View {
     @State private var recurringSuggestionToCreate: RecurringSuggestion?
     @State private var merchantRuleConfirmInsight: Insight?
     @State private var appeared = false
+    @Query(sort: \Supplier.createdAt) private var deliverySuppliers: [Supplier]
+    /// Content has scrolled under the header, so it gets a background.
     @State private var showingAPIKeyPrompt = false
     /// Explicit state-driven accent color for the glow. Updated via
     /// withAnimation so SwiftUI interpolates the RGB values smoothly.
@@ -961,6 +964,7 @@ struct HomeView: View {
         // The greeting at the top of the page is Home's title.
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { homeToolbarContent }
         .task(id: homeKey) { await refreshHome() }
         .task(id: home?.recentIDs) {
             // Nil while a new snapshot computes: keep the rows on screen.
@@ -978,23 +982,44 @@ struct HomeView: View {
             }
             insightCache = (key, computeInsights())
         }
-        .toolbar { homeToolbarContent }
         .navigationDestination(for: HomeDestination.self) { dest in
             destinationView(for: dest)
         }
     }
 
+    /// Search on the left; today's deliveries (once one is set up) and
+    /// settings together on the right. Real bar items, so the system draws
+    /// their glass and opens the deliveries popover out of its button.
+    /// Transfer and receipts live in Add and Settings; Hide numbers is a long
+    /// press on the hero, a shake, or Settings › Privacy.
     @ToolbarContentBuilder
     private var homeToolbarContent: some ToolbarContent {
-        // Balance the bar: search on the leading side, actions on the trailing.
         ToolbarItem(placement: .topBarLeading) {
-            toolbarSearchButton
+            Button {
+                Haptics.tap()
+                navPath.append(HomeDestination.allExpenses(filter: nil, searchFocused: true))
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .medium))
+            }
+            .tint(.primary)
+            .accessibilityLabel("Search expenses")
         }
-
-        // Transfer and receipts live in Add and Settings; Hide numbers is a
-        // long press on the hero, a shake, or Settings › Privacy.
-        ToolbarItem(placement: .topBarTrailing) {
-            toolbarSettingsButton
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if !deliverySuppliers.isEmpty {
+                // Pushed, not presented: a sheet would have to wait for the
+                // popover's dismissal to finish.
+                DeliveriesToolbarButton { navPath.append(HomeDestination.deliveries) }
+            }
+            Button {
+                Haptics.tap()
+                showingSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 18, weight: .medium))
+            }
+            .tint(.primary)
+            .accessibilityLabel("Settings")
         }
     }
 
@@ -1050,8 +1075,6 @@ struct HomeView: View {
             MonthlyReportHomeCard()
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             AwaitingReimbursementCard()
-                .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
-            DeliveriesHomeCard()
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
             RenewalsHomeCard()
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
@@ -1188,36 +1211,8 @@ struct HomeView: View {
                 presetFilter: filter,
                 startSearchFocused: searchFocused
             )
+        case .deliveries: DeliveriesView()
         }
-    }
-
-    // MARK: - Toolbar
-
-    /// Trailing toolbar — search icon as a standalone item, menu and
-    /// settings grouped together in a separate container.
-    private var toolbarSearchButton: some View {
-        Button {
-            Haptics.tap()
-            navPath.append(
-                HomeDestination.allExpenses(filter: nil, searchFocused: true)
-            )
-        } label: {
-            Image(systemName: "magnifyingglass")
-        }
-        .tint(.primary)
-        .accessibilityLabel("Search expenses")
-    }
-
-    /// Overflow menu — Transfer + Receipts.
-    private var toolbarSettingsButton: some View {
-        Button {
-            Haptics.tap()
-            showingSettings = true
-        } label: {
-            Image(systemName: "gearshape")
-        }
-        .tint(.primary)
-        .accessibilityLabel("Settings")
     }
 
     // MARK: - Hero

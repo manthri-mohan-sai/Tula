@@ -235,6 +235,11 @@ struct AllExpensesView: View {
                         ),
                         currencyCode: currencyCode
                     )
+                    // Runs under the bars so UIKit, which animates the bar,
+                    // also insets the list. Sized by SwiftUI inside the safe
+                    // area, the list trailed the bar by a frame when search
+                    // closed and the large title was left undrawn.
+                    .ignoresSafeArea()
                     .tulaNavigationSubtitle(subtitleText(for: snapshot))
                 }
             }

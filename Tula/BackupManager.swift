@@ -151,6 +151,8 @@ struct SupplierDTO: Codable {
     var marks: [String: Int]? = nil
     var priceChanges: [String: Double]? = nil
     var settledThrough: Date? = nil
+    var iconKey: String? = nil
+    var colorHex: String? = nil
     let createdAt: Date
     let updatedAt: Date
 
@@ -160,7 +162,7 @@ struct SupplierDTO: Codable {
                     weekdaysMask: s.weekdaysMask, startDate: s.startDate, isPaused: s.isPaused ? true : nil,
                     categoryID: s.categoryID, subcategory: s.subcategory, accountID: s.accountID,
                     marks: s.marks.isEmpty ? nil : s.marks, priceChanges: s.priceChanges.isEmpty ? nil : s.priceChanges,
-                    settledThrough: s.settledThrough, createdAt: s.createdAt, updatedAt: s.updatedAt)
+                    settledThrough: s.settledThrough, iconKey: s.iconKey, colorHex: s.colorHex, createdAt: s.createdAt, updatedAt: s.updatedAt)
     }
 
     @MainActor
@@ -178,6 +180,9 @@ struct SupplierDTO: Codable {
         s.marks = marks ?? [:]
         s.priceChanges = priceChanges ?? [:]
         s.settledThrough = settledThrough
+        // A record from a build that doesn't know icons or colours carries none: keep what was picked here.
+        if let iconKey { s.iconKey = iconKey }
+        if let colorHex { s.colorHex = colorHex }
         s.createdAt = createdAt
         s.updatedAt = updatedAt
     }
@@ -198,12 +203,14 @@ struct RenewalDTO: Codable {
     let createdAt: Date
     var updatedAt: Date? = nil
     var typeName: String? = nil
+    var reminderOffsets: [Int]? = nil
 
     @MainActor
     static func from(_ r: Renewal) -> RenewalDTO {
         RenewalDTO(id: r.id, kind: r.kind, title: r.title, provider: r.provider, cover: r.cover, endDate: r.endDate,
                    amount: r.amount, expenseID: r.expenseID, note: r.note, closedAt: r.closedAt,
-                   createdAt: r.createdAt, updatedAt: r.updatedAt, typeName: r.typeName)
+                   createdAt: r.createdAt, updatedAt: r.updatedAt, typeName: r.typeName,
+                   reminderOffsets: r.reminderOffsets)
     }
 
     @MainActor
@@ -218,6 +225,9 @@ struct RenewalDTO: Codable {
         r.note = note
         r.closedAt = closedAt
         r.typeName = typeName
+        // A record without the field comes from an app that doesn't know it yet (Android, older
+        // backups); it must not wipe a choice made here.
+        if let reminderOffsets { r.reminderOffsets = reminderOffsets }
         r.createdAt = createdAt
         r.updatedAt = updatedAt ?? createdAt
     }

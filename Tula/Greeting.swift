@@ -24,6 +24,40 @@ enum UserName {
         defaults.set(last, forKey: lastKey)
     }
 
+    // MARK: Account sync
+
+    /// UserDefaults key prefix (plus the uid) for the name this phone and
+    /// the account last agreed on.
+    static let syncedKeyPrefix = "profile.nameSynced."
+
+    nonisolated enum SyncAction: Equatable, Sendable {
+        case inSync
+        /// Take the account's name: set on another phone, or none here.
+        case adopt(String)
+        /// Save this phone's name to the account: set or edited here.
+        case push(String)
+    }
+
+    /// Two-way sync of the profile name. `lastSynced` is the name this phone
+    /// and the account last agreed on (nil before the first sync); it tells
+    /// an edit made here from one made on another phone. When both changed,
+    /// the edit made on this phone wins. No name here always takes the account's.
+    nonisolated static func reconcile(local: String?, account: String?, lastSynced: String?) -> SyncAction {
+        if local == account { return .inSync }
+        guard let local else { return account.map(SyncAction.adopt) ?? .inSync }
+        guard let account, local == lastSynced else { return .push(local) }
+        return .adopt(account)
+    }
+
+    /// Replaces the name on this phone: the first word as the first name,
+    /// the rest as the last name.
+    static func replace(with name: String) {
+        let defaults = UserDefaults.standard
+        let rest = name.split(whereSeparator: \.isWhitespace).dropFirst().joined(separator: " ")
+        defaults.set(firstName(from: name) ?? "", forKey: key)
+        defaults.set(cleaned(rest) ?? "", forKey: lastKey)
+    }
+
     /// "First Last", whichever parts are set; nil when neither is.
     static func fullName(first: String, last: String) -> String? {
         let parts = [cleaned(first), cleaned(last)].compactMap { $0 }
@@ -55,12 +89,15 @@ enum UserName {
 /// saffron; just "Good afternoon." until Tula has a name. Replaces Home's title.
 struct HomeGreeting: View {
     @AppStorage(UserName.key) private var name: String = ""
+    /// Width kept clear beside the headline for Home's round buttons, which share its row.
+    var reservedTrailing: CGFloat = 0
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             VStack(alignment: .leading, spacing: 4) {
                 headline(at: context.date)
                     .foregroundStyle(.primary)
+                    .padding(.trailing, reservedTrailing)
                     .accessibilityAddTraits(.isHeader)
                 Text(context.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                     .font(.tula(.subheadline))
@@ -70,11 +107,23 @@ struct HomeGreeting: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func headline(at date: Date) -> Text {
-        let salutation = UserName.salutation(at: date)
-        guard let first = UserName.firstName(from: name) else {
-            return AccentHeadline.render("\(salutation).", size: 34)
+    /// One line when it fits, a little smaller if that is what it takes; a
+    /// longer name wraps under the salutation at nearly full size.
+    private func headline(at date: Date) -> some View {
+        let text = headlineText(at: date)
+        return ViewThatFits(in: .horizontal) {
+            AccentHeadline.render(text, size: 34).lineLimit(1)
+            AccentHeadline.render(text, size: 31).lineLimit(1)
+            AccentHeadline.render(text, size: 28).lineLimit(1)
+            AccentHeadline.render(text, size: 32)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        return AccentHeadline.render("\(salutation), *\(first).*", size: 34)
+    }
+
+    private func headlineText(at date: Date) -> String {
+        let salutation = UserName.salutation(at: date)
+        guard let first = UserName.firstName(from: name) else { return "\(salutation)." }
+        return "\(salutation), *\(first).*"
     }
 }

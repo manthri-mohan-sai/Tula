@@ -40,15 +40,49 @@ nonisolated enum RenewalRules {
         }
     }
 
+    /// The days-before choices the form offers for each of its two reminders.
+    static let reminderChoices = [1, 2, 7, 14, 30, 90, 180]
+
+    static func choiceLabel(_ days: Int) -> String {
+        switch days {
+        case 1: "1 day before"
+        case 7: "1 week before"
+        case 14: "2 weeks before"
+        case 30: "1 month before"
+        case 90: "3 months before"
+        case 180: "6 months before"
+        default: "\(days) days before"
+        }
+    }
+
+    /// What a new renewal of this type starts with: at most two, each one of `reminderChoices`.
+    static func defaultChoices(kind: RenewalKind) -> [Int] {
+        switch kind {
+        case .insurance, .other: [30, 7]
+        case .warranty: [30]
+        case .document: [90, 14]
+        case .membership: [7]
+        }
+    }
+
+    /// The offsets a renewal reminds on: the person's choice once they have made one, else the
+    /// type's rule. A grace-period reminder follows the type and goes only when every reminder is off.
+    static func offsets(kind: RenewalKind, cover: InsuranceCover?, chosen: [Int]?) -> [Int] {
+        let rule = offsets(kind: kind, cover: cover)
+        guard let chosen else { return rule }
+        let before = Set(chosen.filter { $0 > 0 }).map { -$0 }
+        return before.isEmpty ? [] : before + rule.filter { $0 > 0 }
+    }
+
     static func daysLeft(until end: Date, today: Date = .now, calendar: Calendar = .current) -> Int {
         calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: end)).day ?? 0
     }
 
     /// Reminder times still ahead of `now`, earliest first.
-    static func reminders(kind: RenewalKind, cover: InsuranceCover?, endDate: Date, now: Date = .now,
-                          calendar: Calendar = .current) -> [(date: Date, offset: Int)] {
+    static func reminders(kind: RenewalKind, cover: InsuranceCover?, endDate: Date, chosen: [Int]? = nil,
+                          now: Date = .now, calendar: Calendar = .current) -> [(date: Date, offset: Int)] {
         let end = calendar.startOfDay(for: endDate)
-        return offsets(kind: kind, cover: cover).compactMap { offset -> (date: Date, offset: Int)? in
+        return offsets(kind: kind, cover: cover, chosen: chosen).compactMap { offset -> (date: Date, offset: Int)? in
             guard let day = calendar.date(byAdding: .day, value: offset, to: end),
                   let at = calendar.date(bySettingHour: remindHour, minute: remindMinute, second: 0, of: day),
                   at > now else { return nil }
@@ -68,23 +102,34 @@ nonisolated enum RenewalRules {
         return term.end(from: from, calendar: calendar)
     }
 
-    /// How long cover runs: the chips plus a custom number of days, months or years.
+    /// How long cover runs: a step on the ladder, or a custom number of days, months or years.
     struct Term: Hashable, Sendable {
         var amount: Int
         var unit: TermUnit
 
-        static let presets: [Term] = [.init(amount: 1, unit: .months), .init(amount: 3, unit: .months),
-                                      .init(amount: 6, unit: .months), .init(amount: 1, unit: .years)]
+        /// The common lengths the form steps through, shortest first.
+        static let ladder: [Term] = [.init(amount: 1, unit: .months), .init(amount: 3, unit: .months),
+                                     .init(amount: 6, unit: .months), .init(amount: 1, unit: .years),
+                                     .init(amount: 2, unit: .years), .init(amount: 3, unit: .years),
+                                     .init(amount: 5, unit: .years), .init(amount: 10, unit: .years)]
         static let year = Term(amount: 1, unit: .years)
 
-        var label: String {
-            let one = amount == 1
+        /// Only for ordering terms against each other and against a picked date.
+        var approximateDays: Int {
             switch unit {
-            case .days: return "\(amount) \(one ? "day" : "days")"
-            case .months: return "\(amount) \(one ? "month" : "months")"
-            case .years: return "\(amount) \(one ? "year" : "years")"
+            case .days: amount
+            case .months: amount * 30
+            case .years: amount * 365
             }
         }
+
+        /// The next ladder step shorter (`delta` below zero) or longer than `days`; nil at either end.
+        /// Works from a length in days so a custom term or a picked date can step onto the ladder too.
+        static func step(from days: Int, by delta: Int) -> Term? {
+            delta < 0 ? ladder.last(where: { $0.approximateDays < days }) : ladder.first(where: { $0.approximateDays > days })
+        }
+
+        var label: String { "\(amount) \(unit.name(for: amount))" }
 
         func end(from start: Date, calendar: Calendar = .current) -> Date {
             calendar.date(byAdding: unit.component, value: max(amount, 1), to: calendar.startOfDay(for: start)) ?? start
@@ -95,6 +140,10 @@ nonisolated enum RenewalRules {
         case days, months, years
 
         var label: String { rawValue.capitalized }
+
+        /// "month" for one, "months" otherwise.
+        func name(for amount: Int) -> String { amount == 1 ? String(rawValue.dropLast()) : rawValue }
+
         var component: Calendar.Component {
             switch self {
             case .days: .day
@@ -230,6 +279,38 @@ nonisolated enum RenewalRules {
     }
 }
 
+extension RenewalKind {
+    var tint: Color {
+        switch self {
+        case .insurance: .indigo
+        case .warranty: .teal
+        case .document: .blue
+        case .membership: .pink
+        case .other: .gray
+        }
+    }
+
+    var namePlaceholder: String {
+        switch self {
+        case .insurance: "Car insurance"
+        case .warranty: "Washing machine"
+        case .document: "Passport"
+        case .membership: "Gym membership"
+        case .other: "Domain name"
+        }
+    }
+
+    var providerPlaceholder: String {
+        switch self {
+        case .insurance: "ICICI Lombard"
+        case .warranty: "Croma"
+        case .document: "Passport Seva"
+        case .membership: "Cult.fit"
+        case .other: "GoDaddy"
+        }
+    }
+}
+
 extension Renewal {
     var kindValue: RenewalKind { RenewalKind(rawValue: kind) ?? .insurance }
     var coverValue: InsuranceCover? { cover.flatMap(InsuranceCover.init(rawValue:)) }
@@ -248,7 +329,8 @@ extension Renewal {
 /// Local notifications for every reminder still ahead, re-added whenever a
 /// renewal changes and at launch (renewals synced from another phone too).
 enum RenewalNotifications {
-    private static let allOffsets = [-60, -30, -14, -7, -1, 25]
+    /// Every offset a reminder can have: the type rules' and the form's choices.
+    private static let allOffsets = [-180, -90, -60, -30, -14, -7, -2, -1, 25]
 
     private static func identifier(_ id: UUID, _ offset: Int) -> String { "tula.renewal.\(id.uuidString).\(offset)" }
 
@@ -260,7 +342,8 @@ enum RenewalNotifications {
         cancel(r.id)
         guard r.isActive else { return }
         let calendar = Calendar.current
-        for reminder in RenewalRules.reminders(kind: r.kindValue, cover: r.coverValue, endDate: r.endDate) {
+        for reminder in RenewalRules.reminders(kind: r.kindValue, cover: r.coverValue, endDate: r.endDate,
+                                               chosen: r.reminderOffsets) {
             let text = copy(title: r.title, provider: r.provider, offset: reminder.offset, endDate: r.endDate)
             let content = UNMutableNotificationContent()
             content.title = text.title
@@ -488,9 +571,9 @@ struct RenewalRow: View {
             HStack(spacing: Spacing.md) {
                 Image(systemName: RenewalRules.icon(renewal.kindValue))
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(renewal.kindValue.tint)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color(.tertiarySystemFill)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(renewal.kindValue.tint.opacity(0.16)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(renewal.title).font(.tula(.subheadline, weight: .semibold))
@@ -543,17 +626,23 @@ struct RenewalFormView: View {
     @State private var provider: String
     /// The chosen term; nil once an exact end date is picked.
     @State private var term: RenewalRules.Term?
-    @State private var customOn = false
+    @State private var showExactLength = false
     @State private var customAmount = ""
     @State private var customUnit: RenewalRules.TermUnit = .months
     @State private var typeName: String
     @FocusState private var focused: Bool
     @State private var end: Date
-    @State private var amountText: String
+    @State private var amount: Double
     @State private var note: String
+    /// Days before the end; nil is "None".
+    @State private var firstReminder: Int?
+    @State private var secondReminder: Int?
+    /// Once the person picks a reminder, changing the type no longer resets them to its defaults.
+    @State private var remindersEdited: Bool
     @State private var showPaywall = false
     @State private var openBill: Expense?
     @State private var confirmDelete = false
+    @State private var deletePending = false
 
     /// A payment for something already tracked moves its end date on.
     private var renewing: Bool { offer != nil && existing != nil }
@@ -579,14 +668,19 @@ struct RenewalFormView: View {
             initialEnd = Calendar.current.date(byAdding: .month, value: 12, to: Calendar.current.startOfDay(for: paidOn)) ?? paidOn
         }
         _end = State(initialValue: initialEnd)
-        let amount = offer?.amount ?? existing?.amount
-        _amountText = State(initialValue: amount.map { $0.rounded() == $0 ? String(Int($0)) : String(format: "%.2f", $0) } ?? "")
+        _amount = State(initialValue: offer?.amount ?? existing?.amount ?? 0)
         _note = State(initialValue: existing?.note ?? "")
+        let reminders = (existing?.reminderOffsets ?? RenewalRules.defaultChoices(kind: existing?.kindValue ?? s?.kind ?? .insurance))
+            .sorted(by: >)
+        _firstReminder = State(initialValue: reminders.first)
+        _secondReminder = State(initialValue: reminders.dropFirst().first)
+        _remindersEdited = State(initialValue: existing?.reminderOffsets != nil)
     }
 
     private var plus: Bool { RenewalOfferCenter.plusGranted }
     private var warrantyLocked: Bool { kind == .warranty && !plus }
-    private var valid: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && !warrantyLocked }
+    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var valid: Bool { !trimmedTitle.isEmpty && !warrantyLocked }
     private var customTerm: RenewalRules.Term? {
         Int(customAmount).flatMap { $0 > 0 ? RenewalRules.Term(amount: min($0, 999), unit: customUnit) : nil }
     }
@@ -597,114 +691,39 @@ struct RenewalFormView: View {
         return existing != nil ? "Edit" : "New renewal"
     }
 
+    private var endsLine: String {
+        let date = end.formatted(.dateTime.day().month(.abbreviated).year())
+        return "Ends \(date) · \(RenewalRules.leftText(RenewalRules.daysLeft(until: end)).lowercased())"
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                if let offer {
-                    Section {
+            ScrollView {
+                VStack(spacing: Spacing.xl) {
+                    TulaFormHero(icon: RenewalRules.icon(kind), tint: kind.tint,
+                                 title: trimmedTitle, placeholder: kind.namePlaceholder, subtitle: endsLine)
+                    if let offer {
                         Text(renewing
                              ? "\(Currency.format(offer.amount, code: currencyCode)) to \(offer.suggestion.provider). Move \(existing?.title ?? "it") on to the new end date?"
                              : "\(Currency.format(offer.amount, code: currencyCode)) to \(offer.suggestion.provider) looks like a renewal. Tula can remind you before it runs out.")
                             .font(.tula(.subheadline))
                             .foregroundStyle(.secondary)
-                            .listRowBackground(Color.clear)
+                            .multilineTextAlignment(.center)
                     }
+                    if !renewing { detailsCard }
+                    coverSection
+                    if !renewing { optionalCard }
+                    if !renewing, trimmedTitle.isEmpty {
+                        TulaFormHint(text: "Add a name to save.")
+                    }
+                    if let existing, offer == nil { editActions(existing) }
                 }
-                if !renewing {
-                    Section {
-                        chips(RenewalKind.allCases, selected: kind, label: \.label, locked: { $0 == .warranty && !plus }) { kind = $0 }
-                        if warrantyLocked {
-                            HStack {
-                                Text("Warranties are part of Plus.").font(.tula(.footnote)).foregroundStyle(.secondary)
-                                Spacer()
-                                Button("See Plus") { showPaywall = true }.font(.tula(.footnote, weight: .semibold))
-                            }
-                        }
-                        if kind == .insurance {
-                            chips(InsuranceCover.allCases, selected: cover, label: \.label, locked: { _ in false }) { cover = $0 }
-                        }
-                        if kind == .other {
-                            TextField("Type, e.g. Domain or gas cylinder", text: $typeName)
-                                .textInputAutocapitalization(.sentences)
-                                .limitText($typeName, to: TextLimits.name)
-                                .focused($focused)
-                        }
-                        TextField("What, e.g. Car insurance", text: $title)
-                            .textInputAutocapitalization(.sentences)
-                            .limitText($title, to: TextLimits.name)
-                            .focused($focused)
-                        TextField("From, e.g. ICICI Lombard", text: $provider)
-                            .textInputAutocapitalization(.words)
-                            .limitText($provider, to: TextLimits.name)
-                            .focused($focused)
-                    }
-                }
-                Section {
-                    WrapLayout(spacing: 8, alignment: .leading) {
-                        ForEach(RenewalRules.Term.presets, id: \.self) { t in
-                            chip(t.label, selected: !customOn && term == t, locked: false) { customOn = false; pick(t) }
-                        }
-                        chip("Custom", selected: customOn, locked: false) {
-                            customOn = true
-                            if let customTerm { pick(customTerm) }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    if customOn {
-                        HStack(spacing: Spacing.sm) {
-                            TextField("Number", text: $customAmount)
-                                .keyboardType(.numberPad)
-                                .monospacedDigit()
-                                .focused($focused)
-                                .frame(maxWidth: 90)
-                                .onChange(of: customAmount) { _, _ in if let customTerm { pick(customTerm) } }
-                            Picker("Unit", selection: $customUnit) {
-                                ForEach(RenewalRules.TermUnit.allCases, id: \.self) { Text($0.label).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .onChange(of: customUnit) { _, _ in if let customTerm { pick(customTerm) } }
-                        }
-                    }
-                    DatePicker("Ends", selection: Binding(get: { end }, set: { end = $0; term = nil; customOn = false }), displayedComponents: .date)
-                } header: {
-                    Text(renewing || existing == nil ? "Covered for" : "Renewed for")
-                } footer: {
-                    Text("Ends \(end.formatted(.dateTime.day().month(.abbreviated).year())) · \(RenewalRules.remindersLine(kind: kind, cover: cover))")
-                }
-                if !renewing {
-                    Section {
-                        HStack {
-                            Text("Paid, optional")
-                            Spacer()
-                            Text(Currency.symbol(for: currencyCode)).foregroundStyle(.secondary)
-                            TextField("0", text: $amountText)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .monospacedDigit()
-                                .frame(maxWidth: 120)
-                                .focused($focused)
-                        }
-                        TextField("Note, e.g. policy or model number", text: $note)
-                            .focused($focused)
-                    }
-                }
-                // Hidden once the bill is deleted.
-                if let id = existing?.expenseID, offer == nil, fetchExpense(id) != nil {
-                    Section {
-                        Button("Open the bill") { openBill = fetchExpense(id) }
-                    }
-                }
-                if let existing, offer == nil {
-                    Section {
-                        if existing.isActive {
-                            Button("Not renewing — stop reminders") { setClosed(existing, closed: true) }
-                        } else {
-                            Button("Track again") { setClosed(existing, closed: false) }
-                        }
-                        Button("Delete", role: .destructive) { confirmDelete = true }
-                    }
-                }
+                .padding(.horizontal, Spacing.lg)
+                .padding(.top, Spacing.sm)
+                .padding(.bottom, Spacing.xxl)
+                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: kind)
             }
+            .background(Color.tulaBackground)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(heading)
             .navigationBarTitleDisplayMode(.inline)
@@ -727,43 +746,237 @@ struct RenewalFormView: View {
             }
             .confirmationDialog("Delete \(existing?.title ?? "")?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let existing {
-                        RenewalNotifications.cancel(existing.id)
-                        context.delete(existing)
-                        context.safeSave()
-                    }
+                    deletePending = true
                     dismiss()
                 }
             }
             .paywallSheet(isPresented: $showPaywall)
             .sheet(item: $openBill) { expense in AddExpenseView(existingExpense: expense) }
+            .onChange(of: kind) { _, new in
+                Haptics.selection()
+                guard !remindersEdited else { return }
+                let defaults = RenewalRules.defaultChoices(kind: new)
+                firstReminder = defaults.first
+                secondReminder = defaults.dropFirst().first
+            }
+            .onDisappear(perform: finishPendingDelete)
         }
     }
 
-    private func chips<T: Hashable>(_ all: [T], selected: T, label: KeyPath<T, String>, locked: @escaping (T) -> Bool,
-                                    onPick: @escaping (T) -> Void) -> some View {
-        // Wraps onto a second line instead of scrolling, so no chip is cut off at the edges.
-        WrapLayout(spacing: 8, alignment: .leading) {
-            ForEach(all, id: \.self) { value in
-                chip(value[keyPath: label], selected: value == selected, locked: locked(value)) { onPick(value) }
+    private var detailsCard: some View {
+        TulaFormCard {
+            TulaFormRow(icon: "square.grid.2x2", label: "Type") {
+                Menu {
+                    Picker("Type", selection: $kind) {
+                        ForEach(RenewalKind.allCases, id: \.self) { option in
+                            Label(option == .warranty && !plus ? "\(option.label) (Plus)" : option.label,
+                                  systemImage: RenewalRules.icon(option))
+                                .tag(option)
+                        }
+                    }
+                } label: {
+                    TulaMenuValue(text: kind.label)
+                }
             }
+            if warrantyLocked {
+                TulaFormDivider()
+                HStack {
+                    Text("Warranties are part of Plus.")
+                        .font(.tula(.footnote))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("See Plus") { showPaywall = true }
+                        .font(.tula(.footnote, weight: .semibold))
+                        .frame(minHeight: 44)
+                }
+                .padding(.horizontal, Spacing.lg)
+            }
+            if kind == .insurance {
+                TulaFormDivider()
+                TulaFormRow(icon: "umbrella", label: "Cover") {
+                    Menu {
+                        Picker("Cover", selection: $cover) {
+                            ForEach(InsuranceCover.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                    } label: {
+                        TulaMenuValue(text: cover.label)
+                    }
+                }
+            }
+            if kind == .other {
+                TulaFormDivider()
+                TulaFormTextRow(icon: "tag", label: "Type name", placeholder: "e.g. Domain, gas cylinder", text: $typeName)
+                    .focused($focused)
+            }
+            TulaFormDivider()
+            TulaFormTextRow(icon: "text.alignleft", label: "Name", placeholder: "e.g. \(kind.namePlaceholder)", text: $title)
+                .focused($focused)
+            TulaFormDivider()
+            TulaFormTextRow(icon: "building.2", label: "Provider", placeholder: "e.g. \(kind.providerPlaceholder)",
+                            text: $provider, capitalization: .words)
+                .focused($focused)
         }
-        .padding(.vertical, 4)
     }
 
-    private func chip(_ text: String, selected: Bool, locked: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if locked { Image(systemName: "lock.fill").font(.system(size: 10, weight: .bold)) }
-                Text(text).font(.tula(.footnote, weight: .semibold))
+    private var coverSection: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            SectionHeader(title: renewing || existing == nil ? "Covered for" : "Renewed for")
+            TulaFormCard {
+                TulaFormStepper(
+                    title: term?.label ?? "Exact date",
+                    note: showExactLength ? "Type a length below" : "Tap to type an exact length",
+                    canStepBack: RenewalRules.Term.step(from: currentLengthDays, by: -1) != nil,
+                    canStepForward: RenewalRules.Term.step(from: currentLengthDays, by: 1) != nil,
+                    backLabel: "Shorter",
+                    forwardLabel: "Longer",
+                    onStep: stepLength,
+                    onTapTitle: {
+                        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { showExactLength.toggle() }
+                    }
+                )
+                Divider()
+                if showExactLength {
+                    exactLengthRow
+                    TulaFormDivider()
+                }
+                TulaFormRow(icon: "calendar", label: "Ends") {
+                    DatePicker("Ends",
+                               selection: Binding(get: { end }, set: { end = $0; term = nil; customAmount = "" }),
+                               displayedComponents: .date)
+                        .labelsHidden()
+                }
+                .padding(.vertical, Spacing.sm)
+                TulaFormDivider()
+                reminderRow(icon: "bell", label: "Reminder", selection: $firstReminder)
+                TulaFormDivider()
+                reminderRow(icon: "bell.badge", label: "Second reminder", selection: $secondReminder)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .foregroundStyle(selected ? Color.onBrand : Color.primary)
-            .background(Capsule().fill(selected ? Color.tulaBrandFallback : Color(.tertiarySystemFill)))
+            TulaFormHint(text: remindersSummary, icon: "bell")
         }
-        .buttonStyle(.borderless)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func reminderRow(icon: String, label: String, selection: Binding<Int?>) -> some View {
+        TulaFormRow(icon: icon, label: label) {
+            Menu {
+                Picker(label, selection: Binding(get: { selection.wrappedValue },
+                                                 set: { selection.wrappedValue = $0; remindersEdited = true })) {
+                    Text("None").tag(Int?.none)
+                    Divider()
+                    ForEach(RenewalRules.reminderChoices, id: \.self) { days in
+                        Text(RenewalRules.choiceLabel(days)).tag(Int?.some(days))
+                    }
+                }
+            } label: {
+                TulaMenuValue(text: selection.wrappedValue.map(RenewalRules.choiceLabel) ?? "None")
+            }
+        }
+    }
+
+    /// The two menus as stored: days before, longest first, without a repeat.
+    private var chosenReminders: [Int] {
+        Set([firstReminder, secondReminder].compactMap { $0 }).sorted(by: >)
+    }
+
+    /// The dates the choices come to for this end date, so a choice that has already passed shows as such.
+    private var remindersSummary: String {
+        guard !chosenReminders.isEmpty else { return "No reminders for this one." }
+        let dates = RenewalRules.reminders(kind: kind, cover: kind == .insurance ? cover : nil, endDate: end,
+                                           chosen: chosenReminders)
+            .map { $0.date.formatted(.dateTime.day().month(.abbreviated)) }
+        guard !dates.isEmpty else { return "Those dates have already passed for this end date." }
+        return "Tula will remind you on \(dates.formatted(.list(type: .and)))."
+    }
+
+    private var exactLengthRow: some View {
+        TulaFormRow(icon: "slider.horizontal.3", label: "Exact length") {
+            HStack(spacing: Spacing.sm) {
+                TextField("0", text: $customAmount)
+                    .keyboardType(.numberPad)
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52, height: 44)
+                    .focused($focused)
+                    .accessibilityLabel("Exact length")
+                Menu {
+                    Picker("Unit", selection: $customUnit) {
+                        ForEach(RenewalRules.TermUnit.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                } label: {
+                    TulaMenuValue(text: customUnit.name(for: Int(customAmount) ?? 0))
+                }
+            }
+        }
+        .onChange(of: customAmount) { _, _ in applyCustom() }
+        .onChange(of: customUnit) { _, _ in applyCustom() }
+    }
+
+    private var optionalCard: some View {
+        TulaFormCard {
+            TulaFormRow(icon: "banknote", label: "Paid") {
+                FormattedAmountField(value: $amount, currencyCode: currencyCode, placeholder: "Optional",
+                                     font: .tula(.subheadline, weight: .semibold), accessibilityLabel: "Amount paid")
+                    .frame(minHeight: 44)
+                    .focused($focused)
+            }
+            TulaFormDivider()
+            TulaFormTextRow(icon: "note.text", label: "Note", placeholder: "e.g. policy or model number",
+                            text: $note, limit: TextLimits.note)
+                .focused($focused)
+        }
+    }
+
+    private func editActions(_ existing: Renewal) -> some View {
+        VStack(spacing: Spacing.sm) {
+            // Hidden once the bill is deleted.
+            if let id = existing.expenseID, fetchExpense(id) != nil {
+                TulaFormCard {
+                    Button { openBill = fetchExpense(id) } label: {
+                        TulaFormRow(icon: "doc.text", label: "Open the bill") {
+                            Image(systemName: "chevron.right")
+                                .font(.tula(.caption, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Button(existing.isActive ? "Stop reminders" : "Track again") {
+                setClosed(existing, closed: existing.isActive)
+            }
+            .font(.tula(.subheadline, weight: .semibold))
+            .frame(minHeight: 44)
+            Button("Delete", role: .destructive) { confirmDelete = true }
+                .font(.tula(.subheadline, weight: .semibold))
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func applyCustom() {
+        guard let customTerm else { return }
+        pick(customTerm)
+    }
+
+    /// The length the stepper moves from: the chosen term, or the days to a picked date.
+    private var currentLengthDays: Int {
+        term?.approximateDays ?? RenewalRules.daysLeft(until: end)
+    }
+
+    private func stepLength(_ delta: Int) {
+        guard let next = RenewalRules.Term.step(from: currentLengthDays, by: delta) else { return }
+        customAmount = ""
+        showExactLength = false
+        pick(next)
+    }
+
+    /// Runs once the sheet has gone: deleting while it is on screen re-renders it from a deleted model.
+    private func finishPendingDelete() {
+        guard deletePending, let existing else { return }
+        deletePending = false
+        RenewalNotifications.cancel(existing.id)
+        context.delete(existing)
+        context.safeSave()
     }
 
     private func pick(_ t: RenewalRules.Term) {
@@ -809,17 +1022,22 @@ struct RenewalFormView: View {
             target.typeName = kind == .other && !t.isEmpty ? t : nil
             let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
             target.note = n.isEmpty ? nil : n
-            let amount = Double(amountText.replacingOccurrences(of: ",", with: "")) ?? 0
             target.amount = amount > 0 ? amount : nil
         } else if let offer {
             target.amount = offer.amount
         }
-        target.endDate = Calendar.current.startOfDay(for: end)
+        let newEnd = Calendar.current.startOfDay(for: end)
+        // A closed renewal stays closed through an edit, unless it was renewed (its end moved on).
+        if existing == nil || renewing || newEnd > target.endDate { target.closedAt = nil }
+        target.endDate = newEnd
+        target.reminderOffsets = chosenReminders
         if let offer { target.expenseID = offer.expenseID }
-        target.closedAt = nil
         target.updatedAt = .now
         context.safeSave()
-        RenewalNotifications.schedule(target)
+        Task {
+            _ = await NotificationManager.requestAuthorization()
+            RenewalNotifications.schedule(target)
+        }
         Haptics.success()
         if let offer, RenewalOfferCenter.shared.pending?.id == offer.id { RenewalOfferCenter.shared.pending = nil }
         dismiss()
@@ -862,7 +1080,12 @@ struct RenewalsHomeCard: View {
             }
             .buttonStyle(.plain)
             .sheet(isPresented: $open) {
-                NavigationStack { RenewalsView() }
+                NavigationStack {
+                    RenewalsView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Done") { open = false } }
+                        }
+                }
             }
         }
     }

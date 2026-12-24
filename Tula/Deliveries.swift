@@ -104,10 +104,12 @@ extension Supplier {
         updatedAt = .now
     }
 
-    func setDelivered(_ delivered: Bool, on day: Date) {
-        let key = DayKey.string(from: day)
-        let wanted = delivered ? max(1, quantity(on: day)) : 0
-        marks[key] = wanted == usualQuantity(on: day) ? nil : wanted
+    /// Ticked day by day: paid per delivery and not paused.
+    var isTickedDaily: Bool { !isPaused && billingKind == .perDelivery }
+
+    func setQuantity(_ quantity: Int, on day: Date) {
+        let wanted = max(0, quantity)
+        marks[DayKey.string(from: day)] = wanted == usualQuantity(on: day) ? nil : wanted
         updatedAt = .now
     }
 
@@ -154,74 +156,47 @@ extension Supplier {
 // MARK: - Deliveries screen
 
 struct DeliveriesView: View {
-    @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
     @Query(sort: \Supplier.createdAt) private var suppliers: [Supplier]
+    @Query private var categories: [Category]
     @PrimaryCurrency private var currencyCode
     @State private var adding = false
 
-    private var today: Date { .now }
-    private var dueToday: [Supplier] {
-        suppliers.filter { !$0.isPaused && $0.billingKind == .perDelivery && $0.isScheduled(today) }
-    }
-
     var body: some View {
-        let total = suppliers.reduce(0) { $0 + $1.tally().due }
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(Date.now.formatted(.dateTime.month(.wide))) · \(Currency.format(total, code: currencyCode)) due")
-                        .font(.tula(.subheadline, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
-            }
-
-            if suppliers.isEmpty {
-                ContentUnavailableView {
-                    Label("No deliveries yet", systemImage: "shippingbox")
-                } description: {
-                    Text("Add the milkman, newspaper or house help. Tula ticks each day and tells you what you owe.")
-                } actions: {
-                    Button("Add a delivery") { adding = true }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.tulaBrandFallback)
-                }
-            }
-
-            if !dueToday.isEmpty {
-                Section {
-                    ForEach(dueToday) { supplier in todayRow(supplier) }
-                } header: {
-                    HStack {
-                        Text("Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
-                        Spacer()
-                        Text("Ticked for you").textCase(nil)
-                    }
-                } footer: {
-                    Text("Didn't come? Tap to untick.")
-                }
-            }
-
-            if !suppliers.isEmpty {
-                Section("This month") {
-                    ForEach(suppliers) { supplier in
-                        NavigationLink {
-                            SupplierDetailView(supplier: supplier)
-                        } label: {
-                            monthRow(supplier)
+        let owed = suppliers.reduce(0) { $0 + $1.tally().due }
+        let daily = suppliers.filter(\.isTickedDaily)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.xxl) {
+                if suppliers.isEmpty {
+                    emptyState
+                } else {
+                    summary(owed)
+                    if !daily.isEmpty {
+                        VStack(alignment: .leading, spacing: Spacing.md) {
+                            SectionHeader(title: "Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
+                            DeliveryRingsRow(suppliers: daily)
                         }
                     }
-                }
-                Section {
-                    Text("Deliveries aren't counted as spending until you settle up, so Stats show what you actually paid.")
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        SectionHeader(title: "On the tab")
+                        ForEach(suppliers) { supplier in
+                            NavigationLink {
+                                SupplierDetailView(supplier: supplier)
+                            } label: {
+                                supplierCard(supplier)
+                            }
+                            .buttonStyle(PressableScaleStyle(scale: 0.98))
+                        }
+                    }
+                    Text("Not counted as spending until you settle up.")
                         .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
-                        .listRowBackground(Color.clear)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
+            .adaptiveContentWidth()
+            .padding(.vertical, Spacing.md)
         }
+        .background(Color.tulaBackground)
         .navigationTitle("Deliveries")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -232,52 +207,93 @@ struct DeliveriesView: View {
         .sheet(isPresented: $adding) { SupplierFormView(supplier: nil) }
     }
 
-    private func todayRow(_ supplier: Supplier) -> some View {
-        let done = supplier.quantity(on: today) > 0
-        return Button {
-            Haptics.selection()
-            supplier.setDelivered(!done, on: today)
-            context.safeSave()
-        } label: {
-            HStack(spacing: Spacing.md) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(supplier.name).font(.tula(.subheadline, weight: .semibold)).foregroundStyle(.primary)
-                    if !supplier.item.isEmpty {
-                        Text(supplier.item).font(.tula(.caption)).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                Text(Currency.format(supplier.price(on: today) * Double(max(supplier.quantity(on: today), 1)), code: currencyCode))
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .foregroundStyle(done ? .primary : .secondary)
-                    .monospacedDigit()
-                Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 24))
-                    .foregroundStyle(done ? Color.tulaBrandFallback : Color(.tertiaryLabel))
+    private func summary(_ owed: Double) -> some View {
+        Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text("On the tab")
+                    .textCase(.uppercase)
+                    .font(.tula(.caption, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(Color.tulaBrandFallback)
+                HeroAmountText(amount: owed, currencyCode: currencyCode, size: 36)
+                Text("You pay for what came, when you settle up.")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(supplier.name), \(done ? "delivered" : "not delivered") today")
-        .accessibilityHint("Double-tap to change")
+        .accessibilityElement(children: .combine)
     }
 
-    private func monthRow(_ supplier: Supplier) -> some View {
+    private func supplierCard(_ supplier: Supplier) -> some View {
         let tally = supplier.tally()
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(supplier.name).font(.tula(.subheadline, weight: .semibold))
-                    Text(subtitle(supplier, tally)).font(.tula(.caption)).foregroundStyle(.secondary)
+        let category = categories.first { $0.id == supplier.categoryID }
+        let tint = supplier.tint(category: category)
+        return Card {
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                HStack(spacing: Spacing.md) {
+                    Image(systemName: supplier.symbol(category: category))
+                        .symbolVariant(.fill)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 40, height: 40)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(tint.opacity(0.16)))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(supplier.name)
+                            .font(.tula(.subheadline, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(subtitle(supplier, tally))
+                            .font(.tula(.caption))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: Spacing.sm)
+                    Text(Currency.format(tally.due, code: currencyCode))
+                        .font(.tula(.subheadline, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.tula(.caption, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-                Spacer()
-                Text(Currency.format(tally.due, code: currencyCode))
-                    .font(.tula(.subheadline, weight: .bold))
-                    .monospacedDigit()
+                if supplier.billingKind == .perDelivery {
+                    MonthStrip(supplier: supplier, tint: tint)
+                }
             }
-            if supplier.billingKind == .perDelivery { MonthStrip(supplier: supplier) }
         }
-        .padding(.vertical, 2)
+        .contentShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: Spacing.md) {
+            Image(systemName: "shippingbox.fill")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .frame(width: 64, height: 64)
+                .background(Circle().fill(Color.tulaBrandFallback.opacity(0.16)))
+                .accessibilityHidden(true)
+            Text("Nothing on the tab yet")
+                .font(.tula(.headline))
+            Text("Add the milk, the newspaper or the house help. Tula ticks each day, you fix the days that differ, and you settle at month end.")
+                .font(.tula(.subheadline))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button { adding = true } label: {
+                Text("Add a delivery")
+                    .font(.tula(.subheadline, weight: .bold))
+                    .foregroundStyle(Color.onBrand)
+                    .padding(.horizontal, Spacing.xxl)
+                    .frame(minHeight: 48)
+                    .background(Capsule().fill(Color.tulaBrandFallback))
+            }
+            .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .padding(.top, Spacing.xs)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.xxxl)
     }
 
     private func subtitle(_ s: Supplier, _ t: Supplier.Tally) -> String {
@@ -297,6 +313,7 @@ struct DeliveriesView: View {
 /// The month at a glance: one block per day, delivered, extra, skipped or still to come.
 struct MonthStrip: View {
     let supplier: Supplier
+    var tint: Color = .tulaBrandFallback
 
     var body: some View {
         let cal = Calendar.current
@@ -309,6 +326,9 @@ struct MonthStrip: View {
                 RoundedRectangle(cornerRadius: 2)
                     .fill(color(day, today: today))
                     .frame(height: 12)
+                    .overlay {
+                        if day == today { RoundedRectangle(cornerRadius: 2).strokeBorder(Color.primary, lineWidth: 1) }
+                    }
             }
         }
         .accessibilityHidden(true)
@@ -319,8 +339,8 @@ struct MonthStrip: View {
         let q = supplier.quantity(on: day)
         let usual = supplier.usualQuantity(on: day)
         if q == 0 { return usual > 0 ? Color.red.opacity(0.45) : Color(.quaternarySystemFill) }
-        if q > max(usual, 1) { return Color.tulaBrandFallback }
-        return Color.tulaBrandFallback.opacity(0.35)
+        if q > max(usual, 1) { return tint }
+        return tint.opacity(0.4)
     }
 }
 
@@ -328,11 +348,14 @@ struct MonthStrip: View {
 
 struct SupplierDetailView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
     @Bindable var supplier: Supplier
     @PrimaryCurrency private var currencyCode
     @State private var settling = false
     @State private var editing = false
     @State private var monthOffset = 0
+    /// Delete was chosen in the edit sheet: pop this screen, then delete once it's gone.
+    @State private var deletePending = false
 
     var body: some View {
         let tally = supplier.tally()
@@ -408,7 +431,15 @@ struct SupplierDetailView: View {
             SettleSupplierSheet(supplier: supplier, suggested: tally.due)
                 .presentationDetents([.medium])
         }
-        .sheet(isPresented: $editing) { SupplierFormView(supplier: supplier) }
+        .sheet(isPresented: $editing, onDismiss: { if deletePending { dismiss() } }) {
+            SupplierFormView(supplier: supplier, onDelete: { deletePending = true })
+        }
+        .onDisappear {
+            guard deletePending else { return }
+            deletePending = false
+            context.delete(supplier)
+            context.safeSave()
+        }
     }
 
     private var detailLine: String {
@@ -581,9 +612,14 @@ struct SupplierFormView: View {
     @PrimaryCurrency private var currencyCode
 
     let supplier: Supplier?
+    /// Edit only. A screen still showing the supplier passes this and deletes
+    /// it once it has left the screen itself; deleting from here would
+    /// re-render that screen from a deleted model.
+    var onDelete: (() -> Void)? = nil
+
     @State private var name = ""
     @State private var item = ""
-    @State private var priceText = ""
+    @State private var price: Double = 0
     @State private var billing: SupplierBilling = .perDelivery
     @State private var mask = 127
     @State private var startDate = Date.now
@@ -591,7 +627,10 @@ struct SupplierFormView: View {
     @State private var subcategory: String?
     @State private var accountID: UUID?
     @State private var paused = false
+    @State private var iconKey: String?
+    @State private var colorHex: String?
     @State private var confirmDelete = false
+    @State private var deletePending = false
     @FocusState private var focused: Field?
 
     private enum Field { case name, item, price }
@@ -607,84 +646,61 @@ struct SupplierFormView: View {
         return (0..<7).filter { mask & (1 << $0) != 0 }.map { names[$0] }.joined(separator: ", ")
     }
 
-    private var price: Double { Double(priceText.replacingOccurrences(of: ",", with: "")) ?? 0 }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedItem: String { item.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// What's missing before Save turns on, nil when nothing is.
+    private var saveHint: String? {
+        if trimmedName.isEmpty { return "Add who it comes from to save." }
+        if price <= 0 { return "Add a price to save." }
+        if billing == .perDelivery && mask == 0 { return "Pick at least one day." }
+        return nil
+    }
+
+    /// "₹32 each · weekdays · about ₹700 a month", following the fields.
+    private var summaryLine: String {
+        guard price > 0 else { return "Milk, newspaper, water cans, house help" }
+        let each = Currency.format(price, code: currencyCode)
+        guard billing == .perDelivery else { return "\(each) a month" }
+        guard mask != 0 else { return "\(each) each" }
+        let perWeek = Double((0..<7).filter { mask & (1 << $0) != 0 }.count)
+        let monthly = (price * perWeek / 7 * 30 / 10).rounded() * 10
+        return "\(each) each · \(Self.daysLabel(mask)) · about \(Currency.format(monthly, code: currencyCode)) a month"
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Name, e.g. Veera Raju", text: $name)
-                        .textInputAutocapitalization(.words)
-                        .limitText($name, to: TextLimits.name)
-                        .focused($focused, equals: .name)
-                        .submitLabel(.next)
-                        .onSubmit { focused = .item }
-                    TextField("What, e.g. Milk · 1 L", text: $item)
-                        .limitText($item, to: TextLimits.name)
-                        .focused($focused, equals: .item)
-                        .submitLabel(.next)
-                        .onSubmit { focused = .price }
+            ScrollView {
+                VStack(spacing: Spacing.xl) {
+                    TulaFormHero(icon: heroIcon, tint: heroTint, title: trimmedItem.isEmpty ? trimmedName : trimmedItem,
+                                 placeholder: "Milk, 1 L", subtitle: summaryLine)
+                        .symbolVariant(.fill)
+                    VStack(spacing: Spacing.md) {
+                        iconPicker
+                        colorPicker
+                    }
+                    TulaFormCard {
+                        TulaFormTextRow(icon: "person", label: "From", placeholder: "e.g. Heritage Dairy", text: $name, capitalization: .words)
+                            .focused($focused, equals: .name)
+                            .submitLabel(.next)
+                            .onSubmit { focused = .item }
+                        TulaFormDivider()
+                        TulaFormTextRow(icon: "shippingbox", label: "What", placeholder: "e.g. Milk, 1 L", text: $item)
+                            .focused($focused, equals: .item)
+                            .submitLabel(.next)
+                            .onSubmit { focused = .price }
+                    }
+                    paySection
+                    bookkeepingCard
+                    if let saveHint { TulaFormHint(text: saveHint) }
+                    if supplier != nil { editActions }
                 }
-                Section {
-                    HStack {
-                        Text(billing == .monthly ? "A month" : "Each delivery")
-                        Spacer()
-                        Text(Currency.symbol(for: currencyCode)).foregroundStyle(.secondary)
-                        TextField("0", text: $priceText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
-                            .frame(maxWidth: 120)
-                            .focused($focused, equals: .price)
-                    }
-                    if billing == .perDelivery {
-                        weekdayPicker
-                    }
-                    DatePicker("Started", selection: $startDate, displayedComponents: .date)
-                } header: {
-                    // The billing switch heads its own section instead of sitting between cards.
-                    Picker("Paid", selection: $billing) {
-                        Text("Per delivery").tag(SupplierBilling.perDelivery)
-                        Text("Monthly").tag(SupplierBilling.monthly)
-                    }
-                    .pickerStyle(.segmented)
-                    .textCase(nil)
-                    .padding(.bottom, Spacing.sm)
-                } footer: {
-                    if supplier != nil, billing == .perDelivery {
-                        Text("A new price counts from today; earlier days keep the old one.")
-                    }
-                }
-                Section {
-                    Picker("Category", selection: $categoryID) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(categories) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    .onChange(of: categoryID) { _, _ in
-                        if let subcategory, !subcategoryNames.contains(subcategory) { self.subcategory = nil }
-                    }
-                    if !subcategoryNames.isEmpty {
-                        Picker("Subcategory", selection: $subcategory) {
-                            Text("None").tag(String?.none)
-                            ForEach(subcategoryNames, id: \.self) { Text($0).tag(Optional($0)) }
-                        }
-                    }
-                    Picker("Usually paid from", selection: $accountID) {
-                        Text("Choose when settling").tag(UUID?.none)
-                        ForEach(accounts) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                }
-                if supplier != nil {
-                    Section {
-                        Toggle("Paused", isOn: $paused)
-                    } footer: {
-                        Text("Away for a while? Nothing ticks while paused.")
-                    }
-                    Section {
-                        Button("Delete", role: .destructive) { confirmDelete = true }
-                    }
-                }
+                .padding(.horizontal, Spacing.lg)
+                .padding(.top, Spacing.sm)
+                .padding(.bottom, Spacing.xxl)
+                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: billing)
             }
+            .background(Color.tulaBackground)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(supplier == nil ? "New delivery" : "Edit delivery")
             .navigationBarTitleDisplayMode(.inline)
@@ -692,23 +708,179 @@ struct SupplierFormView: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") { focused = nil }
+                        .font(.tula(.subheadline, weight: .semibold))
                 }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || price <= 0 || (billing == .perDelivery && mask == 0))
+                        .disabled(saveHint != nil)
                         .font(.tula(.subheadline, weight: .semibold))
                 }
             }
             .confirmationDialog("Delete \(name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let supplier { context.delete(supplier); context.safeSave() }
+                    if let onDelete { onDelete() } else { deletePending = true }
                     dismiss()
                 }
             } message: {
                 Text("What's owed isn't saved as spending. Expenses already settled stay.")
             }
             .onAppear(perform: load)
+            .onDisappear(perform: finishPendingDelete)
+        }
+    }
+
+    private var heroIcon: String {
+        iconKey ?? categories.first { $0.id == categoryID }?.iconKey ?? "shippingbox"
+    }
+
+    /// Bleeds to the sheet's edges so the row scrolls under them.
+    private var heroTint: Color {
+        (colorHex ?? categories.first { $0.id == categoryID }?.colorHex).map { Color(hex: $0) } ?? .tulaBrandFallback
+    }
+
+    private var colorPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Spacing.xs) {
+                ForEach(Supplier.colorChoices, id: \.self) { hex in
+                    let on = hex == colorHex
+                    Button {
+                        Haptics.selection()
+                        // A second tap goes back to the category's colour.
+                        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { colorHex = on ? nil : hex }
+                    } label: {
+                        Circle().fill(Color(hex: hex))
+                            .frame(width: 26, height: 26)
+                            .padding(4)
+                            .overlay(Circle().strokeBorder(on ? Color(hex: hex) : Color.clear, lineWidth: 2))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Colour \(hex)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, Spacing.lg)
+        }
+        .padding(.horizontal, -Spacing.lg)
+        .accessibilityLabel("Icon colour")
+    }
+
+    private var iconPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Spacing.sm) {
+                ForEach(Supplier.iconChoices, id: \.self) { symbol in
+                    let on = symbol == heroIcon
+                    Button {
+                        Haptics.selection()
+                        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { iconKey = symbol }
+                    } label: {
+                        Image(systemName: symbol)
+                            .symbolVariant(.fill)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(on ? heroTint : Color.secondary)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(on ? heroTint.opacity(0.2) : Color.tulaCardSurface))
+                            .overlay(Circle().strokeBorder(on ? heroTint : Color.clear, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(symbol.replacingOccurrences(of: ".", with: " "))
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, Spacing.lg)
+        }
+        .padding(.horizontal, -Spacing.lg)
+        .accessibilityLabel("Icon")
+    }
+
+    private var paySection: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            SectionHeader(title: "You pay")
+            TulaSegmented(options: SupplierBilling.allCases, selection: billing,
+                          label: { $0 == .monthly ? "Monthly" : "Per delivery" },
+                          onSelect: { billing = $0 })
+            TulaFormCard {
+                TulaFormRow(icon: "banknote", label: billing == .monthly ? "A month" : "Each delivery") {
+                    FormattedAmountField(value: $price, currencyCode: currencyCode, placeholder: "0",
+                                         font: .tula(.title3, weight: .bold), accessibilityLabel: "Price")
+                        .frame(minHeight: 44)
+                        .focused($focused, equals: .price)
+                }
+                if billing == .perDelivery {
+                    TulaFormDivider()
+                    weekdayPicker
+                        .padding(.horizontal, Spacing.sm)
+                        .padding(.vertical, Spacing.sm)
+                }
+                TulaFormDivider()
+                TulaFormRow(icon: "calendar", label: "Started") {
+                    DatePicker("Started", selection: $startDate, displayedComponents: .date)
+                        .labelsHidden()
+                }
+            }
+            if supplier != nil, billing == .perDelivery {
+                TulaFormHint(text: "A new price counts from today; earlier days keep the old one.")
+            }
+        }
+    }
+
+    private var bookkeepingCard: some View {
+        TulaFormCard {
+            TulaFormRow(icon: "tag", label: "Category") {
+                Menu {
+                    Picker("Category", selection: $categoryID) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(categories) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                } label: {
+                    TulaMenuValue(text: categories.first { $0.id == categoryID }?.name ?? "None")
+                }
+            }
+            .onChange(of: categoryID) { _, _ in
+                if let subcategory, !subcategoryNames.contains(subcategory) { self.subcategory = nil }
+            }
+            if !subcategoryNames.isEmpty {
+                TulaFormDivider()
+                TulaFormRow(icon: "list.bullet.indent", label: "Subcategory") {
+                    Menu {
+                        Picker("Subcategory", selection: $subcategory) {
+                            Text("None").tag(String?.none)
+                            ForEach(subcategoryNames, id: \.self) { Text($0).tag(Optional($0)) }
+                        }
+                    } label: {
+                        TulaMenuValue(text: subcategory ?? "None")
+                    }
+                }
+            }
+            TulaFormDivider()
+            TulaFormRow(icon: "creditcard", label: "Paid from") {
+                Menu {
+                    Picker("Paid from", selection: $accountID) {
+                        Text("Ask when settling").tag(UUID?.none)
+                        ForEach(accounts) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                } label: {
+                    TulaMenuValue(text: accounts.first { $0.id == accountID }?.name ?? "Ask when settling")
+                }
+            }
+        }
+    }
+
+    private var editActions: some View {
+        VStack(spacing: Spacing.sm) {
+            TulaFormCard {
+                TulaFormRow(icon: "pause.circle", label: "Paused") {
+                    Toggle("Paused", isOn: $paused)
+                        .labelsHidden()
+                        .tint(Color.tulaBrandFallback)
+                }
+            }
+            TulaFormHint(text: "Away for a while? Nothing ticks while paused.")
+            Button("Delete", role: .destructive) { confirmDelete = true }
+                .font(.tula(.subheadline, weight: .semibold))
+                .frame(minHeight: 44)
         }
     }
 
@@ -720,22 +892,22 @@ struct SupplierFormView: View {
                 let on = mask & (1 << bit) != 0
                 Button {
                     Haptics.selection()
-                    mask ^= (1 << bit)
+                    withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { mask ^= (1 << bit) }
                 } label: {
                     // Tinted when on, neutral when off: seven solid circles read too heavy.
                     Text(cal.veryShortStandaloneWeekdaySymbols[bit])
                         .font(.tula(.footnote, weight: on ? .bold : .medium))
                         .foregroundStyle(on ? Color.tulaBrandFallback : Color.secondary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 40, height: 40)
                         .background(Circle().fill(on ? Color.tulaBrandFallback.opacity(0.2) : Color(.tertiarySystemFill)))
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(cal.standaloneWeekdaySymbols[bit])
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func load() {
@@ -747,7 +919,7 @@ struct SupplierFormView: View {
         }
         name = supplier.name
         item = supplier.item
-        priceText = supplier.price.rounded() == supplier.price ? String(Int(supplier.price)) : String(supplier.price)
+        price = supplier.price
         billing = supplier.billingKind
         mask = supplier.weekdaysMask
         startDate = supplier.startDate
@@ -755,13 +927,22 @@ struct SupplierFormView: View {
         subcategory = supplier.subcategory
         accountID = supplier.accountID
         paused = supplier.isPaused
+        iconKey = supplier.iconKey
+        colorHex = supplier.colorHex
+    }
+
+    private func finishPendingDelete() {
+        guard deletePending, let supplier else { return }
+        deletePending = false
+        context.delete(supplier)
+        context.safeSave()
     }
 
     private func save() {
         let target = supplier ?? Supplier(name: name, price: price)
         if supplier == nil { context.insert(target) }
-        target.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        target.item = item.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.name = trimmedName
+        target.item = trimmedItem
         if supplier != nil, target.billingKind == .perDelivery, billing == .perDelivery {
             target.changePrice(to: price)
         } else {
@@ -774,6 +955,8 @@ struct SupplierFormView: View {
         target.subcategory = subcategory.flatMap { subcategoryNames.contains($0) ? $0 : nil }
         target.accountID = accountID
         target.isPaused = paused
+        target.iconKey = iconKey
+        target.colorHex = colorHex
         target.updatedAt = .now
         context.safeSave()
         Haptics.success()
@@ -798,48 +981,5 @@ extension View {
                     .font(.tula(.subheadline, weight: .semibold))
                 }
             }
-    }
-}
-
-// MARK: - Home
-
-/// On Home once there's a delivery: what's owed this month and today's count.
-struct DeliveriesHomeCard: View {
-    @Query(sort: \Supplier.createdAt) private var suppliers: [Supplier]
-    @PrimaryCurrency private var currencyCode
-    @State private var open = false
-
-    var body: some View {
-        if !suppliers.isEmpty {
-            let due = suppliers.reduce(0) { $0 + $1.tally().due }
-            let today = suppliers.filter { !$0.isPaused && $0.billingKind == .perDelivery && $0.quantity(on: .now) > 0 }.count
-            Button { open = true } label: {
-                HStack(spacing: Spacing.md) {
-                    Image(systemName: "shippingbox.fill")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Color.tulaBrandFallback)
-                        .frame(width: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Deliveries · \(Currency.format(due, code: currencyCode)) owed")
-                            .font(.tula(.subheadline, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Text(today == 0 ? "Nothing today" : "\(today) ticked for today")
-                            .font(.tula(.caption))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(Spacing.lg)
-                .background(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous).fill(Color.tulaCardSurface))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $open) {
-                NavigationStack { DeliveriesView() }
-            }
-        }
     }
 }

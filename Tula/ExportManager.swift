@@ -6,54 +6,84 @@ import UIKit
 
 // MARK: - Export Range
 
-/// Preset windows for the Export sheet. Mirrors the filter date presets
-/// since users think about exports in the same chunks: "last month's
-/// statement", "this year for taxes", etc.
-enum ExportRange: String, CaseIterable, Identifiable {
-    case thisMonth
-    case lastMonth
-    case thisYear
-    case lastYear
+/// The period an export covers: one calendar month, one calendar year,
+/// everything, or dates picked by hand.
+enum ExportRange: Hashable, Identifiable {
+    /// A calendar month, held as its first moment so the same month is always the same value.
+    case month(Date)
+    /// A calendar year, held as its first moment.
+    case year(Date)
     case allTime
+    /// Dates picked by hand: whole days, both included.
+    case custom(from: Date, through: Date)
 
-    var id: String { rawValue }
+    static func monthContaining(_ date: Date, calendar: Calendar = .current) -> ExportRange {
+        .month(calendar.dateInterval(of: .month, for: date)?.start ?? date)
+    }
 
+    static func yearContaining(_ date: Date, calendar: Calendar = .current) -> ExportRange {
+        .year(calendar.dateInterval(of: .year, for: date)?.start ?? date)
+    }
+
+    var id: String { fileSlug }
+
+    /// "December 2026", "2026", "All time", "12 Mar 2026 to 4 Apr 2026".
     var displayName: String {
         switch self {
-        case .thisMonth:  return "This Month"
-        case .lastMonth:  return "Last Month"
-        case .thisYear:   return "This Year"
-        case .lastYear:   return "Last Year"
-        case .allTime:    return "All Time"
+        case .month(let start):
+            return start.formatted(.dateTime.month(.wide).year())
+        case .year(let start):
+            return start.formatted(.dateTime.year())
+        case .allTime:
+            return "All time"
+        case .custom(let from, let through):
+            let style = Date.FormatStyle.dateTime.day().month(.abbreviated).year()
+            return "\(from.formatted(style)) to \(through.formatted(style))"
         }
     }
 
-    /// Half-open `[start, end)` window for the range, relative to now.
-    func interval(now: Date = .now, calendar: Calendar = .current) -> (start: Date, end: Date) {
+    /// The period as it appears in the file's name: "2026-12", "2026",
+    /// "all-time", "2026-03-12-to-2026-04-04".
+    var fileSlug: String {
+        func stamp(_ date: Date, _ format: String) -> String {
+            let df = DateFormatter()
+            df.dateFormat = format
+            return df.string(from: date)
+        }
         switch self {
-        case .thisMonth:
-            let i = calendar.dateInterval(of: .month, for: now)
-                ?? DateInterval(start: now, duration: 0)
+        case .month(let start):
+            return stamp(start, "yyyy-MM")
+        case .year(let start):
+            return stamp(start, "yyyy")
+        case .allTime:
+            return "all-time"
+        case .custom(let from, let through):
+            return "\(stamp(from, "yyyy-MM-dd"))-to-\(stamp(through, "yyyy-MM-dd"))"
+        }
+    }
+
+    /// Half-open `[start, end)` window for the range.
+    func interval(calendar: Calendar = .current) -> (start: Date, end: Date) {
+        switch self {
+        case .month(let start):
+            let i = calendar.dateInterval(of: .month, for: start) ?? DateInterval(start: start, duration: 0)
             return (i.start, i.end)
-        case .lastMonth:
-            guard let prev = calendar.date(byAdding: .month, value: -1, to: now),
-                  let i = calendar.dateInterval(of: .month, for: prev) else {
-                return (now, now)
-            }
-            return (i.start, i.end)
-        case .thisYear:
-            let i = calendar.dateInterval(of: .year, for: now)
-                ?? DateInterval(start: now, duration: 0)
-            return (i.start, i.end)
-        case .lastYear:
-            guard let prev = calendar.date(byAdding: .year, value: -1, to: now),
-                  let i = calendar.dateInterval(of: .year, for: prev) else {
-                return (now, now)
-            }
+        case .year(let start):
+            let i = calendar.dateInterval(of: .year, for: start) ?? DateInterval(start: start, duration: 0)
             return (i.start, i.end)
         case .allTime:
             return (.distantPast, .distantFuture)
+        case .custom(let from, let through):
+            let start = calendar.startOfDay(for: min(from, through))
+            let lastDay = calendar.startOfDay(for: max(from, through))
+            return (start, calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay)
         }
+    }
+
+    /// The period isn't over yet: `now` falls inside it.
+    func isRunning(now: Date = .now, calendar: Calendar = .current) -> Bool {
+        let window = interval(calendar: calendar)
+        return window.start <= now && now < window.end
     }
 }
 
@@ -136,8 +166,7 @@ enum ExportManager {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
         let today = df.string(from: .now)
-        let slug = range.displayName.lowercased().replacingOccurrences(of: " ", with: "-")
-        return "tula-\(slug)-\(today).\(format.fileExtension)"
+        return "tula-\(range.fileSlug)-\(today).\(format.fileExtension)"
     }
 
     // MARK: - CSV
@@ -145,7 +174,7 @@ enum ExportManager {
     /// CSV with a summary preamble. Layout:
     ///
     ///     Tula Expense Report
-    ///     Range,This Month
+    ///     Range,December 2026
     ///     Total,50000.00
     ///     Count,42
     ///     ...

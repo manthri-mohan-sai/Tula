@@ -331,6 +331,11 @@ final class Supplier {
     var priceChanges: [String: Double] = [:]
     /// The last day already paid for, nil before the first settlement.
     var settledThrough: Date? = nil
+    /// SF Symbol picked for it, by its plain name (drawn filled); nil uses its category's.
+    /// Android maps the same names to its own icons (IconCatalog).
+    var iconKey: String? = nil
+    /// Colour picked for its icon ("#RRGGBB"); nil uses its category's.
+    var colorHex: String? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -373,6 +378,9 @@ final class Renewal {
     var closedAt: Date? = nil
     /// The person's own type when `kind` is other, e.g. "Domain".
     var typeName: String? = nil
+    /// Days before the end date to remind on, as chosen in the form. Nil means never chosen:
+    /// the type's own rule applies. Empty means no reminders.
+    var reminderOffsets: [Int]? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
