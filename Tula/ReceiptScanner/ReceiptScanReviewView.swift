@@ -14,6 +14,7 @@ struct ReceiptScanReviewView: View {
     /// New crop and/or filter for this page; nil leaves that part as it is.
     let onUpdate: (DocumentQuad?, ReceiptScanFilter?) -> Void
     let onRetake: () -> Void
+    let onRotate: () -> Void
     let onDone: () -> Void
 
     /// Non-nil while the user is dragging corners; applied on "Apply".
@@ -41,11 +42,22 @@ struct ReceiptScanReviewView: View {
         HStack {
             Button("Retake", action: onRetake)
             Spacer()
+            Button {
+                Haptics.tap()
+                onRotate()
+            } label: {
+                Image(systemName: "rotate.right")
+                    .font(.tula(.body, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(cropDraft != nil)
+            .opacity(cropDraft == nil ? 1 : 0)
+            .accessibilityLabel("Rotate")
+        }
+        .overlay {
             Text("Receipt")
                 .font(.tula(.headline))
-            Spacer()
-            // Balances "Retake" so the title stays centred.
-            Text("Retake").hidden()
         }
         .font(.tula(.body, weight: .medium))
     }

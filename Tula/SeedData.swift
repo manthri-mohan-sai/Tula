@@ -120,12 +120,13 @@ enum SeedData {
 
     /// Bumped when the default category list grows. Each new category is
     /// added once; one the user later deletes isn't brought back.
-    nonisolated static let categoriesVersion = 2
+    nonisolated static let categoriesVersion = 3
     nonisolated static let categoriesVersionKey = "seed.categoriesVersion"
 
     /// Categories added after the first release, by the version that added them.
     nonisolated private static let addedCategories: [Int: [String]] = [
         2: ["Fuel", "Subscriptions", "Insurance", "Gifts & Donations"],
+        3: ["Investments"],
     ]
 
     /// Adds default categories introduced since this install last checked,
@@ -183,6 +184,7 @@ enum SeedData {
         ("Travel",            "airplane",                    "#22B8CF"),
         ("Personal Care",     "drop.fill",                   "#CC5DE8"),
         ("Gifts & Donations", "gift.fill",                   "#E64980"),
+        ("Investments",       "chart.line.uptrend.xyaxis",   "#12B886"),
         ("Repayment",         "arrow.uturn.left",            "#4DABF7"),
         ("Other",             "ellipsis.circle.fill",        "#868E96"),
     ]
@@ -673,6 +675,14 @@ enum SeedData {
         ("mindhouse", "Health"), ("therapy", "Health"),
         ("therapist", "Health"), ("counselling", "Health"),
         ("counseling", "Health"),
+
+        // ── INVESTMENTS ──────────────────────────────────────────────
+        ("zerodha", "Investments"), ("groww", "Investments"),
+        ("upstox", "Investments"), ("kuvera", "Investments"),
+        ("angel one", "Investments"), ("smallcase", "Investments"),
+        // Rules match as substrings both ways, so no short ones ("sip" is in "gossip").
+        ("paytm money", "Investments"), ("indmoney", "Investments"),
+        ("mutual fund", "Investments"), ("gold bond", "Investments"),
 
         // ── INSURANCE ────────────────────────────────────────────────
         ("lic", "Insurance"), ("icici lombard", "Insurance"),

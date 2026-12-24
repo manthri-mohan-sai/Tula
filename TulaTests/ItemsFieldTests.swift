@@ -34,11 +34,23 @@ struct ItemsFieldTests {
         #expect(EditableItem(name: "Tea", priceText: "abc").price == nil)
     }
 
-    @Test("receipt quantity folds into the name")
-    func receiptQuantity() {
-        let item = EditableItem(receiptName: "Milk 1L", price: 60, quantity: 2)
-        #expect(item.name == "Milk 1L ×2")
-        #expect(item.price == 60)
+    @Test("a quantity in an older name moves into its own field")
+    func quantityFromName() {
+        let item = EditableItem(name: "Milk 1L ×2", price: 60)
+        #expect(item.name == "Milk 1L")
+        #expect(item.quantity == 2)
+        #expect(EditableItem(name: "Tata Salt x 3", price: nil).quantity == 3)
+        #expect(EditableItem(name: "Box 2x", price: nil).name == "Box 2x")
+        #expect(EditableItem(name: "Milk ×2", price: 60, quantity: 4).quantity == 4)
+    }
+
+    @Test("changing the quantity scales the line total by the unit price")
+    func quantityScalesTotal() {
+        let item = EditableItem(name: "Milk", price: 60, quantity: 2)
+        #expect(item.withQuantity(3).priceText == "90")
+        #expect(item.withQuantity(1).priceText == "30")
+        #expect(item.withQuantity(0).quantity == 1)
+        #expect(EditableItem(name: "Chai", price: nil).withQuantity(2).priceText == "")
     }
 
     @Test("items, tax and discount add up to the expense")
@@ -53,5 +65,32 @@ struct ItemsFieldTests {
     @Test("no prices, nothing to check")
     func tallyNeedsPrices() {
         #expect(ItemsTally.of([EditableItem(name: "Chai", price: nil)], tax: 0, discount: 0, expense: 40) == nil)
+    }
+}
+
+@Suite("Long receipt pages")
+struct ReceiptStripsTests {
+
+    @Test("cuts land on the blank rows nearest the even split")
+    func cutsOnBlankRows() {
+        // 120 rows of print with blank gaps at 38-41 and 81-83.
+        var ink = Array(repeating: 30, count: 120)
+        for row in 38...41 { ink[row] = 0 }
+        for row in 81...83 { ink[row] = 0 }
+        #expect(ReceiptStrips.cuts(rowInk: ink, pieces: 3) == [39, 82])
+    }
+
+    @Test("with no blank row nearby, the faintest row is used")
+    func cutsOnFaintestRow() {
+        var ink = Array(repeating: 30, count: 100)
+        ink[47] = 4
+        #expect(ReceiptStrips.cuts(rowInk: ink, pieces: 2) == [47])
+    }
+
+    @Test("2 pieces at least, 3 at most")
+    func pieceCount() {
+        #expect(ReceiptStrips.pieceCount(height: 2300, width: 1000) == 2)
+        #expect(ReceiptStrips.pieceCount(height: 5000, width: 1000) == 3)
+        #expect(ReceiptStrips.pieceCount(height: 9000, width: 1000) == 3)
     }
 }

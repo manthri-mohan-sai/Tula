@@ -18,6 +18,7 @@ struct AddExpenseView: View {
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
     @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @Query private var allMerchantRules: [MerchantRule]
+    @Query private var itemRules: [ItemRule]
     private let privacy = PrivacySession.shared
 
     /// Opened from the vault: pickers offer vault accounts only.
@@ -201,11 +202,14 @@ struct AddExpenseView: View {
             _selectedCategory = State(initialValue: e.category)
             _selectedAccount = State(initialValue: e.account)
             _merchant = State(initialValue: e.merchant ?? "")
-            let loaded = e.orderedItems.map { EditableItem(name: $0.name, price: $0.price) }
+            let loaded = e.orderedItems.map {
+                EditableItem(name: $0.name, price: $0.price, quantity: $0.quantity,
+                             placement: ItemPlacement(categoryID: $0.categoryID, subcategory: $0.subcategory))
+            }
             if loaded.isEmpty, let legacy = ExpenseItemParser.legacyItems(e.note) {
                 // A receipt from before items had their own field kept them in
                 // the note as "Dosa ₹80 · Idli ₹40 (Total ₹120)": move them over.
-                _items = State(initialValue: legacy.map { EditableItem(name: $0.name, price: $0.price) })
+                _items = State(initialValue: legacy.map { EditableItem(name: $0.name, price: $0.price, quantity: 1) })
                 _note = State(initialValue: "")
             } else {
                 _items = State(initialValue: loaded)
@@ -268,6 +272,13 @@ struct AddExpenseView: View {
                 VStack(spacing: Spacing.xl) {
                     amountHero
                         .padding(.top, Spacing.lg)
+
+                    // Up top, where it's seen before saving, not under the receipt.
+                    if let possibleDuplicateText {
+                        duplicateBanner(possibleDuplicateText)
+                            .padding(.horizontal, Spacing.xl)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
 
                     // Predictive chips: past merchants matching the amount
                     // or the typed merchant, one tap to fill merchant +
@@ -508,7 +519,16 @@ struct AddExpenseView: View {
                 Text(scanErrorMessage ?? "The receipt could not be processed. You can enter the details manually.")
             }
             .sheet(isPresented: $showingItemsEditor) {
-                ItemsEditorSheet(initial: items, amount: amount, tax: tax, discount: discount) { items = $0 }
+                ItemsEditorSheet(initial: items, amount: amount, tax: tax, discount: discount, sortContext: sortContext,
+                                 onDone: { edited in
+                                     let before = ItemsTally.of(items, tax: tax, discount: discount, expense: amount)
+                                     items = edited
+                                     applyItemsTotal(previous: before)
+                                 },
+                                 onNewSubcategory: { categoryID, name in
+                                     queriedCategories.first { $0.id == categoryID }?.addSubcategory(name)
+                                     context.safeSave()
+                                 })
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -1514,6 +1534,11 @@ struct AddExpenseView: View {
         HStack(spacing: Spacing.md) {
             Text(item.trimmedName)
                 .lineLimit(1)
+            if item.quantity > 1 {
+                Text("×\(item.quantity)")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
             Spacer(minLength: Spacing.md)
             if let price = item.price {
                 Text(Currency.format(price, code: currencyCode, showDecimals: price.rounded() != price))
@@ -1529,8 +1554,12 @@ struct AddExpenseView: View {
     private func itemsTallyRow(_ tally: ItemsTally) -> some View {
         let fmt = { (v: Double) in Currency.format(v, code: currencyCode, showDecimals: v.rounded() != v) }
         var parts = ["Items \(fmt(tally.items))"]
-        if tally.tax > 0 { parts.append("+ tax \(fmt(tally.tax))") }
-        if tally.discount > 0 { parts.append("− discount \(fmt(tally.discount))") }
+        if tally.tax > 0, tally.countsTax { parts.append("+ tax \(fmt(tally.tax))") }
+        if tally.discount > 0, tally.countsDiscount { parts.append("− discount \(fmt(tally.discount))") }
+        // Printed prices already after discount / with GST: say so instead of subtracting again.
+        let included = [tally.discount > 0 && !tally.countsDiscount ? "discount" : nil,
+                        tally.tax > 0 && !tally.countsTax ? "tax" : nil].compactMap { $0 }
+        if !included.isEmpty { parts.append("· \(included.joined(separator: " & ")) in prices") }
         return HStack(spacing: Spacing.sm) {
             Text(parts.joined(separator: " "))
                 .font(.tula(.footnote))
@@ -1679,7 +1708,14 @@ struct AddExpenseView: View {
         .sheet(isPresented: $showingLibraryPicker) {
             ReceiptPicker(source: .library) { pages in
                 showingLibraryPicker = false
-                acceptReceiptPages(pages)
+                guard !pages.isEmpty else { return }
+                Task {
+                    // Scans arrive upright already; photos may be sideways.
+                    let upright = await Task.detached(priority: .userInitiated) {
+                        pages.map(ReceiptOrientation.upright)
+                    }.value
+                    acceptReceiptPages(upright)
+                }
             }
         }
     }
@@ -1740,14 +1776,18 @@ struct AddExpenseView: View {
             Button {
                 showingFullReceipt = true
             } label: {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
+                // A fixed box the photo fills: a filled image reports its own
+                // width, so a wide (sideways) receipt would widen the form.
+                Color.black.opacity(0.04)
                     .frame(maxWidth: .infinity)
                     .frame(height: 240)
+                    .overlay {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
                     .contentShape(Rectangle())
-                    .background(Color.black.opacity(0.04))
             }
             .buttonStyle(.plain)
 
@@ -1793,12 +1833,6 @@ struct AddExpenseView: View {
                             .font(.tula(.caption))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                    }
-                    if let possibleDuplicateText {
-                        Label(possibleDuplicateText, systemImage: "exclamationmark.triangle.fill")
-                            .font(.tula(.caption))
-                            .foregroundStyle(.orange)
-                            .lineLimit(2)
                     }
                 }
 
@@ -2112,6 +2146,31 @@ struct AddExpenseView: View {
 
     /// Hint shown after a receipt is read: same amount within a day of the
     /// form's date, merchant matching when both have one.
+    private func duplicateBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: Spacing.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(text)
+                .font(.tula(.subheadline, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { possibleDuplicateText = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.tula(.caption, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss duplicate warning")
+        }
+        .padding(Spacing.md)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+
     private func duplicateHint(amount: Double?, merchant: String?) -> String? {
         guard let amount, amount > 0,
               let match = likelyDuplicate(amount: amount, merchant: merchant, around: date, requiresMerchant: false)
@@ -2247,10 +2306,12 @@ struct AddExpenseView: View {
                         if let gateResult, !gateResult.shouldCallAI {
                             return nil
                         }
-                        guard let optimizedData = CloudAIParser.prepareImageForGemini(image) else { return nil }
+                        // Several photos go as their pages; one long receipt is cut into pages.
                         let pageData = extraPages.count > 1
                             ? extraPages.compactMap { CloudAIParser.prepareImageForGemini($0) }
-                            : []
+                            : ReceiptStrips.pages(for: image)
+                        // The whole photo still goes too: a route that takes one image reads it.
+                        guard let optimizedData = CloudAIParser.prepareImageForGemini(image) else { return nil }
                         return await SmartExpenseParser.parseReceiptImage(
                             optimizedData,
                             categories: categoryEntries,
@@ -2400,9 +2461,12 @@ struct AddExpenseView: View {
                 // hasn't entered items of their own.
                 let receiptItems: [EditableItem]
                 if let smart = smartResult, !smart.items.isEmpty {
-                    receiptItems = smart.items.map { EditableItem(receiptName: $0.name, price: $0.price, quantity: $0.quantity) }
+                    receiptItems = smart.items.map {
+                        EditableItem(name: $0.name, price: $0.price > 0 ? $0.price : nil, quantity: $0.quantity,
+                                     placement: sortContext.place($0.name, suggestedCategory: $0.category, suggestedSubcategory: $0.subcategory))
+                    }
                 } else if !directMode, let lines = fillRegex?.items, !lines.isEmpty {
-                    receiptItems = lines.map { EditableItem(name: $0.name, price: $0.price) }
+                    receiptItems = lines.map { EditableItem(name: $0.name, price: $0.price, quantity: 1) }
                 } else {
                     receiptItems = []
                 }
@@ -2612,8 +2676,48 @@ struct AddExpenseView: View {
     }
 
     /// The editor's rows as line items, in their order.
+    /// Sorts the bill's items into categories, from the bill's category, the
+    /// person's remembered choices and the keywords.
+    private var sortContext: ItemSortContext {
+        ItemSortContext(bill: selectedCategory, categories: queriedCategories, rules: itemRules)
+    }
+
+    /// The expense follows its items: while every item has a price and they
+    /// added up before the edit, the amount moves by what the items changed by,
+    /// keeping tax, discount and rounding as they were. With no amount yet, the
+    /// items are the amount. Otherwise it stays as entered and the tally shows the gap.
+    private func applyItemsTotal(previous: ItemsTally?) {
+        let named = items.filter { !$0.trimmedName.isEmpty }
+        guard !named.isEmpty, named.allSatisfy({ $0.price != nil }) else { return }
+        let sum = named.compactMap(\.price).reduce(0, +)
+        let next: Double
+        if amount <= 0 {
+            next = sum
+        } else if let previous, previous.matches {
+            next = ((amount + sum - previous.items) * 100).rounded() / 100
+        } else {
+            return
+        }
+        guard next > 0, next != amount else { return }
+        withAnimation(.snappy(duration: 0.2)) { amount = next }
+    }
+
+    /// The items to save, each sorted; a choice the person made is remembered
+    /// for the next time an item of that name turns up.
     private func savedItems() -> [LineItem] {
-        LineItem.sequence(items.filter { !$0.trimmedName.isEmpty }.map { ($0.trimmedName, $0.price) })
+        let sorter = sortContext
+        let rows = items.filter { !$0.trimmedName.isEmpty }
+        let saved = LineItem.sequence(rows.map { ($0.trimmedName, $0.price, $0.quantity) })
+        for (row, item) in zip(rows, saved) {
+            let placement = sorter.resolve(row)
+            item.categoryID = placement.categoryID
+            item.subcategory = placement.subcategory
+            if row.placedByUser {
+                ItemRules.remember(row.trimmedName, category: sorter.category(of: placement)?.id,
+                                   subcategory: placement.subcategory, in: context)
+            }
+        }
+        return saved
     }
 
     // MARK: - Delete (edit mode only)
@@ -2832,7 +2936,8 @@ struct AddExpenseView: View {
             existingExpense.date = date
             existingExpense.merchant = merchant.isEmpty ? nil : merchant
             existingExpense.note = note.isEmpty ? nil : note
-            if items != originalItems {
+            // A new category re-sorts the items, so they're saved again too.
+            if items != originalItems || selectedCategory?.id != existingExpense.category?.id {
                 for old in existingExpense.items { context.delete(old) }
                 existingExpense.items = savedItems()
             }

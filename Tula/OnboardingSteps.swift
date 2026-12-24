@@ -597,33 +597,22 @@ struct AlertsStep: View {
 // MARK: - Keep it yours
 
 struct KeepItYoursStep: View {
-    @Binding var lockOn: Bool
+    @Binding var lockMode: AppLockMode
     let onContinue: () -> Void
     @State private var authenticating = false
     @State private var lockNotice: String?
+    @State private var choosingPIN = false
+    /// A PIN set on this screen goes again when the PIN lock is left.
+    @State private var pinSetHere = false
+    private let biometryName = AppLockManager.biometricTypeName
+    private let hasBiometrics = AppLockManager.isBiometricsAvailable
+    private let phoneLockAvailable = AppLockManager.deviceAuthenticationAvailability().available
 
-    /// The lock turns on only once the person has unlocked with Face ID or
-    /// their passcode, so it can't be switched on by a device that can't open it.
-    private var lockToggle: Binding<Bool> {
-        Binding(get: { lockOn }, set: { on in
-            guard on else { lockOn = false; return }
-            guard !authenticating else { return }
-            authenticating = true
-            Task {
-                let outcome = await AppLockManager.authenticateDetailed(reason: "Turn on the lock for Tula")
-                authenticating = false
-                switch outcome {
-                case .success: lockNotice = nil; lockOn = true
-                case .unavailable(let message): lockNotice = message
-                case .cancelled, .failed: break
-                }
-            }
-        })
-    }
+    private var lockOn: Bool { lockMode != .off }
 
     var body: some View {
         StepScaffold(title: "Keep it *yours.*",
-                     lead: "Your spending is personal. Lock Tula behind Face ID, and back it up when you're ready.",
+                     lead: "Your spending is personal. Lock Tula with \(biometryName) or a Tula PIN, and back it up when you're ready.",
                      primary: "Finish setup",
                      onPrimary: onContinue) {
             ZStack {
@@ -631,17 +620,28 @@ struct KeepItYoursStep: View {
                 Image(systemName: "faceid")
                     .font(.system(size: 76, weight: .thin))
                     .foregroundStyle(OB.ink)
-                    .symbolEffect(.bounce, value: lockOn)
+                    .symbolEffect(.bounce, value: lockMode)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 210)
             .accessibilityHidden(true)
 
             SettingsCard {
-                OnboardingToggleRow(title: "Lock with Face ID",
-                                    detail: lockNotice ?? "Falls back to your iPhone passcode",
+                OnboardingToggleRow(title: "Lock Tula",
+                                    detail: lockNotice ?? lockDetail,
                                     isOn: lockToggle)
                     .disabled(authenticating)
+                if lockOn {
+                    CardDivider()
+                    methodPicker
+                    if lockMode.usesPIN && hasBiometrics {
+                        CardDivider()
+                        OnboardingToggleRow(title: "Also unlock with \(biometryName)",
+                                            detail: "Your PIN still works, and is asked for now and then",
+                                            isOn: biometricsToggle)
+                            .disabled(authenticating)
+                    }
+                }
                 CardDivider()
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -659,8 +659,100 @@ struct KeepItYoursStep: View {
                 .padding(.horizontal, 16).padding(.vertical, 14)
                 .accessibilityElement(children: .combine)
             }
+            .animation(OBMotion.spring, value: lockMode)
         }
-        .onChange(of: lockOn) { _, _ in Haptics.selection() }
+        .onChange(of: lockMode) { _, _ in Haptics.selection() }
+        .sheet(isPresented: $choosingPIN) {
+            PINSetupView(onDone: { pin in
+                if PINStore.shared.setPIN(pin) {
+                    pinSetHere = true
+                    lockMode = .pinOnly
+                }
+                choosingPIN = false
+            }, onCancel: { choosingPIN = false })
+        }
+    }
+
+    private var lockDetail: String {
+        switch lockMode {
+        case .off: "Ask to unlock each time Tula opens"
+        case .device: "With \(biometryName) or your iPhone passcode"
+        case .pinOnly: "With your Tula PIN"
+        case .pinAndBiometrics: "With your Tula PIN or \(biometryName)"
+        }
+    }
+
+    /// The lock turns on only once the person has unlocked with it, or set
+    /// the PIN, so it can't be switched on by a device that can't open it.
+    private var lockToggle: Binding<Bool> {
+        Binding(get: { lockOn }, set: { on in
+            if !on { setMode(.off) }
+            else if phoneLockAvailable { usePhoneLock() }
+            else { choosingPIN = true }
+        })
+    }
+
+    private var biometricsToggle: Binding<Bool> {
+        Binding(get: { lockMode == .pinAndBiometrics }, set: { on in
+            guard on else { lockMode = .pinOnly; return }
+            guard !authenticating else { return }
+            authenticating = true
+            Task {
+                let ok = await AppLockManager.authenticateBiometricsOnly(reason: "Unlock Tula with \(biometryName)")
+                authenticating = false
+                if ok { lockMode = .pinAndBiometrics }
+            }
+        })
+    }
+
+    private var methodPicker: some View {
+        HStack(spacing: 8) {
+            if phoneLockAvailable {
+                methodChip(biometryName == "Passcode" ? "Passcode" : biometryName, selected: !lockMode.usesPIN) {
+                    if lockMode != .device { usePhoneLock() }
+                }
+            }
+            methodChip("Tula PIN", selected: lockMode.usesPIN) {
+                if !lockMode.usesPIN { choosingPIN = true }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private func methodChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(OB.sans(14, .semibold))
+                .foregroundStyle(selected ? OB.surface : OB.ink)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(selected ? OB.ink : OB.ground, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(authenticating)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func usePhoneLock() {
+        guard !authenticating else { return }
+        authenticating = true
+        Task {
+            let outcome = await AppLockManager.authenticateDetailed(reason: "Turn on the lock for Tula")
+            authenticating = false
+            switch outcome {
+            case .success: lockNotice = nil; setMode(.device)
+            case .unavailable(let message): lockNotice = message
+            case .cancelled, .failed: break
+            }
+        }
+    }
+
+    private func setMode(_ mode: AppLockMode) {
+        if !mode.usesPIN, pinSetHere {
+            PINStore.shared.removePIN()
+            pinSetHere = false
+        }
+        lockMode = mode
     }
 }
 
@@ -671,7 +763,7 @@ struct OnboardingFinish: View {
     let budget: Double
     let currencyCode: String
     let firstExpense: String?
-    let lockOn: Bool
+    let lockMode: AppLockMode
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilt = 0.0
@@ -733,13 +825,22 @@ struct OnboardingFinish: View {
             .accessibilityAddTraits(.isHeader)
     }
 
+    private var lockLabel: String {
+        switch lockMode {
+        case .off: "Off"
+        case .device: AppLockManager.biometricTypeName
+        case .pinOnly: "Tula PIN"
+        case .pinAndBiometrics: "Tula PIN + \(AppLockManager.biometricTypeName)"
+        }
+    }
+
     private var checklist: some View {
         let items: [(String, String)?] = [
             ("\(accounts.count) account\(accounts.count == 1 ? "" : "s")",
              accounts.prefix(3).map(\.name).joined(separator: ", ")),
             firstExpense.map { ("First spend", $0) },
             budget > 0 ? ("Budget", "\(Currency.format(budget, code: currencyCode)) a month") : nil,
-            ("Face ID lock", lockOn ? "On" : "Off"),
+            ("App lock", lockLabel),
         ]
         let rows = items.compactMap { $0 }
         return VStack(spacing: 0) {

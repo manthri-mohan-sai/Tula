@@ -7,6 +7,7 @@ struct ExpenseItem: Identifiable, Equatable {
     let id = UUID()
     let name: String
     let price: Double
+    var quantity: Int = 1
 }
 
 /// Parses items out of an Expense's note string. Returns the parsed
@@ -240,7 +241,7 @@ struct ExpenseItemsSheet: View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 HStack {
-                    Text(item.name)
+                    Text(item.quantity > 1 ? "\(item.name) ×\(item.quantity)" : item.name)
                         .font(.tula(.subheadline))
                         .lineLimit(2)
                     Spacer()
@@ -290,11 +291,11 @@ struct ExpenseItemsSheet: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 4)
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
+            // A fixed box the photo fills, so a wide photo can't widen the sheet.
+            Color.clear
                 .frame(maxWidth: .infinity)
                 .frame(height: 300)
+                .overlay { Image(uiImage: image).resizable().scaledToFill() }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 4)

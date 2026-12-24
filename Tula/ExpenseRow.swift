@@ -53,7 +53,10 @@ struct ExpenseRow: View {
     /// (e.g. a name saved as `["Chicken Biryani"]`).
     private var itemsSummary: String {
         expense.orderedItems
-            .map { $0.name.trimmingCharacters(in: CharacterSet(charactersIn: "[]\"' ")).capitalized }
+            .map { item -> String in
+                let name = item.name.trimmingCharacters(in: CharacterSet(charactersIn: "[]\"' ")).capitalized
+                return name.isEmpty || item.quantity <= 1 ? name : "\(name) ×\(item.quantity)"
+            }
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
@@ -102,7 +105,7 @@ struct ExpenseRow: View {
     /// otherwise items parsed from an older receipt note.
     private var displayItems: [ExpenseItem] {
         if !expense.items.isEmpty {
-            return expense.orderedItems.map { ExpenseItem(name: $0.name, price: $0.price ?? 0) }
+            return expense.orderedItems.map { ExpenseItem(name: $0.name, price: $0.price ?? 0, quantity: $0.quantity) }
         }
         return parsedItems.items
     }

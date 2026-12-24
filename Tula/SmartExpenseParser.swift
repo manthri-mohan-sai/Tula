@@ -1432,10 +1432,16 @@ struct ReceiptLineItem: Codable, Sendable {
     let name: String
     let price: Double
     let quantity: Int
+    /// The receipt reader's category and subcategory for this item, when it
+    /// gave one (names, checked against the person's categories on use).
+    var category: String? = nil
+    var subcategory: String? = nil
 
-    init(name: String, price: Double, quantity: Int = 1) {
+    init(name: String, price: Double, quantity: Int = 1, category: String? = nil, subcategory: String? = nil) {
         self.name = name
         self.price = price
         self.quantity = quantity
+        self.category = category
+        self.subcategory = subcategory
     }
 }

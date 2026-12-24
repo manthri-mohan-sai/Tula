@@ -71,6 +71,7 @@ struct ReceiptScannerView: View {
                         Task { await model.updatePage(quad: quad, filter: filter) }
                     },
                     onRetake: { Task { await model.retake() } },
+                    onRotate: { Task { await model.rotatePage() } },
                     onDone: { onFinish([page.scan]) }
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))

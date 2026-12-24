@@ -70,6 +70,9 @@ struct StatsView: View {
 
     /// Drives the staggered fill animation for category proportion bars.
     @State private var categoryBarsAppeared: Bool = false
+    /// The By Category card lists subcategories across categories instead (Plus).
+    @State private var showsSubcategories = false
+    @State private var showingSubcategoryPaywall = false
 
     /// Day Story — long-press on a chart point to see that day's narrative.
     @State private var dayStoryDate: Date?
@@ -1649,10 +1652,20 @@ struct StatsView: View {
 
     // MARK: - Category Breakdown
 
+    /// Subcategory spending comes from receipt items: a Plus feature.
+    private var subcategoriesUnlocked: Bool { EntitlementsStore.shared.access(.receiptItems).isGranted }
+
     private var categoryBreakdownCard: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SectionHeader(title: "By Category")
+            HStack {
+                SectionHeader(title: showsSubcategories ? "By Subcategory" : "By Category")
+                Spacer()
+                breakdownPicker
+            }
 
+            if showsSubcategories {
+                subcategoryBreakdownCard
+            } else {
             Card(padding: 0, cornerRadius: CornerRadius.medium) {
                 VStack(spacing: 0) {
                     categoryDonutHeader
@@ -1673,7 +1686,10 @@ struct StatsView: View {
                             f.categoryIDs = [item.category.id]
                             navPath.append(f)
                         } label: {
-                            categoryRow(item.category, amount: item.amount, index: index)
+                            VStack(spacing: 0) {
+                                categoryRow(item.category, amount: item.amount, index: index)
+                                if subcategoriesUnlocked { subcategoryLines(item.category) }
+                            }
                         }
                         .buttonStyle(InsightRowButtonStyle())
                         if index != categoryBreakdown.count - 1 {
@@ -1682,7 +1698,9 @@ struct StatsView: View {
                     }
                 }
             }
+            }
         }
+        .paywallSheet(isPresented: $showingSubcategoryPaywall, highlight: .plus)
         .onAppear {
             guard !categoryBarsAppeared else { return }
             withAnimation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.15)) {
@@ -1826,6 +1844,138 @@ struct StatsView: View {
         }
         .frame(height: 52)
         .contentShape(Rectangle())
+    }
+
+    /// A category's subcategories under its row: Dairy & Eggs ₹640, Oils &
+    /// Ghee ₹420…, from the items on its bills. Four at most, the rest summed.
+    /// A category's parts by its current subcategories: a name since deleted
+    /// counts as Other.
+    private func subcategoryParts(_ category: Category) -> [(name: String?, amount: Double)] {
+        guard let raw = current.subcategoryTotals[category.id] else { return [] }
+        let names = Set(category.subcategoryNames)
+        var merged: [String?: Double] = [:]
+        for part in raw { merged[part.name.flatMap { names.contains($0) ? $0 : nil }, default: 0] += part.amount }
+        guard merged.keys.contains(where: { $0 != nil }) else { return [] }
+        return merged.map { (name: $0.key, amount: $0.value) }
+            .sorted { ($0.name == nil ? 1 : 0, -$0.amount) < ($1.name == nil ? 1 : 0, -$1.amount) }
+    }
+
+    /// Categories, or every subcategory across them (Plus).
+    private var breakdownPicker: some View {
+        Picker("Breakdown", selection: Binding(
+            get: { showsSubcategories },
+            set: { wants in
+                if wants && !subcategoriesUnlocked { showingSubcategoryPaywall = true; return }
+                Haptics.selection()
+                withAnimation(AppAnimation.gentle) { showsSubcategories = wants }
+            }
+        )) {
+            Text("Categories").tag(false)
+            Text("Subcategories").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    /// Every named subcategory this period, largest first, with its category;
+    /// what isn't sorted into one is the last row.
+    private var subcategoryRanking: [(name: String, category: Category?, amount: Double)] {
+        var rows: [(name: String, category: Category?, amount: Double)] = []
+        var unsorted = 0.0
+        for item in categoryBreakdown where item.category.id != PrivateAggregate.sliceID {
+            let parts = subcategoryParts(item.category)
+            if parts.isEmpty { unsorted += item.amount; continue }
+            for part in parts {
+                if let name = part.name { rows.append((name, item.category, part.amount)) } else { unsorted += part.amount }
+            }
+        }
+        rows.sort { $0.amount > $1.amount }
+        if unsorted > 0 { rows.append(("Not in a subcategory", nil, unsorted)) }
+        return rows
+    }
+
+    private var subcategoryBreakdownCard: some View {
+        let rows = subcategoryRanking
+        let top = rows.first?.amount ?? 1
+        return Card(padding: 0, cornerRadius: CornerRadius.medium) {
+            VStack(spacing: 0) {
+                if rows.allSatisfy({ $0.category == nil }) {
+                    Text("Add items to your bills, or scan receipts, to see spending by subcategory.")
+                        .font(.tula(.footnote))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Spacing.md)
+                } else {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        subcategoryRankRow(row, fraction: row.amount / max(top, 1))
+                        if index != rows.count - 1 { Divider().padding(.leading, Spacing.md) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func subcategoryRankRow(_ row: (name: String, category: Category?, amount: Double), fraction: Double) -> some View {
+        let color = row.category.map { Color(hex: $0.colorHex) } ?? .secondary
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.name)
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .foregroundStyle(row.category == nil ? .secondary : .primary)
+                    if let category = row.category {
+                        Text(category.name)
+                            .font(.tula(.caption2))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Text(Currency.format(row.amount, code: currencyCode))
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .monospacedDigit()
+            }
+            GeometryReader { geo in
+                Capsule().fill(color.opacity(0.18))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(color.opacity(0.75)).frame(width: geo.size.width * fraction)
+                    }
+            }
+            .frame(height: 4)
+        }
+        .padding(.horizontal, Spacing.md)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func subcategoryLines(_ category: Category) -> some View {
+        let parts = subcategoryParts(category)
+        if !parts.isEmpty {
+            let shown = parts.prefix(4)
+            let rest = parts.dropFirst(4).reduce(0) { $0 + $1.amount }
+            VStack(spacing: 4) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, part in
+                    subcategoryLine(part.name ?? "Other", amount: part.amount, muted: part.name == nil)
+                }
+                if rest > 0 { subcategoryLine("More", amount: rest, muted: true) }
+            }
+            .padding(.leading, 60)
+            .padding(.trailing, Spacing.md + 18)
+            .padding(.bottom, Spacing.sm + 2)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func subcategoryLine(_ name: String, amount: Double, muted: Bool) -> some View {
+        HStack {
+            Text(name)
+                .lineLimit(1)
+            Spacer(minLength: Spacing.sm)
+            Text(Currency.format(amount, code: currencyCode))
+                .monospacedDigit()
+        }
+        .font(.tula(.caption))
+        .foregroundStyle(muted ? .tertiary : .secondary)
     }
 
     // MARK: - Top Merchants

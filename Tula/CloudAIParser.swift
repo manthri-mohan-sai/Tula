@@ -14,6 +14,7 @@
 import Foundation
 import UIKit
 import CoreImage
+import Vision
 import os.log
 
 private let aiLog = Logger(subsystem: "com.app.Tula", category: "CloudAI")
@@ -993,7 +994,9 @@ enum CloudAIParser {
                 let price = flexDouble(item["price"])
                 let qty = (item["quantity"] as? Int) ?? (flexDouble(item["quantity"]).map { Int($0) }) ?? 1
                 if let name, let price {
-                    items.append(ReceiptLineItem(name: name, price: price, quantity: max(qty, 1)))
+                    items.append(ReceiptLineItem(name: name, price: price, quantity: max(qty, 1),
+                                                 category: item["category"] as? String,
+                                                 subcategory: item["subcategory"] as? String))
                 } else {
                     aiLog.warning("Item[\(i)] dropped: name=\(name ?? "nil"), price=\(String(describing: item["price"]))")
                 }
@@ -1786,6 +1789,205 @@ enum CloudAIParser {
         guard let grayCG = ctx?.makeImage() else { return nil }
         return UIImage(cgImage: grayCG, scale: image.scale,
                        orientation: image.imageOrientation)
+    }
+}
+
+// MARK: - Long receipts as pages
+
+/// A long receipt (a DMart roll) read as one image is shrunk until its small
+/// lines are hard to read, and the model gets one image's worth of detail for
+/// the whole strip. Cut into 2 or 3 pieces sent as pages of one receipt, each
+/// piece gets its own full detail. Cuts fall on blank rows between printed
+/// lines, so no line is split or sent twice.
+nonisolated enum ReceiptStrips {
+    /// Taller than this (height over width) and a receipt is cut into pieces.
+    static let tallRatio: CGFloat = 2.2
+    /// Each piece's long side when sent.
+    static let pieceMaxDimension: CGFloat = 1600
+    static let maxPieces = 3
+
+    /// The receipt's pages as JPEGs: one when it isn't tall, else 2 or 3 pieces.
+    static func pages(for image: UIImage) -> [Data] {
+        let upright = normalized(image)
+        guard let cg = upright.cgImage, cg.width > 0,
+              CGFloat(cg.height) / CGFloat(cg.width) >= tallRatio,
+              let ink = rowInk(cg) else { return [] }
+        let count = pieceCount(height: CGFloat(cg.height), width: CGFloat(cg.width))
+        let rows = cuts(rowInk: ink, pieces: count)
+        // Rows were measured on a small copy: scale the cuts back up.
+        let scale = CGFloat(cg.height) / CGFloat(ink.count)
+        let edges = [0] + rows.map { Int((CGFloat($0) * scale).rounded()) } + [cg.height]
+        var out: [Data] = []
+        for (top, bottom) in zip(edges, edges.dropFirst()) where bottom - top > 8 {
+            guard let piece = cg.cropping(to: CGRect(x: 0, y: top, width: cg.width, height: bottom - top)) else { return [] }
+            let data: Data? = autoreleasepool {
+                let resized = resize(UIImage(cgImage: piece), maxDimension: pieceMaxDimension)
+                return gray(resized)?.jpegData(compressionQuality: 0.82)
+            }
+            guard let data else { return [] }
+            out.append(data)
+        }
+        return out.count > 1 ? out : []
+    }
+
+    /// Pieces about 1.8 times as tall as wide, 2 at least, 3 at most.
+    static func pieceCount(height: CGFloat, width: CGFloat) -> Int {
+        min(maxPieces, max(2, Int((height / width / 1.8).rounded(.up))))
+    }
+
+    /// Where to cut, as row indexes into `rowInk`: near each even split, the
+    /// row with the least ink, preferring the middle of a blank run.
+    static func cuts(rowInk: [Int], pieces: Int) -> [Int] {
+        let n = rowInk.count
+        guard pieces > 1, n > pieces * 4 else { return [] }
+        let window = max(2, n / 12)
+        var result: [Int] = []
+        for k in 1..<pieces {
+            let target = n * k / pieces
+            let lo = max((result.last ?? 0) + 2, target - window), hi = min(n - 2, target + window)
+            guard lo < hi else { continue }
+            let least = rowInk[lo...hi].min() ?? 0
+            // The blank run (rows at the least ink) closest to the target; cut at its middle.
+            var best = target, bestDistance = Int.max, i = lo
+            while i <= hi {
+                guard rowInk[i] == least else { i += 1; continue }
+                var j = i
+                while j + 1 <= hi, rowInk[j + 1] == least { j += 1 }
+                let middle = (i + j) / 2
+                if abs(middle - target) < bestDistance { best = middle; bestDistance = abs(middle - target) }
+                i = j + 1
+            }
+            result.append(best)
+        }
+        return result
+    }
+
+    /// Dark pixels per row, across the middle 70% of the width (photo edges
+    /// often show the table), on a copy 240 px wide.
+    private static func rowInk(_ cg: CGImage) -> [Int]? {
+        let width = 240
+        let height = max(1, Int(CGFloat(cg.height) * CGFloat(width) / CGFloat(cg.width)))
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let base = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        let pixels = UnsafeBufferPointer(start: base, count: width * height)
+        // Threshold halfway between the darkest and lightest tenths, so faint
+        // thermal print still counts as ink.
+        let sorted = pixels.sorted()
+        let dark = Int(sorted[sorted.count / 10]), light = Int(sorted[sorted.count * 9 / 10])
+        guard light - dark > 24 else { return nil }
+        let threshold = UInt8((dark + light) / 2)
+        let left = width * 15 / 100, right = width * 85 / 100
+        // A bitmap context's memory starts at the image's top row, as cropping counts.
+        return (0..<height).map { row in
+            var count = 0
+            let start = row * width
+            for x in left..<right where pixels[start + x] < threshold { count += 1 }
+            return count
+        }
+    }
+
+    private static func normalized(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
+    }
+
+    private static func resize(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let longest = max(image.size.width, image.size.height)
+        guard longest > maxDimension else { return image }
+        let scale = maxDimension / longest
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+    }
+
+    private static func gray(_ image: UIImage) -> UIImage? {
+        guard let cg = image.cgImage,
+              let ctx = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return image }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return ctx.makeImage().map { UIImage(cgImage: $0) } ?? image
+    }
+}
+
+// MARK: - Receipt orientation
+
+/// Turns a receipt photographed sideways upright. Receipts are portrait, so
+/// only a wide image is checked: its text is read quickly as it is and turned
+/// each way, and the turn that reads clearly better wins. Upright matters
+/// beyond looks: `ReceiptStrips` only cuts tall images, so a long receipt left
+/// lying sideways would reach the model as one squeezed page.
+nonisolated enum ReceiptOrientation {
+    /// Long side of the copy that is read.
+    private static let probeMaxDimension: CGFloat = 1024
+    /// How much better a turned reading must score than the image as it is.
+    private static let margin = 1.25
+
+    /// The image upright, or itself when it already is or no turn reads clearly better.
+    static func upright(_ image: UIImage) -> UIImage {
+        rotated(image, quarterTurns: uprightTurns(for: image))
+    }
+
+    /// Clockwise quarter turns that make `image` read upright: 0, 1 or 3.
+    static func uprightTurns(for image: UIImage) -> Int {
+        guard image.size.width > image.size.height, let probe = probe(image) else { return 0 }
+        let asIs = score(probe, .up)
+        let clockwise = score(probe, .right)
+        let anticlockwise = score(probe, .left)
+        let best = max(clockwise, anticlockwise)
+        guard best > 0, best >= asIs * margin else { return 0 }
+        return clockwise >= anticlockwise ? 1 : 3
+    }
+
+    /// `image` turned clockwise by `quarterTurns` quarter turns.
+    static func rotated(_ image: UIImage, quarterTurns: Int) -> UIImage {
+        let turns = ((quarterTurns % 4) + 4) % 4
+        guard turns != 0 else { return image }
+        let size = turns % 2 == 0 ? image.size : CGSize(width: image.size.height, height: image.size.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            cg.translateBy(x: size.width / 2, y: size.height / 2)
+            cg.rotate(by: CGFloat(turns) * .pi / 2)
+            image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2,
+                                  width: image.size.width, height: image.size.height))
+        }
+    }
+
+    /// A small upright copy to read.
+    private static func probe(_ image: UIImage) -> CGImage? {
+        let longest = max(image.size.width, image.size.height)
+        let scale = min(1, probeMaxDimension / longest)
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format)
+            .image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+            .cgImage
+    }
+
+    /// Confidence-weighted characters read with the image shown in `orientation`.
+    private static func score(_ image: CGImage, _ orientation: CGImagePropertyOrientation) -> Double {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        do {
+            try VNImageRequestHandler(cgImage: image, orientation: orientation).perform([request])
+        } catch {
+            return 0
+        }
+        return (request.results ?? []).reduce(0) { total, observation in
+            guard let top = observation.topCandidates(1).first else { return total }
+            return total + Double(top.confidence) * Double(top.string.count)
+        }
     }
 }
 

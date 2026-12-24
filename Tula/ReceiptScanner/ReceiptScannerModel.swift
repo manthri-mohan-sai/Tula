@@ -43,7 +43,10 @@ final class ReceiptScannerModel {
         let photo: UIImage
         var quad: DocumentQuad
         var filter: ReceiptScanFilter
-        /// `photo` cropped to `quad`, flattened and filtered.
+        /// Clockwise quarter turns applied after flattening: set upright
+        /// on capture, then by the Rotate button.
+        var quarterTurns: Int
+        /// `photo` cropped to `quad`, flattened, filtered and turned.
         var scan: UIImage
     }
 
@@ -155,8 +158,8 @@ final class ReceiptScannerModel {
         do {
             let photo = try await session.capturePhoto()
             let filter = Self.defaultFilter
-            let (quad, scan) = await Self.findPage(in: photo, fallback: liveDetection, filter: filter)
-            page = Page(photo: photo, quad: quad, filter: filter, scan: scan)
+            let (quad, turns, scan) = await Self.findPage(in: photo, fallback: liveDetection, filter: filter)
+            page = Page(photo: photo, quad: quad, filter: filter, quarterTurns: turns, scan: scan)
             Haptics.impact()
             stop()
             phase = .review
@@ -170,15 +173,18 @@ final class ReceiptScannerModel {
     /// Detects on the still itself (sharper than the live frame), then
     /// falls back to the last live detection, then to the whole
     /// photo, so a capture always yields something the user can crop.
+    /// A receipt shot lying sideways is turned upright.
     private static func findPage(
         in photo: UIImage,
         fallback: DocumentQuad?,
         filter: ReceiptScanFilter
-    ) async -> (DocumentQuad, UIImage) {
+    ) async -> (DocumentQuad, Int, UIImage) {
         await Task.detached(priority: .userInitiated) {
             let detected = photo.cgImage.flatMap { DocumentDetector().detectPrecisely(in: $0) }
             let quad = detected ?? fallback ?? .full
-            return (quad, ReceiptRectifier.rectify(photo, quad: quad, filter: filter) ?? photo)
+            let flat = ReceiptRectifier.rectify(photo, quad: quad, filter: filter) ?? photo
+            let turns = ReceiptOrientation.uprightTurns(for: flat)
+            return (quad, turns, ReceiptOrientation.rotated(flat, quarterTurns: turns))
         }.value
     }
 
@@ -190,14 +196,29 @@ final class ReceiptScannerModel {
         let newQuad = quad ?? current.quad
         let newFilter = filter ?? current.filter
         let photo = current.photo
+        let turns = current.quarterTurns
         let scan = await Task.detached(priority: .userInitiated) {
             ReceiptRectifier.rectify(photo, quad: newQuad, filter: newFilter)
+                .map { ReceiptOrientation.rotated($0, quarterTurns: turns) }
         }.value
         // The page was retaken while this rendered.
         guard page?.id == current.id, let scan else { return }
         page?.quad = newQuad
         page?.filter = newFilter
         page?.scan = scan
+    }
+
+    /// Turns the page being reviewed a quarter turn clockwise.
+    func rotatePage() async {
+        guard let current = page else { return }
+        let scan = current.scan
+        let turned = await Task.detached(priority: .userInitiated) {
+            ReceiptOrientation.rotated(scan, quarterTurns: 1)
+        }.value
+        // Retaken, or re-rendered with a new crop or filter, meanwhile.
+        guard page?.id == current.id, page?.scan === scan else { return }
+        page?.quarterTurns = (current.quarterTurns + 1) % 4
+        page?.scan = turned
     }
 
     func retake() async {

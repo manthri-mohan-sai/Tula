@@ -30,6 +30,40 @@ import Observation
 import SwiftData
 import SwiftUI
 
+/// A part of an expense counted under one category and subcategory. A bill's
+/// items each count where they were sorted, sharing the paid amount in
+/// proportion to their prices, so tax, discount and rounding spread with them.
+nonisolated struct CategoryShare: Sendable, Hashable {
+    var categoryID: UUID?
+    var subcategory: String?
+    var amount: Double
+
+    /// The expense's parts: by item when every item has a price, else all of
+    /// it under the expense's category. Items not yet sorted are sorted by
+    /// keyword within the bill's category.
+    static func split(_ expense: Expense) -> [CategoryShare] {
+        let bill = expense.category
+        let items = expense.items
+        let prices = items.map { $0.price ?? 0 }
+        let sum = prices.reduce(0, +)
+        guard !items.isEmpty, sum > 0, prices.allSatisfy({ $0 > 0 }) else {
+            return [CategoryShare(categoryID: bill?.id, subcategory: nil, amount: expense.amount)]
+        }
+        var merged: [String: CategoryShare] = [:]
+        var order: [String] = []
+        for (item, price) in zip(items, prices) {
+            let category = item.categoryID ?? bill?.id
+            let subcategory = item.subcategory ?? (item.categoryID == nil
+                ? ItemTaxonomy.classify(item.name, billCategory: bill?.name, available: [])?.subcategory
+                : nil)
+            let key = "\(category?.uuidString ?? "")|\(subcategory ?? "")"
+            if merged[key] == nil { order.append(key) }
+            merged[key, default: CategoryShare(categoryID: category, subcategory: subcategory, amount: 0)].amount += expense.amount * price / sum
+        }
+        return order.compactMap { merged[$0] }
+    }
+}
+
 nonisolated struct ExpenseRecord: Sendable, Hashable {
     let id: UUID
     let amount: Double
@@ -49,6 +83,9 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
     /// else nil. The review window is applied when counting, against the
     /// snapshot's clock, so an item ages out without being re-indexed.
     var reviewPendingSince: Date? = nil
+    /// Where the amount counts, by category and subcategory; empty means all
+    /// of it under `categoryID`.
+    var shares: [CategoryShare] = []
 
     /// Itemised in main screens? Mirrors `PrivacySession.isHiddenFromMainViews`.
     func isHidden(revealed: Bool) -> Bool {
@@ -89,6 +126,12 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
             reviewPendingSince: categoryID == nil && expense.reviewedAt == nil
                 ? expense.createdAt : nil
         )
+        shares = CategoryShare.split(expense)
+    }
+
+    /// Where the amount counts: `shares`, or all of it under the expense's category.
+    var categoryShares: [CategoryShare] {
+        shares.isEmpty ? [CategoryShare(categoryID: categoryID, subcategory: nil, amount: amount)] : shares
     }
 
     /// Same record under new private/vault rules.

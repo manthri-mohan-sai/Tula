@@ -92,6 +92,7 @@ enum SharedStorage {
             Transfer.self,
             RecurringRule.self,
             MerchantRule.self,
+            ItemRule.self,
             Budget.self,
             LineItem.self,
             BalanceAdjustment.self,

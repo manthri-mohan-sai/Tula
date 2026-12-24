@@ -40,7 +40,7 @@ nonisolated struct SyncMergeSummary: Equatable, Sendable {
 
 nonisolated enum SyncMergePlanner {
     /// Parents before children. Synced records are applied in this order too.
-    static let order = ["account", "category", "recurringRule", "merchantRule", "budget",
+    static let order = ["account", "category", "recurringRule", "merchantRule", "itemRule", "budget",
                         "expense", "transfer", "balanceAdjustment", "debt"]
     private static let refs = ["categoryID", "accountID", "fromAccountID", "toAccountID", "recurringRuleID"]
     private static let namedTypes: Set<String> = ["account", "category", "merchantRule", "recurringRule", "debt"]
@@ -87,6 +87,7 @@ nonisolated enum SyncMergePlanner {
         case "account": parts = [norm(o["name"]), o["kind"] as? String ?? "bank", o["last4Digits"] as? String ?? ""]
         case "category": parts = [norm(o["name"])]
         case "merchantRule": parts = [norm(o["pattern"])]
+        case "itemRule": parts = [norm(o["pattern"])]
         case "budget": parts = [id(o["categoryID"]), o["periodRaw"] as? String ?? "monthly", String((o["isVault"] as? Bool) ?? false)]
         case "recurringRule": parts = [norm(o["name"]), o["kind"] as? String ?? "", money(o["amount"]), o["frequency"] as? String ?? ""]
         // A blank merchant falls back to the note so two different unnamed spends don't look alike.

@@ -173,6 +173,11 @@ final class Category {
     /// Pro: every expense in this category is private, current and future.
     var isPrivate: Bool = false
 
+    /// The person's own subcategories, after the fixed ones (`Subcategories`).
+    var customSubcategories: [String] = []
+    /// Subcategories taken away: their own deleted, or a fixed one hidden.
+    var removedSubcategories: [String] = []
+
     @Relationship(deleteRule: .nullify, inverse: \Expense.category)
     var expenses: [Expense] = []
 
@@ -181,6 +186,13 @@ final class Category {
         self.iconKey = iconKey
         self.colorHex = colorHex
         self.sortOrder = sortOrder
+    }
+}
+
+extension Category {
+    /// The subcategories items can go under, fixed ones first.
+    var subcategoryNames: [String] {
+        Subcategories.effective(categoryName: name, custom: customSubcategories, removed: removedSubcategories)
     }
 }
 
@@ -298,25 +310,34 @@ extension Expense {
 final class LineItem {
     var id: UUID = UUID()
     var name: String = ""
-    /// Per-item price when known (receipts); nil for free-text items.
+    /// Per-item price when known (receipts); nil for free-text items. The
+    /// line total: `quantity` units together.
     var price: Double? = nil
+    /// How many of the item were bought (1 unless a receipt or the user says more).
+    var quantity: Int = 1
+    /// The item's own category when it isn't the expense's (face wash on a
+    /// grocery bill); nil means the expense's.
+    var categoryID: UUID? = nil
+    /// One of `ItemTaxonomy`'s subcategories of the item's category; nil when unsorted.
+    var subcategory: String? = nil
     var createdAt: Date = Date()
 
     /// Owning expense (inverse of `Expense.items`).
     var expense: Expense?
 
-    init(name: String, price: Double? = nil) {
+    init(name: String, price: Double? = nil, quantity: Int = 1) {
         self.name = name
         self.price = price
+        self.quantity = max(quantity, 1)
     }
 }
 
 extension LineItem {
     /// Items for one expense, `createdAt` a millisecond apart so `Expense.orderedItems`
     /// keeps the order they were entered in.
-    static func sequence(_ entries: [(name: String, price: Double?)], from start: Date = .now) -> [LineItem] {
+    static func sequence(_ entries: [(name: String, price: Double?, quantity: Int)], from start: Date = .now) -> [LineItem] {
         entries.enumerated().map { index, entry in
-            let item = LineItem(name: entry.name, price: entry.price)
+            let item = LineItem(name: entry.name, price: entry.price, quantity: entry.quantity)
             item.createdAt = start.addingTimeInterval(Double(index) / 1000)
             return item
         }
@@ -929,6 +950,26 @@ enum CustomIntervalUnit: String, Codable, CaseIterable, Identifiable {
 /// Maps merchant substring → category, so the app can auto-categorize.
 /// Shipped with sensible defaults (Swiggy → Food, Uber → Transport, etc.)
 /// and grows as the user logs new merchants.
+@Model
+final class ItemRule {
+    /// The same on every phone for the same item (`StableID.itemRule`), and
+    /// kept after deletion so sync can send the delete.
+    @Attribute(.preserveValueOnDeletion) var id: UUID = UUID()
+    /// `ItemTaxonomy.key` of the item name: "curd", "himalaya face wash".
+    var pattern: String = ""
+    /// Where the person put it; nil keeps the bill's category.
+    var categoryID: UUID? = nil
+    var subcategory: String? = nil
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+
+    init(pattern: String, categoryID: UUID?, subcategory: String?) {
+        self.pattern = pattern
+        self.categoryID = categoryID
+        self.subcategory = subcategory
+    }
+}
+
 @Model
 final class MerchantRule {
     /// Kept in history after deletion so sync can send the delete.

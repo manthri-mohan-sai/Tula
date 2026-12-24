@@ -29,7 +29,7 @@ struct OnboardingView: View {
     @State private var forward = true
     @State private var budget: Double = 0
     @State private var firstExpense: String?
-    @State private var lockOn = false
+    @State private var lockMode: AppLockMode = .off
     @State private var nudgesOn = true
     @State private var finishing = false
     @State private var isReplay = false
@@ -45,7 +45,7 @@ struct OnboardingView: View {
         ZStack {
             if finishing {
                 OnboardingFinish(accounts: accounts, budget: budget, currencyCode: currencyCode,
-                                 firstExpense: firstExpense, lockOn: lockOn, onOpen: complete)
+                                 firstExpense: firstExpense, lockMode: lockMode, onOpen: complete)
                     .transition(.opacity)
             } else if inIntro {
                 OnboardingIntro(scene: $scene, onStart: startSetup)
@@ -97,7 +97,7 @@ struct OnboardingView: View {
             AlertsStep(currencyCode: currencyCode, bankAlertsOn: $bankAlertsOn, nudgesOn: $nudgesOn,
                        onTurnOn: turnOnNudges, onSkip: { bankAlertsOn = false; advance() })
         case .keepItYours:
-            KeepItYoursStep(lockOn: $lockOn, onContinue: advance)
+            KeepItYoursStep(lockMode: $lockMode, onContinue: advance)
         }
     }
 
@@ -154,7 +154,11 @@ struct OnboardingView: View {
             context.insert(Budget(amount: budget, category: nil, period: .monthly))
             context.safeSave()
         }
-        if lockOn, PrivacySettings.lockMode == .off { PrivacySettings.lockMode = .device }
+        if lockMode != .off {
+            PrivacySession.shared.setLockMode(lockMode)
+            // Setting the PIN just now counts as entering it.
+            if lockMode.usesPIN { PrivacySession.shared.didResetPIN() }
+        }
         TulaLegal.recordAcceptance()
         savedStep = -1
         if isReplay {

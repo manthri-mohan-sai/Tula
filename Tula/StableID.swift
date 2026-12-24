@@ -19,6 +19,9 @@ nonisolated enum StableID {
 
     static func merchantRule(_ pattern: String) -> UUID { make("tula.merchantRule.\(pattern.lowercased())") }
 
+    /// A remembered item choice, by `ItemTaxonomy.key`: two phones learning the same item share one rule.
+    static func itemRule(_ pattern: String) -> UUID { make("tula.itemRule.\(pattern.lowercased())") }
+
     /// One occurrence of a recurring rule, by its scheduled day in this device's
     /// zone (never the day it was logged). Gregorian and fixed-format on purpose:
     /// `Calendar.current` can be Buddhist or Japanese, and a DateFormatter follows the locale.

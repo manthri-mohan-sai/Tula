@@ -155,9 +155,7 @@ struct ShareRootView: View {
                         warningBanner(warning)
                     }
                     primaryCard
-                    if !session.items.isEmpty {
-                        itemsCard
-                    }
+                    itemsSection
                     secondaryCard
                     if case .image(let image) = session.content {
                         receiptPreview(image)
@@ -361,6 +359,75 @@ struct ShareRootView: View {
         )
     }
 
+    @State private var showingItemsEditor = false
+    @State private var itemSortContext: ItemSortContext = .empty
+
+    /// The receipt's items, editable in the same sheet as the app's
+    /// Add Expense; an "Add items" row when there are none.
+    private var itemsSection: some View {
+        Group {
+            if session.items.isEmpty {
+                Button {
+                    openItemsEditor()
+                } label: {
+                    Label("Add items", systemImage: "plus")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(brand)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(brand.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        )
+                }
+                .buttonStyle(.plain)
+            } else {
+                itemsCard
+            }
+        }
+        .sheet(isPresented: $showingItemsEditor) {
+            ItemsEditorSheet(
+                initial: session.items.map(editableItem),
+                amount: session.amount,
+                tax: session.tax,
+                discount: session.discount,
+                sortContext: itemSortContext,
+                onDone: { rows in
+                let kept = rows.filter { !$0.trimmedName.isEmpty }
+                for row in kept where row.placedByUser {
+                    // Stored with the item's own category, so a later change of the bill's doesn't move it.
+                    let category = itemSortContext.category(of: row.placement)?.id
+                    session.itemChoices[ItemTaxonomy.key(row.trimmedName)] = ItemPlacement(categoryID: category, subcategory: row.placement.subcategory)
+                }
+                let previous = Dictionary(session.items.map { (ItemTaxonomy.key($0.name), $0) }, uniquingKeysWith: { first, _ in first })
+                session.items = kept.map { row in
+                    let was = previous[ItemTaxonomy.key(row.trimmedName)]
+                    return ReceiptLineItem(name: row.trimmedName, price: row.price ?? 0, quantity: row.quantity,
+                                           category: was?.category, subcategory: was?.subcategory)
+                }
+            },
+                onNewSubcategory: { categoryID, name in session.addSubcategory(name, to: categoryID) }
+            )
+        }
+    }
+
+    private func openItemsEditor() {
+        itemSortContext = session.itemSortContext()
+        showingItemsEditor = true
+    }
+
+    /// A share-sheet item for the editor, placed as it would be saved.
+    private func editableItem(_ line: ReceiptLineItem) -> EditableItem {
+        var item = EditableItem(name: line.name, price: line.price > 0 ? line.price : nil, quantity: line.quantity)
+        if let chosen = session.itemChoices[ItemTaxonomy.key(line.name)] {
+            let category = chosen.categoryID.flatMap { id in itemSortContext.categories.first { $0.id == id } }
+            item.placement = itemSortContext.placement(category: category, subcategory: chosen.subcategory)
+            item.placedByUser = true
+        } else {
+            item.placement = itemSortContext.place(line.name, suggestedCategory: line.category, suggestedSubcategory: line.subcategory)
+        }
+        return item
+    }
+
     private var itemsCard: some View {
         let visibleItems = showAllItems ? session.items : Array(session.items.prefix(4))
         let hasMore = session.items.count > 4
@@ -368,21 +435,26 @@ struct ShareRootView: View {
 
         return VStack(spacing: 0) {
             HStack {
-                Text("Items")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                HStack {
+                    Text("Items")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                    Text("\(session.items.count)")
+                        .font(.footnote.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("^[\(session.items.count) item](inflect: true)")
+                .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(session.items.count)")
-                    .font(.footnote.weight(.medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Button("Edit") { openItemsEditor() }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(brand)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("^[\(session.items.count) item](inflect: true)")
-            .accessibilityAddTraits(.isHeader)
 
             ForEach(Array(visibleItems.enumerated()), id: \.offset) { index, item in
                 if index > 0 {

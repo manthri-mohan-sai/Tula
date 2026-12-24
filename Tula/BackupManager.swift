@@ -30,6 +30,8 @@ struct BackupBundle: Codable {
     var debts: [DebtDTO]? = nil
     /// Shared data model (docs/DATA_MODEL.md): written by both apps since v3.
     var balanceAdjustments: [BalanceAdjustmentDTO]? = nil
+    /// Remembered item categories. Optional so older backups still decode.
+    var itemRules: [ItemRuleDTO]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -57,6 +59,9 @@ struct CategoryDTO: Codable {
     let sortOrder: Int
     let createdAt: Date
     var isPrivate: Bool? = nil
+    /// The person's own subcategories and the removed ones; written when not empty.
+    var customSubcategories: [String]? = nil
+    var removedSubcategories: [String]? = nil
 }
 
 struct ExpenseDTO: Codable {
@@ -88,6 +93,20 @@ struct LineItemDTO: Codable {
     let name: String
     let price: Double?
     let createdAt: Date
+    /// Written only when more than 1; older versions don't have it and read 1.
+    var quantity: Int? = nil
+    /// The item's own category when not the expense's; nil = the expense's.
+    var categoryID: UUID? = nil
+    var subcategory: String? = nil
+}
+
+struct ItemRuleDTO: Codable {
+    let id: UUID
+    let pattern: String
+    let categoryID: UUID?
+    let subcategory: String?
+    let createdAt: Date
+    let updatedAt: Date
 }
 
 struct BalanceAdjustmentDTO: Codable {
@@ -351,6 +370,7 @@ enum BackupManager {
         let budgets = (try? context.fetch(FetchDescriptor<Budget>())) ?? []
         let debts = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
         let adjustments = (try? context.fetch(FetchDescriptor<BalanceAdjustment>())) ?? []
+        let itemRules = (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
 
         guard !accounts.isEmpty || !expenses.isEmpty || !debts.isEmpty else {
             throw BackupError.noData
@@ -365,7 +385,8 @@ enum BackupManager {
             merchantRules: merchantRules.map(MerchantRuleDTO.from),
             budgets: budgets.map(BudgetDTO.from),
             debts: debts.map(DebtDTO.from),
-            balanceAdjustments: adjustments.compactMap(BalanceAdjustmentDTO.from)
+            balanceAdjustments: adjustments.compactMap(BalanceAdjustmentDTO.from),
+            itemRules: itemRules.map(ItemRuleDTO.from)
         )
     }
 
@@ -464,6 +485,8 @@ enum BackupManager {
             cat.isArchived = dto.isArchived
             cat.createdAt = dto.createdAt
             cat.isPrivate = dto.isPrivate ?? false
+            cat.customSubcategories = dto.customSubcategories ?? []
+            cat.removedSubcategories = dto.removedSubcategories ?? []
             context.insert(cat)
             categoryByID[dto.id] = cat
         }
@@ -478,6 +501,14 @@ enum BackupManager {
             rule.id = dto.id
             rule.createdAt = dto.createdAt
             rule.isPrivate = dto.isPrivate ?? false
+            context.insert(rule)
+        }
+
+        for dto in bundle.itemRules ?? [] {
+            let rule = ItemRule(pattern: dto.pattern, categoryID: dto.categoryID, subcategory: dto.subcategory)
+            rule.id = dto.id
+            rule.createdAt = dto.createdAt
+            rule.updatedAt = dto.updatedAt
             context.insert(rule)
         }
 
@@ -545,9 +576,11 @@ enum BackupManager {
             expense.discount = dto.discount
             context.insert(expense)
             for itemDTO in dto.lineItems ?? [] {
-                let item = LineItem(name: itemDTO.name, price: itemDTO.price)
+                let item = LineItem(name: itemDTO.name, price: itemDTO.price, quantity: itemDTO.quantity ?? 1)
                 item.id = itemDTO.id
                 item.createdAt = itemDTO.createdAt
+                item.categoryID = itemDTO.categoryID
+                item.subcategory = itemDTO.subcategory
                 item.expense = expense
                 context.insert(item)
             }
@@ -790,7 +823,9 @@ extension CategoryDTO {
         CategoryDTO(
             id: c.id, name: c.name, iconKey: c.iconKey, colorHex: c.colorHex,
             isArchived: c.isArchived, sortOrder: c.sortOrder, createdAt: c.createdAt,
-            isPrivate: c.isPrivate
+            isPrivate: c.isPrivate,
+            customSubcategories: c.customSubcategories.isEmpty ? nil : c.customSubcategories,
+            removedSubcategories: c.removedSubcategories.isEmpty ? nil : c.removedSubcategories
         )
     }
 }
@@ -810,7 +845,9 @@ extension ExpenseDTO {
             tax: e.tax,
             discount: e.discount,
             lineItems: e.items.isEmpty ? nil : e.items.map {
-                LineItemDTO(id: $0.id, name: $0.name, price: $0.price, createdAt: $0.createdAt)
+                LineItemDTO(id: $0.id, name: $0.name, price: $0.price, createdAt: $0.createdAt,
+                            quantity: $0.quantity > 1 ? $0.quantity : nil,
+                            categoryID: $0.categoryID, subcategory: $0.subcategory)
             }
         )
     }
@@ -857,6 +894,14 @@ extension BalanceAdjustmentDTO {
         return BalanceAdjustmentDTO(id: a.id, accountID: accountID, delta: a.delta,
                                     resultingBalance: a.resultingBalance, date: a.date, note: a.note,
                                     source: a.source.rawValue, createdAt: a.createdAt)
+    }
+}
+
+extension ItemRuleDTO {
+    @MainActor
+    static func from(_ r: ItemRule) -> ItemRuleDTO {
+        ItemRuleDTO(id: r.id, pattern: r.pattern, categoryID: r.categoryID, subcategory: r.subcategory,
+                    createdAt: r.createdAt, updatedAt: r.updatedAt)
     }
 }
 

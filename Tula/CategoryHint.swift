@@ -83,6 +83,9 @@ enum CategoryHint {
         // Insurance
         case "shield.fill", "shield.lefthalf.filled", "umbrella.fill":
             return "insurance, premium, policy, LIC, health insurance, car insurance, bike insurance, term plan, mediclaim, acko, policybazaar"
+        // Investments
+        case "chart.line.uptrend.xyaxis":
+            return "investments, SIP, mutual fund, stocks, shares, zerodha, groww, upstox, kuvera, PPF, NPS, FD, RD, gold bond, SGB"
         // Travel
         case "suitcase.fill", "map.fill", "globe":
             return "hotels, tours, travel bookings, vacations, flight, hotel, resort, airbnb"

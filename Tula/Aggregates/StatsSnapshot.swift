@@ -36,6 +36,10 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
     var elapsedDays = 1
     /// Visible categories, largest first. Uncategorised spend is left out, as before.
     var categoryTotals: [(id: UUID, amount: Double)] = []
+    /// Per visible category, its subcategories largest first; nil name is the
+    /// part not sorted (or not itemised). Only categories with at least one
+    /// named subcategory are listed.
+    var subcategoryTotals: [UUID: [(name: String?, amount: Double)]] = [:]
     var hiddenTotal: Double = 0
     var topMerchants: [Merchant] = []
     var chart: [(label: Date, total: Double)] = []
@@ -59,6 +63,7 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
         let comparableCap = previous.start.addingTimeInterval(totalSpan * fraction)
 
         var byCategory: [UUID: Double] = [:]
+        var bySubcategory: [UUID: [String?: Double]] = [:]
         var merchants: [String: Merchant] = [:]
         var monthCategory: [Date: [UUID?: Double]] = [:]
 
@@ -82,11 +87,14 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
                 s.hiddenTotal += record.amount
                 continue
             }
-            if let categoryID = record.categoryID {
-                byCategory[categoryID, default: 0] += record.amount
-            }
-            if inputs.monthlyBuckets, let month = calendar.dateInterval(of: .month, for: record.date)?.start {
-                monthCategory[month, default: [:]][record.categoryID, default: 0] += record.amount
+            for share in record.categoryShares {
+                if let categoryID = share.categoryID {
+                    byCategory[categoryID, default: 0] += share.amount
+                    bySubcategory[categoryID, default: [:]][share.subcategory, default: 0] += share.amount
+                }
+                if inputs.monthlyBuckets, let month = calendar.dateInterval(of: .month, for: record.date)?.start {
+                    monthCategory[month, default: [:]][share.categoryID, default: 0] += share.amount
+                }
             }
             if let name = record.merchant, !name.isEmpty {
                 merchants[name, default: Merchant(name: name, count: 0, amount: 0)].count += 1
@@ -98,6 +106,13 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
         s.categoryTotals = byCategory
             .map { (id: $0.key, amount: $0.value) }
             .sorted { $0.amount > $1.amount }
+        s.subcategoryTotals = bySubcategory
+            .filter { $0.value.keys.contains { $0 != nil } }
+            .mapValues { parts in
+                parts.map { (name: $0.key, amount: $0.value) }
+                    // Named ones largest first; the unsorted rest last.
+                    .sorted { ($0.name == nil ? 1 : 0, -$0.amount) < ($1.name == nil ? 1 : 0, -$1.amount) }
+            }
         s.topMerchants = Array(merchants.values.sorted { $0.amount > $1.amount }.prefix(5))
         s.topCategoryByMonth = monthCategory.mapValues { totals in
             totals.max { $0.value < $1.value }?.key ?? nil
@@ -138,5 +153,6 @@ nonisolated struct StatsSnapshot: Sendable, Equatable {
             && lhs.daily == rhs.daily && lhs.topMerchants == rhs.topMerchants
             && lhs.categoryTotals.map(\.id) == rhs.categoryTotals.map(\.id)
             && lhs.categoryTotals.map(\.amount) == rhs.categoryTotals.map(\.amount)
+            && lhs.subcategoryTotals.mapValues { $0.map(\.amount) } == rhs.subcategoryTotals.mapValues { $0.map(\.amount) }
     }
 }

@@ -108,6 +108,9 @@ final class ShareSession: ObservableObject {
     @Published var parseWarning: String?
     @Published var canRetryAIGate: Bool = false
     @Published var items: [ReceiptLineItem] = []
+    /// Where the person put items in the share sheet, by `ItemTaxonomy.key`:
+    /// kept on save and remembered for next time. The category is the item's own.
+    @Published var itemChoices: [String: ItemPlacement] = [:]
     @Published var discount: Double = 0
     @Published var tax: Double = 0
     @Published var parsingStatus: String = ""
@@ -239,8 +242,12 @@ final class ShareSession: ObservableObject {
                     self.phase = .failed("Couldn't read the photo")
                     return
                 }
-                self.content = .image(downscaled)
-                self.runImagePipeline(image: downscaled)
+                // A receipt shot sideways reads (and is cut into pages) upright.
+                let upright = await Task.detached(priority: .userInitiated) {
+                    ReceiptOrientation.upright(downscaled)
+                }.value
+                self.content = .image(upright)
+                self.runImagePipeline(image: upright)
             }
         }
     }
@@ -487,12 +494,15 @@ final class ShareSession: ObservableObject {
                     // quality, optional grayscale for thermal receipts. Passing
                     // skipResize: true tells CloudAIParser not to re-encode,
                     // eliminating the old double-lossy-JPEG-pass.
+                    // A long receipt goes as 2 or 3 pages, each read at full detail.
+                    let pages = ReceiptStrips.pages(for: image)
                     guard let optimizedData = CloudAIParser.prepareImageForGemini(image) else { return nil }
                     return await SmartExpenseParser.parseReceiptImage(
                         optimizedData,
                         categories: categoryEntries,
                         contextBlock: fmContext,
-                        skipResize: true
+                        skipResize: true,
+                        pages: pages
                     )
                 }
 
@@ -843,9 +853,25 @@ final class ShareSession: ObservableObject {
         }
 
         context.insert(expense)
-        expense.items = LineItem.sequence(items.map { line in
-            (line.quantity > 1 ? "\(line.name) ×\(line.quantity)" : line.name, line.price > 0 ? line.price : nil)
+        let saved = LineItem.sequence(items.map { line in
+            (line.name, line.price > 0 ? line.price : nil, max(line.quantity, 1))
         })
+        // Sort each item: a choice made here (remembered for next time), else
+        // remembered choices, the reader's own reading, then keywords.
+        let sorter = Self.itemSortContext(bill: resolvedCategory, in: context)
+        for (line, item) in zip(items, saved) {
+            let placement: ItemPlacement
+            if let chosen = itemChoices[ItemTaxonomy.key(line.name)] {
+                let category = chosen.categoryID.flatMap { id in sorter.categories.first { $0.id == id } }
+                placement = sorter.placement(category: category, subcategory: chosen.subcategory)
+                ItemRules.remember(line.name, category: chosen.categoryID, subcategory: chosen.subcategory, in: context)
+            } else {
+                placement = sorter.place(line.name, suggestedCategory: line.category, suggestedSubcategory: line.subcategory)
+            }
+            item.categoryID = placement.categoryID
+            item.subcategory = placement.subcategory
+        }
+        expense.items = saved
 
         do {
             try context.save()
@@ -905,6 +931,37 @@ final class ShareSession: ObservableObject {
     /// App Group entitlement, first-launch edge case), returns a
     /// hardcoded set of common categories with sensible icon keys.
     /// The extension still works, just without the user's custom labels.
+    /// The item sorter for `bill`, from the shared store's categories (not
+    /// private ones: the extension can't unlock) and remembered choices.
+    @MainActor
+    static func itemSortContext(bill: Category?, in context: ModelContext) -> ItemSortContext {
+        let categories = ((try? context.fetch(FetchDescriptor<Category>())) ?? []).filter { !$0.isPrivate }
+        let rules = (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
+        return ItemSortContext(bill: bill, categories: categories, rules: rules)
+    }
+
+    /// Saves the person's own subcategory from the share sheet's items editor.
+    @MainActor
+    func addSubcategory(_ name: String, to categoryID: UUID) {
+        guard let container = SharedStorage.makeSharedContainer() else { return }
+        let context = ModelContext(container)
+        var descriptor = FetchDescriptor<Category>(predicate: #Predicate { $0.id == categoryID })
+        descriptor.fetchLimit = 1
+        guard let category = try? context.fetch(descriptor).first else { return }
+        category.addSubcategory(name)
+        try? context.save()
+    }
+
+    /// The item sorter for the category currently shown, for the items editor.
+    @MainActor
+    func itemSortContext() -> ItemSortContext {
+        guard let container = SharedStorage.makeSharedContainer() else { return .empty }
+        let context = ModelContext(container)
+        let categories = ((try? context.fetch(FetchDescriptor<Category>())) ?? []).filter { !$0.isPrivate && !$0.isArchived }
+        let bill = categoryName.flatMap { name in categories.first { $0.name.lowercased() == name.lowercased() } }
+        return Self.itemSortContext(bill: bill, in: context)
+    }
+
     private static func loadCategoryEntries() async -> [CategoryEntry] {
         // Default fallback set — used when the shared store isn't
         // accessible for any reason. Keys match the most common

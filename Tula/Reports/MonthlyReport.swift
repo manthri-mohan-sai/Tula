@@ -96,6 +96,20 @@ nonisolated struct ReportExpense: Equatable, Sendable {
     var isBill: Bool
     /// Private expense or vault item (`PrivacyScope.isPrivate`).
     var isPrivate: Bool = false
+    /// Where the amount counts, by item category (`CategoryShare`); empty
+    /// means all of it under `categoryID`.
+    var shares: [ReportShare] = []
+
+    /// `shares`, or all of the amount under the expense's own category.
+    var categoryShares: [ReportShare] {
+        shares.isEmpty ? [ReportShare(categoryID: categoryID, categoryName: categoryName, amount: amount)] : shares
+    }
+}
+
+nonisolated struct ReportShare: Equatable, Sendable {
+    var categoryID: UUID?
+    var categoryName: String?
+    var amount: Double
 }
 
 nonisolated struct ReportBudget: Equatable, Sendable {
@@ -200,9 +214,10 @@ enum MonthlyReportBuilder {
 
         let currentAll = expenses.filter { $0.date >= interval.start && $0.date < interval.end }
         let previousAll = expenses.filter { $0.date >= previousInterval.start && $0.date < previousInterval.end }
-        // Investments / savings are set aside, not spent (CONTRACT.md v1.4).
-        let current = currentAll.filter { kind($0) != .setAside }
-        let previous = previousAll.filter { kind($0) != .setAside }
+        // Investments count as spend: money out of pocket this month. They're
+        // still called out as invested.
+        let current = currentAll
+        let previous = previousAll
         let setAsideExpenses = currentAll.filter { kind($0) == .setAside }
 
         let total = current.reduce(0) { $0 + paise($1.amount) }
@@ -219,8 +234,19 @@ enum MonthlyReportBuilder {
             for expense in list { result[key(expense), default: 0] += paise(expense.amount) }
             return result
         }
-        let currentByCategory = sums(current, key: categoryName)
-        let previousByCategory = sums(previous, key: categoryName)
+        /// Category totals count each bill's items where they were sorted.
+        func shareSums(_ list: [ReportExpense]) -> [String: Int] {
+            var result: [String: Int] = [:]
+            for expense in list {
+                for share in expense.categoryShares {
+                    let name = clean(share.categoryName ?? "", max: MonthlyReport.maxNameLength)
+                    result[name.isEmpty ? "Uncategorised" : name, default: 0] += paise(share.amount)
+                }
+            }
+            return result
+        }
+        let currentByCategory = shareSums(current)
+        let previousByCategory = shareSums(previous)
         let topCategories = currentByCategory
             .sorted { lhs, rhs in lhs.value != rhs.value ? lhs.value > rhs.value : lhs.key < rhs.key }
             .prefix(MonthlyReport.maxTopCategories)
@@ -238,9 +264,11 @@ enum MonthlyReportBuilder {
         var over: [ReportInsightsInput.OverBudget] = []
         var within = 0
         for budget in budgets {
-            let spent = currentAll
-                .filter { budget.categoryID == nil ? kind($0) != .setAside : $0.categoryID == budget.categoryID }
-                .reduce(0) { $0 + paise($1.amount) }
+            let spent = budget.categoryID == nil
+                ? total
+                : current.reduce(0) { sum, expense in
+                    sum + expense.categoryShares.filter { $0.categoryID == budget.categoryID }.reduce(0) { $0 + paise($1.amount) }
+                }
             let limit = paise(budget.amount)
             if spent > limit {
                 over.append(ReportInsightsInput.OverBudget(
@@ -408,15 +436,21 @@ extension MonthlyReportBuilder {
         let expenses = (try? context.fetch(descriptor)) ?? []
         let scope = PrivacyScope.make(in: context)
 
+        let categoryNames = Dictionary(((try? context.fetch(FetchDescriptor<Category>())) ?? []).map { ($0.id, $0.name) },
+                                       uniquingKeysWith: { first, _ in first })
         let snapshots = expenses.map { expense in
-            ReportExpense(
+            let shares = CategoryShare.split(expense)
+            return ReportExpense(
                 amount: expense.amount,
                 date: expense.date,
                 merchant: expense.merchant,
                 categoryID: expense.category?.id,
                 categoryName: expense.category?.name,
                 isBill: expense.recurringRule?.isBill ?? false,
-                isPrivate: scope.isPrivate(expense)
+                isPrivate: scope.isPrivate(expense),
+                shares: shares.count > 1 || shares.first?.categoryID != expense.category?.id
+                    ? shares.map { ReportShare(categoryID: $0.categoryID, categoryName: $0.categoryID.flatMap { categoryNames[$0] }, amount: $0.amount) }
+                    : []
             )
         }
 

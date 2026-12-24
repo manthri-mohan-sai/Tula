@@ -56,6 +56,7 @@ enum SyncRecordCodec {
         case "balanceAdjustment": return try one(BalanceAdjustment.self, uuid, context).flatMap(BalanceAdjustmentDTO.from).map { try encoder.encode($0) }
         case "recurringRule": return try one(RecurringRule.self, uuid, context).map { try encoder.encode(RecurringRuleDTO.from($0)) }
         case "merchantRule": return try one(MerchantRule.self, uuid, context).map { try encoder.encode(MerchantRuleDTO.from($0)) }
+        case "itemRule": return try one(ItemRule.self, uuid, context).map { try encoder.encode(ItemRuleDTO.from($0)) }
         case "budget": return try one(Budget.self, uuid, context).map { try encoder.encode(BudgetDTO.from($0)) }
         case "debt": return try one(Debt.self, uuid, context).map { try encoder.encode(DebtDTO.from($0)) }
         default: return nil
@@ -64,7 +65,10 @@ enum SyncRecordCodec {
 
     // MARK: Apply
 
-    static func apply(type: String, json: Data, in context: ModelContext) throws {
+    /// Stores a synced record. True when what's stored differs from what
+    /// arrived (combined subcategory lists), so it must be sent back.
+    @discardableResult
+    static func apply(type: String, json: Data, in context: ModelContext) throws -> Bool {
         switch type {
         case "account":
             let d = try decoder.decode(AccountDTO.self, from: json)
@@ -92,6 +96,16 @@ enum SyncRecordCodec {
             m.sortOrder = d.sortOrder
             m.createdAt = d.createdAt
             m.isPrivate = d.isPrivate ?? false
+            // Subcategory lists combine rather than overwrite: a name either phone
+            // added stays unless either removed it. When both added different
+            // ones, the person reviews them; this phone sends the combined lists back.
+            let incoming = Subcategories.Lists(custom: d.customSubcategories ?? [], removed: d.removedSubcategories ?? [])
+            let local = Subcategories.Lists(custom: m.customSubcategories, removed: m.removedSubcategories)
+            let (merged, conflict) = Subcategories.merge(local: local, incoming: incoming)
+            m.customSubcategories = merged.custom
+            m.removedSubcategories = merged.removed
+            if !conflict.isEmpty { SubcategoryReview.flag(m.id, names: conflict) }
+            return merged != incoming
         case "expense":
             let d = try decoder.decode(ExpenseDTO.self, from: json)
             let m = try one(Expense.self, d.id, context) ?? insert(Expense(amount: d.amount), id: d.id, context)
@@ -113,9 +127,11 @@ enum SyncRecordCodec {
             ReceiptSyncCenter.shared.applyRemote(id: d.id, ref: d.receipt, expense: m)
             for item in m.items { context.delete(item) }
             for itemDTO in d.lineItems ?? [] {
-                let item = LineItem(name: itemDTO.name, price: itemDTO.price)
+                let item = LineItem(name: itemDTO.name, price: itemDTO.price, quantity: itemDTO.quantity ?? 1)
                 item.id = itemDTO.id
                 item.createdAt = itemDTO.createdAt
+                item.categoryID = itemDTO.categoryID
+                item.subcategory = itemDTO.subcategory
                 item.expense = m
                 context.insert(item)
             }
@@ -133,7 +149,7 @@ enum SyncRecordCodec {
             m.recurringRule = try d.recurringRuleID.flatMap { try one(RecurringRule.self, $0, context) }
         case "balanceAdjustment":
             let d = try decoder.decode(BalanceAdjustmentDTO.self, from: json)
-            guard let account = try one(Account.self, d.accountID, context) else { return }
+            guard let account = try one(Account.self, d.accountID, context) else { return false }
             let m = try one(BalanceAdjustment.self, d.id, context)
                 ?? insert(BalanceAdjustment(delta: d.delta, resultingBalance: d.resultingBalance, account: account), id: d.id, context)
             m.delta = d.delta
@@ -190,6 +206,15 @@ enum SyncRecordCodec {
             m.category = try d.categoryID.flatMap { try one(Category.self, $0, context) }
             m.account = try d.accountID.flatMap { try one(Account.self, $0, context) }
             m.isPrivate = d.isPrivate ?? false
+        case "itemRule":
+            let d = try decoder.decode(ItemRuleDTO.self, from: json)
+            let m = try one(ItemRule.self, d.id, context)
+                ?? insert(ItemRule(pattern: d.pattern, categoryID: nil, subcategory: nil), id: d.id, context)
+            m.pattern = d.pattern
+            m.categoryID = d.categoryID
+            m.subcategory = d.subcategory
+            m.createdAt = d.createdAt
+            m.updatedAt = d.updatedAt
         case "budget":
             let d = try decoder.decode(BudgetDTO.self, from: json)
             let m = try one(Budget.self, d.id, context) ?? insert(Budget(amount: d.amount), id: d.id, context)
@@ -225,6 +250,7 @@ enum SyncRecordCodec {
         default:
             break
         }
+        return false
     }
 
     static func delete(type: String, id: String, in context: ModelContext) throws {
@@ -247,6 +273,7 @@ enum SyncRecordCodec {
         case "transfer": try one(Transfer.self, uuid, context)
         case "balanceAdjustment": try one(BalanceAdjustment.self, uuid, context)
         case "merchantRule": try one(MerchantRule.self, uuid, context)
+        case "itemRule": try one(ItemRule.self, uuid, context)
         case "budget": try one(Budget.self, uuid, context)
         case "debt": try one(Debt.self, uuid, context)
         default: nil
@@ -271,6 +298,7 @@ enum SyncRecordCodec {
         case let m as BalanceAdjustment: m.id = id
         case let m as RecurringRule: m.id = id
         case let m as MerchantRule: m.id = id
+        case let m as ItemRule: m.id = id
         case let m as Budget: m.id = id
         case let m as Debt: m.id = id
         default: break
@@ -287,6 +315,7 @@ enum SyncRecordCodec {
         case is BalanceAdjustment.Type: descriptor = FetchDescriptor<BalanceAdjustment>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is RecurringRule.Type: descriptor = FetchDescriptor<RecurringRule>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is MerchantRule.Type: descriptor = FetchDescriptor<MerchantRule>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
+        case is ItemRule.Type: descriptor = FetchDescriptor<ItemRule>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is Budget.Type: descriptor = FetchDescriptor<Budget>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         case is Debt.Type: descriptor = FetchDescriptor<Debt>(predicate: #Predicate { $0.id == id }) as! FetchDescriptor<T>
         default: return nil
