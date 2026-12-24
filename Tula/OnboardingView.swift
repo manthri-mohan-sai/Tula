@@ -29,7 +29,7 @@ struct OnboardingView: View {
     @State private var forward = true
     @State private var budget: Double = 0
     @State private var firstExpense: String?
-    @State private var lockOn = true
+    @State private var lockOn = false
     @State private var nudgesOn = true
     @State private var finishing = false
     @State private var isReplay = false

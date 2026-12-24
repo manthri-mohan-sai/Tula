@@ -45,6 +45,16 @@ struct MoneyStep: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
             }
+            if !accounts.isEmpty {
+                SettingsCard {
+                    ForEach(Array(accounts.enumerated()), id: \.element.persistentModelID) { index, account in
+                        if index > 0 { CardDivider() }
+                        addedRow(account)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .transition(.opacity)
+            }
             HStack {
                 Spacer()
                 currencyPill
@@ -52,6 +62,7 @@ struct MoneyStep: View {
             }
             .padding(.top, 10)
         }
+        .animation(OBMotion.pop, value: accounts.count)
         .onChange(of: currencyCode) { _, code in
             for account in accounts { account.currencyCode = code }
             context.safeSave()
@@ -95,6 +106,42 @@ struct MoneyStep: View {
         .accessibilityLabel(option.name)
         .accessibilityValue(on ? "Added" : "Not added")
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func addedRow(_ account: Account) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: account.iconKey)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(Color(hex: account.colorHex), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text(account.name)
+                .font(OB.sans(15, .semibold))
+                .foregroundStyle(OB.ink)
+                .lineLimit(1)
+            if let last4 = account.last4Digits, !last4.isEmpty {
+                Text("•• \(last4)")
+                    .font(OB.sans(13, relativeTo: .footnote))
+                    .foregroundStyle(OB.muted)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 8)
+            if account.expenses.isEmpty {
+                Button { remove(account) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(OB.muted)
+                        .frame(width: 28, height: 28)
+                        .background(OB.ground, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(account.name)")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .contain)
     }
 
     private var scanRow: some View {
@@ -153,6 +200,14 @@ struct MoneyStep: View {
             Haptics.success()
         }
         context.safeSave()
+    }
+
+    private func remove(_ account: Account) {
+        // Only accounts with nothing in them yet can go again here.
+        guard account.expenses.isEmpty else { return }
+        context.delete(account)
+        context.safeSave()
+        Haptics.selection()
     }
 
     /// A scanned card becomes its own account, named after the bank.
@@ -286,7 +341,7 @@ struct FirstSpendStep: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                SerifAmount(amount: draft.amount, code: draft.account?.currencyCode ?? "INR", size: 32)
+                AmountText(amount: draft.amount, code: draft.account?.currencyCode ?? "INR", size: 32)
             }
             .foregroundStyle(OB.ink)
             Rectangle().fill(OB.hairline.opacity(0.6)).frame(height: 1)
@@ -328,22 +383,22 @@ struct FirstSpendStep: View {
     }
 }
 
-/// An amount with the digits in the display serif. Instrument Serif has no
-/// currency glyphs, so the symbol stays in Inter.
-struct SerifAmount: View {
+/// An amount in the app's amount style: bold digits, the symbol smaller
+/// and in the text face beside it.
+struct AmountText: View {
     let amount: Double
     let code: String
     var size: CGFloat
-    var symbolSize: CGFloat?
     var symbolColor: Color?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             Text(Currency.symbol(for: code))
-                .font(OB.sans(symbolSize ?? size * 0.62, .regular))
+                .font(OB.sans(size * 0.62, .regular))
                 .foregroundStyle(symbolColor ?? .primary)
             Text(amount, format: .number.precision(.fractionLength(0...2)))
-                .font(.tulaDisplay(size: size, relativeTo: .title))
+                .font(.tulaSystem(size: size, weight: .bold, design: .rounded))
+                .monospacedDigit()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Currency.format(amount, code: code))
@@ -387,7 +442,8 @@ struct BudgetStep: View {
                         .font(OB.sans(30))
                         .foregroundStyle(OB.muted)
                     TextField("0", value: $draft, format: .number)
-                        .font(.tulaDisplay(size: 68, relativeTo: .largeTitle))
+                        .font(.tulaSystem(size: 68, weight: .bold, design: .rounded))
+                        .monospacedDigit()
                         .keyboardType(.numberPad)
                         .focused($editing)
                         .fixedSize()
@@ -543,6 +599,27 @@ struct AlertsStep: View {
 struct KeepItYoursStep: View {
     @Binding var lockOn: Bool
     let onContinue: () -> Void
+    @State private var authenticating = false
+    @State private var lockNotice: String?
+
+    /// The lock turns on only once the person has unlocked with Face ID or
+    /// their passcode, so it can't be switched on by a device that can't open it.
+    private var lockToggle: Binding<Bool> {
+        Binding(get: { lockOn }, set: { on in
+            guard on else { lockOn = false; return }
+            guard !authenticating else { return }
+            authenticating = true
+            Task {
+                let outcome = await AppLockManager.authenticateDetailed(reason: "Turn on the lock for Tula")
+                authenticating = false
+                switch outcome {
+                case .success: lockNotice = nil; lockOn = true
+                case .unavailable(let message): lockNotice = message
+                case .cancelled, .failed: break
+                }
+            }
+        })
+    }
 
     var body: some View {
         StepScaffold(title: "Keep it *yours.*",
@@ -562,8 +639,9 @@ struct KeepItYoursStep: View {
 
             SettingsCard {
                 OnboardingToggleRow(title: "Lock with Face ID",
-                                    detail: "Falls back to your iPhone passcode",
-                                    isOn: $lockOn)
+                                    detail: lockNotice ?? "Falls back to your iPhone passcode",
+                                    isOn: lockToggle)
+                    .disabled(authenticating)
                 CardDivider()
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
