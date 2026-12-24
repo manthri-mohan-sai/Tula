@@ -469,13 +469,6 @@ struct RenewalsView: View {
     var body: some View {
         let found = suggestions
         List {
-            Section {
-                Text("\(active.count) active\(soon.isEmpty ? "" : " · \(soon.count) ending soon")")
-                    .font(.tula(.subheadline, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
-            }
             if renewals.isEmpty && found.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing to renew yet", systemImage: "shield")
@@ -484,24 +477,30 @@ struct RenewalsView: View {
                 }
             }
             if !found.isEmpty {
-                Section("Looks like a renewal") {
+                Section {
                     ForEach(found) { o in suggestionRow(o) }
+                } header: {
+                    sectionHeader("Looks like a renewal")
                 }
             }
             if !active.isEmpty {
-                Section("Active") {
+                Section {
                     ForEach(active) { r in
                         Button { form = .init(existing: r, offer: nil) } label: { RenewalRow(renewal: r, currencyCode: currencyCode) }
                             .buttonStyle(.plain)
                     }
+                } header: {
+                    sectionHeader("Active · \(active.count)", note: soon.isEmpty ? nil : "\(soon.count) ending soon")
                 }
             }
             if !ended.isEmpty {
-                Section("Not renewing") {
+                Section {
                     ForEach(ended) { r in
                         Button { form = .init(existing: r, offer: nil) } label: { RenewalRow(renewal: r, currencyCode: currencyCode) }
                             .buttonStyle(.plain)
                     }
+                } header: {
+                    sectionHeader("Not renewing")
                 }
             }
             if !plus {
@@ -513,6 +512,7 @@ struct RenewalsView: View {
                 }
             }
         }
+        .listSectionSpacing(Spacing.lg)
         .navigationTitle("Renewals")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -530,19 +530,41 @@ struct RenewalsView: View {
         .paywallSheet(isPresented: $showPaywall)
     }
 
+    /// The count of what's ending soon rides on the Active header instead of a line of its own.
+    private func sectionHeader(_ title: String, note: String? = nil) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let note {
+                Text(note).foregroundStyle(.orange)
+            }
+        }
+        .font(.tula(.subheadline, weight: .medium))
+    }
+
     private func suggestionRow(_ o: RenewalOfferCenter.Offer) -> some View {
         let merchant = recent.first { $0.id == o.expenseID }?.merchant ?? o.suggestion.provider
         return HStack(spacing: Spacing.md) {
+            RenewalIconTile(kind: o.suggestion.kind)
             VStack(alignment: .leading, spacing: 2) {
-                Text(merchant).font(.tula(.subheadline, weight: .semibold))
-                Text("\(Currency.format(o.amount, code: currencyCode)) · \(o.date.formatted(.dateTime.day().month(.abbreviated).year()))")
+                Text(merchant)
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .lineLimit(1)
+                Text("\(Currency.format(o.amount.rounded(), code: currencyCode)) · \(o.date.formatted(.dateTime.day().month(.abbreviated)))")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            Spacer()
-            Button("No") { offers.decline(o) }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+            Spacer(minLength: Spacing.sm)
+            Button { offers.decline(o) } label: {
+                Image(systemName: "xmark")
+                    .font(.tula(.footnote, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Not a renewal")
             Button(o.suggestion.extend != nil ? "Renewed" : "Track") {
                 if o.suggestion.extend != nil || canAdd {
                     let existing = o.suggestion.extend.flatMap { e in renewals.first { $0.id == e.id } }
@@ -551,10 +573,26 @@ struct RenewalsView: View {
                     showPaywall = true
                 }
             }
-            .buttonStyle(.borderless)
-            .font(.tula(.subheadline, weight: .bold))
-            .foregroundStyle(Color.tulaBrandFallback)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .font(.tula(.footnote, weight: .semibold))
+            .tint(Color.tulaBrandFallback)
         }
+    }
+}
+
+/// The type's icon on its tint, leading every row on the Renewals screen.
+struct RenewalIconTile: View {
+    let kind: RenewalKind
+
+    var body: some View {
+        Image(systemName: RenewalRules.icon(kind))
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(kind.tint)
+            .frame(width: 36, height: 36)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(kind.tint.opacity(0.16)))
+            .accessibilityHidden(true)
     }
 }
 
@@ -566,22 +604,21 @@ struct RenewalRow: View {
         let days = renewal.daysLeft
         let soon = renewal.isActive && days <= 30
         let urgent = renewal.isActive && days <= 7
-        let meta = [renewal.provider, renewal.amount.map { Currency.format($0, code: currencyCode) }].compactMap { $0 }.joined(separator: " · ")
+        // Amount first: a long provider name is what gets cut off, not the amount.
+        let meta = [renewal.amount.map { Currency.format($0, code: currencyCode) }, renewal.provider].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: Spacing.md) {
-                Image(systemName: RenewalRules.icon(renewal.kindValue))
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(renewal.kindValue.tint)
-                    .frame(width: 36, height: 36)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(renewal.kindValue.tint.opacity(0.16)))
-                    .accessibilityHidden(true)
+                RenewalIconTile(kind: renewal.kindValue)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(renewal.title).font(.tula(.subheadline, weight: .semibold))
+                    Text(renewal.title)
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .lineLimit(1)
                     Text(meta.isEmpty ? renewal.kindLabel : meta)
                         .font(.tula(.caption))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: Spacing.sm)
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(renewal.isActive ? RenewalRules.leftText(days) : "Closed")
                         .font(.tula(.caption, weight: .semibold))
@@ -590,6 +627,7 @@ struct RenewalRow: View {
                         .font(.tula(.caption))
                         .foregroundStyle(.tertiary)
                 }
+                .fixedSize()
             }
             if renewal.isActive, (0...365).contains(days) {
                 // How much of the last year of cover is used.
@@ -597,7 +635,7 @@ struct RenewalRow: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color(.tertiarySystemFill))
-                        Capsule().fill(soon ? Color.orange : Color(.systemGray3)).frame(width: geo.size.width * used)
+                        Capsule().fill(soon ? Color.orange : renewal.kindValue.tint).frame(width: geo.size.width * used)
                     }
                 }
                 .frame(height: 4)
