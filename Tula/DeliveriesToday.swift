@@ -277,7 +277,6 @@ struct DeliveriesToolbarButton: View {
     var body: some View {
         Button {
             Haptics.tap()
-            print("[DELIV-DEBUG] button action, showing was \(showing)")
             showing = true
         } label: {
             DeliveriesGlyph(states: suppliers.filter(\.isTickedDaily).map { $0.state(on: .now) }, size: 30)
@@ -290,10 +289,7 @@ struct DeliveriesToolbarButton: View {
                 showing = false
                 onManage()
             }
-            .onAppear { print("[DELIV-DEBUG] popover appeared") }
-            .onDisappear { print("[DELIV-DEBUG] popover disappeared") }
         }
-        .onChange(of: showing) { old, new in print("[DELIV-DEBUG] showing \(old) -> \(new)") }
     }
 }
 
