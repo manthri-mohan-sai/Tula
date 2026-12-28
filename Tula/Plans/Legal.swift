@@ -19,6 +19,17 @@ enum TulaLegal {
     static var termsURL: URL { url(path: "/terms") }
     static var privacyURL: URL { url(path: "/privacy") }
 
+    /// "Learn more" help pages for features, on the same site.
+    static var recurringHelpURL: URL { url(path: "/help/recurring") }
+    static var renewalsHelpURL: URL { url(path: "/help/renewals") }
+    static var deliveriesHelpURL: URL { url(path: "/help/deliveries") }
+    static var lendBorrowHelpURL: URL { url(path: "/help/lend-borrow") }
+    static var moneyBackHelpURL: URL { url(path: "/help/money-back") }
+    static var bankAlertsHelpURL: URL { url(path: "/help/bank-alerts") }
+    static var vaultHelpURL: URL { url(path: "/help/vault") }
+    static var budgetsHelpURL: URL { url(path: "/help/budgets") }
+    static var catchUpHelpURL: URL { url(path: "/help/catch-up") }
+
     private static func url(path: String) -> URL {
         URL(string: baseURLString + path) ?? URL(fileURLWithPath: "/")
     }

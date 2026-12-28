@@ -26,6 +26,7 @@ struct AccountSettingsView: View {
     @State private var isWorking = false
     @State private var workingLabel = ""
     @State private var errorMessage: String?
+    @State private var errorTitle = "Couldn’t sign in"
     @State private var infoMessage: String?
     @State private var copied = false
     @State private var showingNameEditor = false
@@ -75,7 +76,7 @@ struct AccountSettingsView: View {
         .sheet(item: $exportedFile) { file in
             ShareSheet(items: file.urls)
         }
-        .alert("Something went wrong", isPresented: Binding(
+        .alert(errorTitle, isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {
@@ -256,6 +257,7 @@ struct AccountSettingsView: View {
                                                            fullName: result.fullName)
                 }
             } catch {
+                errorTitle = "Couldn’t sign in"
                 errorMessage = error.localizedDescription
             }
         }
@@ -285,6 +287,7 @@ struct AccountSettingsView: View {
                     }
                 }
             } catch {
+                errorTitle = "Couldn’t sign in"
                 errorMessage = error.localizedDescription
             }
         }
@@ -411,6 +414,7 @@ struct AccountSettingsView: View {
         switch result {
         case .failure(let error):
             if (error as? ASAuthorizationError)?.code != .canceled {
+                errorTitle = "Couldn’t sign in"
                 errorMessage = error.localizedDescription
             }
         case .success(let authorization):
@@ -418,6 +422,7 @@ struct AccountSettingsView: View {
                   let tokenData = credential.identityToken,
                   let idToken = String(data: tokenData, encoding: .utf8),
                   let nonce = currentNonce else {
+                errorTitle = "Couldn’t sign in"
                 errorMessage = "Apple didn't return a sign-in token. Try again."
                 return
             }
@@ -508,8 +513,18 @@ struct AccountSettingsView: View {
                 try await work()
             } catch {
                 Haptics.error()
+                errorTitle = Self.failureTitle(for: label)
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private static func failureTitle(for label: String) -> String {
+        switch label {
+        case "Signing out…": "Couldn’t sign out"
+        case "Preparing your export…": "Couldn’t export your data"
+        case "Deleting…": "Couldn’t delete your account"
+        default: "Couldn’t sign in"
         }
     }
 

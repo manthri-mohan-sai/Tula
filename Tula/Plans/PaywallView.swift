@@ -20,6 +20,7 @@ struct PlansPaywallView: View {
     @State private var isPurchasing = false
     @State private var isRestoring = false
     @State private var errorMessage: String?
+    @State private var errorTitle = "Purchase didn’t go through"
     @State private var infoMessage: String?
     @State private var showingRedeem = false
     @State private var showingComparison = false
@@ -83,7 +84,7 @@ struct PlansPaywallView: View {
                 }
             }
             .task { await purchases.loadOfferings() }
-            .alert("Something went wrong", isPresented: Binding(
+            .alert(errorTitle, isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
             )) {
@@ -446,6 +447,7 @@ struct PlansPaywallView: View {
                 }
             } catch {
                 Haptics.error()
+                errorTitle = "Purchase didn’t go through"
                 errorMessage = error.localizedDescription
             }
         }
@@ -460,6 +462,7 @@ struct PlansPaywallView: View {
                 await AppServices.shared.refreshEntitlements(force: true)
                 infoMessage = found ? "Purchases restored." : "No active subscription found for this Apple Account."
             } catch {
+                errorTitle = "Couldn’t restore purchases"
                 errorMessage = error.localizedDescription
             }
         }
