@@ -94,7 +94,7 @@ struct ReceiptCloudSection: View {
         }
         .task { await receipts.loadUsage() }
         .confirmationDialog("Which receipts?", isPresented: $choosingYear, titleVisibility: .visible) {
-            Button("All Receipts") { save(year: nil) }
+            Button("All receipts") { save(year: nil) }
             ForEach(years, id: \.self) { y in Button(String(y)) { save(year: y) } }
             Button("Cancel", role: .cancel) {}
         }
@@ -112,20 +112,20 @@ struct ReceiptCloudSection: View {
         .onChange(of: job.lastError) { _, error in if let error { message = error } }
         .alert(deleteTitle, isPresented: $askDelete, presenting: result) { r in
             if let removalDate {
-                Button("Delete Now", role: .destructive) { confirmDeleteNow = true }
-                Button("Keep Until \(removalDate.formatted(date: .abbreviated, time: .omitted))", role: .cancel) { self.result = nil }
+                Button("Delete now", role: .destructive) { confirmDeleteNow = true }
+                Button("Keep until \(removalDate.formatted(date: .abbreviated, time: .omitted))", role: .cancel) { self.result = nil }
             } else if (receipts.usage?.fraction ?? 0) >= Self.warnAt {
-                Button("Delete from Cloud", role: .destructive) { deleteCloudCopies(r) }
-                Button("Keep in Cloud", role: .cancel) { self.result = nil }
+                Button("Delete from cloud", role: .destructive) { deleteCloudCopies(r) }
+                Button("Keep in cloud", role: .cancel) { self.result = nil }
             } else {
-                Button("Keep in Cloud", role: .cancel) { self.result = nil }
-                Button("Delete from Cloud", role: .destructive) { deleteCloudCopies(r) }
+                Button("Keep in cloud", role: .cancel) { self.result = nil }
+                Button("Delete from cloud", role: .destructive) { deleteCloudCopies(r) }
             }
         } message: { r in
             Text(deleteMessage(r))
         }
         .alert("Delete cloud copies now?", isPresented: $confirmDeleteNow, presenting: result) { r in
-            Button("Delete Now", role: .destructive) { deleteCloudCopies(r) }
+            Button("Delete now", role: .destructive) { deleteCloudCopies(r) }
             Button("Cancel", role: .cancel) { self.result = nil }
         } message: { r in
             Text("\(r.cloudIDs.count) receipts leave the cloud now instead of on \(removalDate?.formatted(date: .abbreviated, time: .omitted) ?? "the removal date"). Your other devices keep receipts they've already opened.")

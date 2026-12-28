@@ -57,7 +57,7 @@ struct CloudBackupIntroView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 Button(action: onContinue) {
-                    Text("Choose a Passphrase")
+                    Text("Choose a passphrase")
                         .font(.tula(.headline))
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
@@ -65,7 +65,7 @@ struct CloudBackupIntroView: View {
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
                 .tint(Color.tulaBrandFallback)
-                Button("Not Now", action: onCancel)
+                Button("Not now", action: onCancel)
                     .font(.tula(.subheadline))
             }
             .padding(.horizontal, 28)

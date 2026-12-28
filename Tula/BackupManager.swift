@@ -38,6 +38,9 @@ struct BackupBundle: Codable {
     var renewals: [RenewalDTO]? = nil
     /// Files kept with renewals. Optional so older backups still decode; Android ignores it.
     var renewalAttachments: [RenewalAttachmentDTO]? = nil
+    /// Records sync hadn't sent when this was made: lowercase id → edit time
+    /// (epoch ms). Read when a restore is followed by joining sync.
+    var editTimes: [String: Int64]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -381,7 +384,7 @@ struct BudgetDTO: Codable {
 
 // MARK: - Backup Manager
 
-enum BackupError: LocalizedError {
+nonisolated enum BackupError: LocalizedError, Equatable {
     case noData
     case encryptionFailed
     case decryptionFailed
@@ -452,7 +455,7 @@ enum BackupManager {
     }
 
     /// Writes today's auto-backup now, whether or not one already ran today
-    /// (Backup & Restore › Back up now).
+    /// (Backup & sync › Export & restore › Save a copy now).
     @MainActor
     static func autoBackupNow(context: ModelContext) throws {
         try writeAutoBackup(from: context)
@@ -477,6 +480,29 @@ enum BackupManager {
 
     static var lastAutoBackupDate: Date? {
         UserDefaults.standard.object(forKey: lastAutoBackupKey) as? Date
+    }
+
+    /// A daily copy saved on this phone (Export & restore › On this phone).
+    struct AutoBackupFile: Identifiable, Hashable {
+        let url: URL
+        let date: Date
+        let size: Int64
+        var id: URL { url }
+    }
+
+    /// The daily copies in the backup folder, newest first.
+    static func recentAutoBackups() -> [AutoBackupFile] {
+        guard let dir = try? autoBackupDirectory(),
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: [.creationDateKey, .fileSizeKey], options: .skipsHiddenFiles
+              ) else { return [] }
+        return files
+            .filter { $0.pathExtension == "json" && $0.lastPathComponent.hasPrefix("tula-auto-") }
+            .compactMap { url in
+                let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
+                return AutoBackupFile(url: url, date: values?.creationDate ?? .distantPast, size: Int64(values?.fileSize ?? 0))
+            }
+            .sorted { $0.date > $1.date }
     }
 
     private static func autoBackupDirectory() throws -> URL {
@@ -572,7 +598,8 @@ enum BackupManager {
 
     @MainActor
     static func exportBackup(from context: ModelContext, passphrase: String, includeAttachments: Bool = true) throws -> Data {
-        let bundle = try buildBundle(from: context, includeAttachments: includeAttachments)
+        var bundle = try buildBundle(from: context, includeAttachments: includeAttachments)
+        bundle.editTimes = CloudSyncCenter.shared.unsyncedEditTimes(container: context.container)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let jsonData = try encoder.encode(bundle)
@@ -601,16 +628,23 @@ enum BackupManager {
 
     // MARK: - Import
 
-    /// Restore from an encrypted backup file. The strategy is destructive:
-    /// existing data is wiped and replaced. (Merge restore is interesting
-    /// but error-prone for v1; explicit replace is safer.)
-    @MainActor
     /// Daily auto-backups are plain JSON (no passphrase); exported backups are encrypted.
-    static func isPlainBackup(_ data: Data) -> Bool {
+    nonisolated static func isPlainBackup(_ data: Data) -> Bool {
         data.prefix(64).first { !($0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09) } == UInt8(ascii: "{")
     }
 
-    static func importBackup(_ data: Data, into context: ModelContext, passphrase: String) throws {
+    /// Decrypts off the main actor: deriving the key takes long enough to
+    /// freeze an animation. The result goes to `importBackup` as is.
+    @concurrent
+    nonisolated static func unlock(_ data: Data, passphrase: String) async throws -> Data {
+        isPlainBackup(data) ? data : try decrypt(data, passphrase: passphrase)
+    }
+
+    /// Restore from a backup file. The strategy is destructive: existing data
+    /// is wiped and replaced.
+    @MainActor
+    @discardableResult
+    static func importBackup(_ data: Data, into context: ModelContext, passphrase: String) throws -> RestoredBackup {
         let jsonData = isPlainBackup(data) ? data : try decrypt(data, passphrase: passphrase)
 
         let decoder = JSONDecoder()
@@ -853,6 +887,7 @@ enum BackupManager {
 
         try context.save()
         WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
+        return RestoredBackup(date: bundle.exportedAt, editTimes: bundle.editTimes ?? [:])
     }
 
     // MARK: - Wipe (used by restore)
@@ -904,17 +939,17 @@ enum BackupManager {
     ///   The 9-byte header is GCM associated data, so the iteration count can't be
     ///   lowered without breaking the tag.
     /// - v1 (read only): `[16B salt][12B nonce][ciphertext+tag]`, 100k iterations.
-    private static let magic = Data("TULB".utf8)
-    private static let formatVersion: UInt8 = 2
-    private static let headerSize = 9
-    private static let saltSize = 16
-    private static let nonceSize = 12
-    private static let tagSize = 16
+    nonisolated private static let magic = Data("TULB".utf8)
+    nonisolated private static let formatVersion: UInt8 = 2
+    nonisolated private static let headerSize = 9
+    nonisolated private static let saltSize = 16
+    nonisolated private static let nonceSize = 12
+    nonisolated private static let tagSize = 16
     /// OWASP's 2023 guidance for PBKDF2-HMAC-SHA256.
-    static let iterations: UInt32 = 600_000
-    static let legacyIterations: UInt32 = 100_000
+    nonisolated static let iterations: UInt32 = 600_000
+    nonisolated static let legacyIterations: UInt32 = 100_000
     /// Bounds on a v2 file's stated count, so a crafted file can't stall the phone.
-    private static let maxIterations: UInt32 = 10_000_000
+    nonisolated private static let maxIterations: UInt32 = 10_000_000
 
     private static func randomBytes(_ count: Int) throws -> Data {
         var bytes = Data(count: count)
@@ -941,7 +976,7 @@ enum BackupManager {
         return output
     }
 
-    private static func decrypt(_ data: Data, passphrase: String) throws -> Data {
+    nonisolated private static func decrypt(_ data: Data, passphrase: String) throws -> Data {
         let bytes = Data(data)   // zero-based indices
         if bytes.count > headerSize, bytes.prefix(magic.count) == magic, bytes[magic.count] == formatVersion {
             guard bytes.count > headerSize + saltSize + nonceSize + tagSize else { throw BackupError.malformedBackup }
@@ -961,7 +996,7 @@ enum BackupManager {
     }
 
     /// `combined` is nonce + ciphertext + tag.
-    private static func open(_ combined: Data, key: SymmetricKey, authenticating header: Data?) throws -> Data {
+    nonisolated private static func open(_ combined: Data, key: SymmetricKey, authenticating header: Data?) throws -> Data {
         let box: AES.GCM.SealedBox
         do {
             box = try AES.GCM.SealedBox(combined: combined)
@@ -976,7 +1011,7 @@ enum BackupManager {
         }
     }
 
-    private static func deriveKey(from passphrase: String, salt: Data, iterations: UInt32) throws -> SymmetricKey {
+    nonisolated private static func deriveKey(from passphrase: String, salt: Data, iterations: UInt32) throws -> SymmetricKey {
         let passwordData = Data(passphrase.utf8)
         var derivedKeyData = Data(count: 32)
 

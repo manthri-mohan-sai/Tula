@@ -180,12 +180,14 @@ final class CloudBackupCenter {
     }
 
     /// Replaces all local data. `passphrase` falls back to the one saved here.
-    func restore(_ file: CloudBackupFile, passphrase typed: String?, into context: ModelContext) async throws {
+    @discardableResult
+    func restore(_ file: CloudBackupFile, passphrase typed: String?, into context: ModelContext) async throws -> RestoredBackup {
         let uid = try signedInUID()
         let data = try await download(uid: uid, name: file.name)
         let key = typed.flatMap { $0.isEmpty ? nil : $0 } ?? passphrase
         guard let key else { throw BackupError.wrongPassphrase }
-        try BackupManager.importBackup(data, into: context, passphrase: key)
+        let json = try await BackupManager.unlock(data, passphrase: key)
+        return try BackupManager.importBackup(json, into: context, passphrase: key)
     }
 
     func delete(_ file: CloudBackupFile) async throws {
