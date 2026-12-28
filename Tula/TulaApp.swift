@@ -162,6 +162,8 @@ struct TulaApp: App {
                         // notifications once the background context saves.
                         let container = sharedContainer
                         Task.detached {
+                            // Before anything reads by id: copies left by the old race crash those lookups.
+                            DuplicateRecords.removeSharedIDs(in: container)
                             let bgContext = ModelContext(container)
                             SeedData.installMissingDefaultMerchantRules(into: bgContext)
                             RecurringEngine.generateMissing(in: bgContext)
@@ -383,7 +385,8 @@ nonisolated func buildUpcomingRecurrings(in context: ModelContext) -> [WidgetSna
         // Zero-amount rules are hidden from the widget too — a "₹0 ·
         // overdue" row is noise, not a reminder.
         guard rule.amount > 0 else { return nil }
-        guard let due = RecurringEngine.nextDueDate(for: rule) else { return nil }
+        // A bill stays listed until it's paid; other items move on once their time has passed.
+        guard let due = rule.isBill ? RecurringEngine.pendingDate(for: rule) : RecurringEngine.nextDueDate(for: rule) else { return nil }
         return WidgetSnapshot.UpcomingRecurring(
             id: rule.id,
             name: rule.name,
@@ -550,7 +553,11 @@ struct RootTabView: View {
         .sheet(item: $renewalOffers.pending) { offer in
             RenewalFormView(existing: renewalToExtend(offer), offer: offer)
         }
-        .task { RenewalNotifications.rescheduleAll(context: modelContext) }
+        .task {
+            RenewalNotifications.rescheduleAll(context: modelContext)
+            RenewalAttachments.pruneOrphans(context: modelContext)
+            await DeliveryCheckIns.rescheduleAll(context: modelContext)
+        }
         .overlay { AppNoticeOverlay() }
         .task(id: planSheetTrigger) {
             try? await Task.sleep(for: .seconds(1.2))
@@ -660,6 +667,10 @@ struct RootTabView: View {
         case "scan":
             Haptics.impact()
             addExpenseMode = .scan
+        case "stats":
+            selectedTab = .stats
+        case "budgets":
+            selectedTab = .budgets
         default: break
         }
     }

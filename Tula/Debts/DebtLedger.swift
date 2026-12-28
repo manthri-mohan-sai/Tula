@@ -68,6 +68,7 @@ enum DebtLedger {
             context.insert(debt)
         }
         if let matchKey { remember(matchKey, on: debt) }
+        rememberRealName(of: debt)
         let entry = insertEntry(amount: amount, kind: .principal, date: date,
                                 account: account, note: note, rawInput: rawInput,
                                 on: debt, in: context)
@@ -152,6 +153,7 @@ enum DebtLedger {
             if !debt.matchKeys.contains(debt.person) { debt.matchKeys.append(debt.person) }
             debt.person = name
             debt.personKey = newKey
+            rememberRealName(of: debt)
         }
         context.safeSave()
     }
@@ -253,6 +255,11 @@ enum DebtLedger {
         context.insert(entry)
         entry.debt = debt
         return entry
+    }
+
+    /// Bank alerts carry "Ravi Kumar", never the nickname in "Ravi Kumar (Chintu)".
+    private static func rememberRealName(of debt: Debt) {
+        if let realName = PersonName(debt.person).realName { remember(realName, on: debt) }
     }
 
     private static func remember(_ matchKey: String, on debt: Debt) {

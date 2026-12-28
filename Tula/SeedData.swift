@@ -166,26 +166,27 @@ enum SeedData {
 
     // MARK: Categories
 
-    /// The default list, in display order. Icon keys must exist in Android's
+    /// The default list, in display order: alphabetical with Other last (new installs only;
+    /// existing users keep their own order). Icon keys must exist in Android's
     /// IconCatalog too (SF Symbol names are stored as-is and synced).
     nonisolated static let defaultCategories: [(name: String, icon: String, color: String)] = [
-        ("Food",              "fork.knife",                  "#FF6B6B"),
-        ("Groceries",         "cart.fill",                   "#51CF66"),
-        ("Transport",         "car.fill",                    "#339AF0"),
-        ("Fuel",              "fuelpump.fill",               "#FD7E14"),
-        ("Shopping",          "bag.fill",                    "#F783AC"),
-        ("Entertainment",     "popcorn.fill",                "#9775FA"),
-        ("Subscriptions",     "arrow.clockwise.circle.fill", "#845EF7"),
         ("Bills & Utilities", "bolt.fill",                   "#FFD43B"),
-        ("Rent",              "house.fill",                  "#A18072"),
+        ("Education",         "book.fill",                   "#20C997"),
+        ("Entertainment",     "popcorn.fill",                "#9775FA"),
+        ("Food",              "fork.knife",                  "#FF6B6B"),
+        ("Fuel",              "fuelpump.fill",               "#FD7E14"),
+        ("Gifts & Donations", "gift.fill",                   "#E64980"),
+        ("Groceries",         "cart.fill",                   "#51CF66"),
         ("Health",            "cross.case.fill",             "#FF8787"),
         ("Insurance",         "shield.fill",                 "#15AABF"),
-        ("Education",         "book.fill",                   "#20C997"),
-        ("Travel",            "airplane",                    "#22B8CF"),
-        ("Personal Care",     "drop.fill",                   "#CC5DE8"),
-        ("Gifts & Donations", "gift.fill",                   "#E64980"),
         ("Investments",       "chart.line.uptrend.xyaxis",   "#12B886"),
+        ("Personal Care",     "drop.fill",                   "#CC5DE8"),
+        ("Rent",              "house.fill",                  "#A18072"),
         ("Repayment",         "arrow.uturn.left",            "#4DABF7"),
+        ("Shopping",          "bag.fill",                    "#F783AC"),
+        ("Subscriptions",     "arrow.clockwise.circle.fill", "#845EF7"),
+        ("Transport",         "car.fill",                    "#339AF0"),
+        ("Travel",            "airplane",                    "#22B8CF"),
         ("Other",             "ellipsis.circle.fill",        "#868E96"),
     ]
 

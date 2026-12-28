@@ -13,8 +13,8 @@ import SwiftData
 /// **Layout (top → bottom):**
 /// 1. Horizontal carousel of cards (the centered card is the "active" one)
 /// 2. Page indicator dots showing position in the carousel
-/// 3. Account panel — name, actions menu, this month's figures and the
-///    account's most recent transactions. Follows the card the carousel
+/// 3. Account panel — last month, this month's count and the account's
+///    latest transactions this month. Follows the card the carousel
 ///    has settled on.
 ///
 /// **Interactions:**
@@ -34,8 +34,8 @@ struct CardsView: View {
     // thread from the spending index; this screen never walks expenses.
     private let index = SpendingIndex.shared
     @State private var accountsCache: (version: Int, inputs: AccountsSnapshot.Inputs, snapshot: AccountsSnapshot)?
-    /// The panel's few recent expenses, fetched by ID.
-    @State private var panelRows: [Expense] = []
+    /// Every account's latest expenses this month, fetched together so the panel never waits for them.
+    @State private var recentRows: [UUID: [Expense]] = [:]
     @PrimaryCurrency private var currencyCode
 
     @Namespace private var cardNamespace
@@ -48,6 +48,7 @@ struct CardsView: View {
     /// action. Drives the edit sheet presentation.
     @State private var editingAccount: Account?
     @State private var updatingBalanceAccount: Account?
+    @State private var paidAccount: Account?
     /// Account the user has chosen to archive. Drives the confirmation
     /// alert — set to non-nil to show the alert, cleared after the
     /// user confirms or cancels.
@@ -67,9 +68,10 @@ struct CardsView: View {
     /// scrolls the carousel; the user swiping updates it from the system.
     @State private var activeCardID: UUID?
 
-    /// The card the carousel last came to rest on. Drives the panel, so
-    /// it doesn't swap accounts while a swipe is still in flight.
+    /// The account the panel shows: the centred card, a moment behind it, so flicking past ten
+    /// cards doesn't build ten panels.
     @State private var panelCardID: UUID?
+    @State private var cardsAreMoving = false
 
     /// The color of the currently active card, used for the gradient
     /// backdrop. Tracked separately so the gradient animates smoothly
@@ -128,9 +130,18 @@ struct CardsView: View {
 
     private func settlePanel(on id: UUID?) {
         guard let id, id != panelCardID else { return }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
             panelCardID = id
         }
+    }
+
+    /// Follows the centred card without waiting for the scroll to stop.
+    private func followActiveCard() async {
+        guard let id = activeCardID, id != panelCardID else { return }
+        try? await Task.sleep(for: .milliseconds(60))
+        // Cancelled when another card has taken the centre since.
+        guard !Task.isCancelled else { return }
+        settlePanel(on: id)
     }
 
     // MARK: - Snapshot
@@ -191,65 +202,32 @@ struct CardsView: View {
     }
 
     private var balances: [UUID: Double] {
-        Dictionary(uniqueKeysWithValues: displayAccounts.map { ($0.id, balance(for: $0)) })
+        Dictionary(displayAccounts.map { ($0.id, balance(for: $0)) }, uniquingKeysWith: { first, _ in first })
     }
 
-    private struct PanelKey: Equatable {
-        var account: UUID?
-        var ids: [UUID]?
-    }
+    /// Nil while a new snapshot computes: the rows on screen stay.
+    private var recentIDs: [UUID: [UUID]]? { accountsSnapshot?.recentIDs }
 
-    private var panelKey: PanelKey {
-        let id = panelAccount?.id
-        return PanelKey(account: id, ids: id.flatMap { accountsSnapshot?.recentIDs[$0] ?? (accountsSnapshot == nil ? nil : []) })
-    }
-
-    private func refreshPanelRows(_ ids: [UUID]) {
+    private func loadRecentRows(_ idsByAccount: [UUID: [UUID]]) {
+        let ids = idsByAccount.values.flatMap { $0 }
         guard !ids.isEmpty else {
-            panelRows = []
+            recentRows = [:]
             return
         }
         let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { ids.contains($0.id) })
         let fetched = (try? context.fetch(descriptor)) ?? []
-        let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
-        panelRows = fetched.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        let byID = Dictionary(fetched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        recentRows = idsByAccount.mapValues { $0.compactMap { byID[$0] } }
     }
 
     // MARK: - Aggregates
 
-    private var netSummary: Double {
-        var liquid: Double = 0
-        var outstanding: Double = 0
-        for account in displayAccounts {
-            switch account.kind {
-            case .bank, .cash, .wallet: liquid += balance(for: account)
-            case .creditCard:           outstanding += balance(for: account)
-            }
-        }
-        return liquid - outstanding
-    }
-
     /// The panel's rows, once fetched for this account. A row deleted a
     /// moment ago drops out before the next snapshot lands.
     private func recentExpenses(for account: Account, limit: Int = 5) -> [Expense] {
-        Array(panelRows
+        Array((recentRows[account.id] ?? [])
             .filter { !$0.isDeleted && $0.modelContext != nil && $0.account?.id == account.id }
             .prefix(limit))
-    }
-
-    /// This month's money out of an account. The one source for the
-    /// panel's figures, so spend and transfers can't drift apart.
-    private struct MonthActivity {
-        let spent: Double
-        let transfersOut: Double
-
-        init(account: Account, spent: Double, now: Date = .now) {
-            let monthStart = Calendar.current.dateInterval(of: .month, for: now)?.start ?? now
-            self.spent = spent
-            transfersOut = account.outgoingTransfers
-                .filter { $0.date >= monthStart }
-                .reduce(0) { $0 + $1.amount }
-        }
     }
 
     // MARK: - Body
@@ -271,13 +249,20 @@ struct CardsView: View {
             onSettle: { id in
                 settlePanel(on: id)
             },
+            onMoving: { cardsAreMoving = $0 },
             onUpdateBalance: { account in
                 updatingBalanceAccount = account
+            },
+            onPaid: { account in
+                paidAccount = account
             },
             activeID: $activeCardID,
             balances: balances,
             monthSpent: shownAccounts.monthSpent
         )
+        .sheet(item: $paidAccount) { account in
+            CardPaymentSheet(account: account)
+        }
     }
 
     var body: some View {
@@ -291,14 +276,11 @@ struct CardsView: View {
                     carousel
                     .padding(.top, Spacing.sm)
 
-                    pageIndicator
-                        .padding(.top, Spacing.xs)
-                        .padding(.bottom, Spacing.xxl)
+                    CardPageDots(ids: displayAccounts.map(\.id), activeID: $activeCardID, cardsAreMoving: cardsAreMoving)
+                        // The dots carry their own padding, for the touch area.
+                        .padding(.top, Spacing.xs - Spacing.sm)
+                        .padding(.bottom, Spacing.xxl - Spacing.sm)
                         .frame(maxWidth: .infinity)
-
-                    PeopleSummaryRow { showingPeople = true }
-                        .adaptiveContentWidth()
-                        .padding(.bottom, Spacing.xl)
 
                     if let account = panelAccount {
                         activeCardSection(for: account)
@@ -311,9 +293,13 @@ struct CardsView: View {
             .redacted(reason: accountsSnapshot == nil && previousAccounts == nil ? .placeholder : [])
         }
         .task(id: accountsKey) { await refreshAccounts() }
-        .task(id: panelKey) {
-            // Nil while a new snapshot computes: keep the rows on screen.
-            if let ids = panelKey.ids { refreshPanelRows(ids) }
+        .task(id: recentIDs) {
+            if let recentIDs { loadRecentRows(recentIDs) }
+        }
+        .task(id: activeCardID) { await followActiveCard() }
+        .onChange(of: activeCardID) { old, new in
+            // A tick per card passed, as with a picker; not when the page first opens.
+            if old != nil, new != nil { Haptics.selection() }
         }
         .background {
             ZStack {
@@ -340,15 +326,7 @@ struct CardsView: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Haptics.tap()
-                    showingPeople = true
-                } label: {
-                    Image(systemName: "person.2")
-                        .font(.tula(.body, weight: .medium))
-                }
-                .tint(.primary)
-                .accessibilityLabel("Lend and borrow")
+                LendBorrowButton { showingPeople = true }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -453,38 +431,11 @@ struct CardsView: View {
 
     // MARK: - Subtitle
 
+    private static var monthName: String { Date.now.formatted(.dateTime.month(.wide)) }
+
+    /// Short enough to survive the collapsed title; the page dots already show how many accounts there are.
     private var subtitleText: String {
-        let count = displayAccounts.count
-        let accounts = String(inflecting: "^[\(count) account](inflect: true)")
-        return "\(accounts) · Net \(Currency.format(netSummary, code: currencyCode))"
-    }
-
-    // MARK: - Page indicator
-
-    /// iOS-style page-position indicator. Active dot is an elongated capsule
-    /// in the brand color; inactive dots are small neutral circles. Spring
-    /// animation makes the active dot grow/shrink smoothly as the user swipes.
-    private var pageIndicator: some View {
-        HStack(spacing: 6) {
-            ForEach(displayAccounts, id: \.id) { account in
-                let isActive = account.id == activeCardID
-                Capsule()
-                    .fill(isActive
-                          ? Color.tulaBrandFallback
-                          : Color.secondary.opacity(0.28))
-                    .frame(width: isActive ? 22 : 6, height: 6)
-            }
-        }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: activeCardID)
-        .accessibilityElement()
-        .accessibilityLabel("Account \(activePageIndex) of \(displayAccounts.count)")
-        .accessibilityAddTraits(.updatesFrequently)
-    }
-
-    private var activePageIndex: Int {
-        guard let id = activeCardID,
-              let idx = displayAccounts.firstIndex(where: { $0.id == id }) else { return 1 }
-        return idx + 1
+        "\(Currency.whole(shownAccounts.monthTotal, code: currencyCode)) spent in \(Self.monthName)"
     }
 
     // MARK: - Active card section
@@ -495,23 +446,21 @@ struct CardsView: View {
     /// account's full detail screen.
     private let maxInlineTransactions = 4
 
-    /// Per-account panel below the carousel: header, this month's
-    /// figures, transactions and the "See all" footer in one rounded
+    /// Per-account panel below the carousel: last month and this month's
+    /// count, transactions and the "See all" footer in one rounded
     /// container.
     private func activeCardSection(for account: Account) -> some View {
         let recents = recentExpenses(for: account, limit: maxInlineTransactions)
-        let activity = MonthActivity(account: account, spent: shownAccounts.monthSpent[account.id] ?? 0)
 
         return VStack(spacing: 0) {
-            sectionHeader(for: account)
-            monthStats(for: account, activity: activity)
-            Divider()
-                .padding(.leading, Spacing.lg)
+            monthStats(for: account)
 
             if recents.isEmpty {
                 emptyCardActivity(for: account)
             } else {
                 inlineTransactions(recents)
+            }
+            if lastUsedDate(for: account) != nil {
                 seeAllFooter(for: account)
             }
         }
@@ -523,92 +472,44 @@ struct CardsView: View {
         .transition(.opacity)
     }
 
-    private func sectionHeader(for account: Account) -> some View {
-        HStack(alignment: .center, spacing: Spacing.sm) {
-            Circle()
-                .fill(Color(hex: account.colorHex))
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-            Text(account.name)
-                .font(.tula(.subheadline, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: Spacing.sm)
-            accountActionsMenu(for: account)
-        }
-        .padding(.leading, Spacing.lg)
-        .padding(.trailing, Spacing.xs)
-    }
-
-    /// Visible home for the actions that were otherwise reachable only by
-    /// long-pressing the card.
-    private func accountActionsMenu(for account: Account) -> some View {
-        Menu {
-            Button {
-                editingAccount = account
-            } label: {
-                Label("Edit Account", systemImage: "pencil")
-            }
-            Button {
-                showingTransfer = true
-            } label: {
-                Label("Transfer", systemImage: "arrow.left.arrow.right")
-            }
-            Button(role: .destructive) {
-                accountPendingArchive = account
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.tula(.body, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("Actions for \(account.name)")
-    }
-
-    /// The card shows this month's spend, so the panel gives it context:
-    /// last month, with how this month compares so far, plus the one other
-    /// figure that matters for the kind — available limit on a credit card,
-    /// transfers out elsewhere.
-    private func monthStats(for account: Account, activity: MonthActivity) -> some View {
+    /// Context for the month on the card. The card above already names the account.
+    private func monthStats(for account: Account) -> some View {
+        let spent = shownAccounts.monthSpent[account.id] ?? 0
         let lastToDate = shownAccounts.lastMonthSpentToDate[account.id] ?? 0
-        let change: Double? = lastToDate > 0 ? (activity.spent - lastToDate) / lastToDate : nil
-        return HStack(alignment: .top, spacing: Spacing.md) {
-            statColumn("Last month", amount: shownAccounts.lastMonthSpent[account.id] ?? 0, change: change)
-            if account.kind == .creditCard, let limit = account.creditLimit, limit > 0 {
-                statColumn("Available limit", amount: max(0, limit - balance(for: account)))
-            } else if account.balanceIsSet, activity.transfersOut > 0 {
-                statColumn("Transfers out", amount: activity.transfersOut)
-            } else {
-                // With no balance set, the all-time total is the account's
-                // only standing figure; elsewhere it fills an otherwise empty slot.
-                statColumn("Spent overall", amount: shownAccounts.expenseTotal[account.id] ?? 0)
-            }
+        return HStack(spacing: Spacing.sm) {
+            statTile("Last month", value: Currency.whole(shownAccounts.lastMonthSpent[account.id] ?? 0, code: currencyCode),
+                       change: lastToDate > 0 ? (spent - lastToDate) / lastToDate : nil)
+            statTile("Expenses in \(Self.monthName)", value: "\(shownAccounts.monthCount[account.id] ?? 0)")
         }
-        .padding(.horizontal, Spacing.lg)
-        .padding(.bottom, Spacing.md)
+        .padding([.top, .horizontal], Spacing.md)
+        .padding(.bottom, Spacing.xs)
     }
 
-    private func statColumn(_ title: String, amount: Double, change: Double? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func statTile(_ title: String, value: String, change: Double? = nil) -> some View {
+        VStack(spacing: 2) {
             Text(title)
                 .font(.tula(.caption))
                 .foregroundStyle(.secondary)
             HStack(spacing: Spacing.xs + 2) {
-                Text(Currency.format(amount, code: currencyCode))
+                Text(value)
                     .font(.tula(.body, weight: .semibold))
                     .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .contentTransition(.numericText(value: amount))
-                if let change { changeBadge(change) }
+                    .layoutPriority(1)
+                if let change {
+                    changeBadge(change)
+                        .fixedSize()
+                        // Taller than the figure: keep it from making this tile taller than the other.
+                        .padding(.vertical, -4)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, Spacing.sm)
+        .padding(.vertical, Spacing.sm + 2)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .quaternarySystemFill),
+                    in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
@@ -720,14 +621,15 @@ struct CardsView: View {
     }
 
     private func emptyCardActivity(for account: Account) -> some View {
-        HStack(spacing: Spacing.md) {
+        let isUsed = lastUsedDate(for: account) != nil
+        return HStack(spacing: Spacing.md) {
             Image(systemName: "tray")
                 .font(.tula(.title3))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text("No activity yet")
+                Text(isUsed ? "No activity in \(Self.monthName)" : "No activity yet")
                     .font(.tula(.subheadline, weight: .semibold))
-                Text("Expenses logged to \(account.name) will appear here.")
+                Text(isUsed ? "Earlier transactions are under See all." : "Expenses logged to \(account.name) will appear here.")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
             }

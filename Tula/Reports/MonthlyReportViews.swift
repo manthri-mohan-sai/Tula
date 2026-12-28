@@ -223,7 +223,7 @@ struct MonthlyReportDetailView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
                 Text(money(report.total))
-                    .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
+                    .font(.tulaHeroAmount)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 if let change = report.changePct, Int(abs(change).rounded()) != 0 {
@@ -793,7 +793,7 @@ struct ReportSettingsView: View {
                     Label("Past reports", systemImage: "calendar")
                 }
             } footer: {
-                Text("Monthly reports are free on every plan and always available in the app.")
+                Text("Free on every plan.")
                     .font(.tula(.footnote))
             }
         }

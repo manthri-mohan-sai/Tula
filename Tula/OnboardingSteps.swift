@@ -354,6 +354,7 @@ struct FirstSpendStep: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color(hex: "#E6DED2")))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
+        .keepsKeyboardOnTap()
         .accessibilityElement(children: .combine)
         .accessibilityHint("Edits the text above")
     }
@@ -485,7 +486,7 @@ struct BudgetStep: View {
             if draft > 0 {
                 HStack(spacing: 12) {
                     Image(systemName: "bell").foregroundStyle(OB.accent)
-                    Text("About \(Text("\(Currency.format(perDay, code: currencyCode)) a day").bold()). You'll hear from Tula at 75% and when it's used up.")
+                    Text("About \(Text("\(Currency.format(perDay, code: currencyCode)) a day").bold()). You'll hear from Tula at \(BudgetAttention.percentText) and when it's used up.")
                         .font(OB.sans(14))
                         .foregroundStyle(OB.ink)
                         .fixedSize(horizontal: false, vertical: true)

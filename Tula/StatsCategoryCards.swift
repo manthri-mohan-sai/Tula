@@ -172,7 +172,7 @@ private struct StatsCategoryRow: View {
                     .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
                 Text("\(StatsShare.percent(row.amount, of: total))%")
-                    .font(.tula(.caption2))
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -378,7 +378,7 @@ private struct StatsSubcategoryRow: View {
                     if let change { ChangePill(change: change) }
                 }
                 Text("\(row.category.name) · \(StatsShare.percent(row.amount, of: itemised))% of itemised")
-                    .font(.tula(.caption2))
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -410,7 +410,7 @@ private struct StatsEverythingElseRow: View {
                 Text("Everything else")
                     .font(.tula(.subheadline, weight: .medium))
                 Text("Bills saved without item details, or items not sorted")
-                    .font(.tula(.caption2))
+                    .font(.tula(.footnote))
                     .lineLimit(2)
             }
             .foregroundStyle(.secondary)

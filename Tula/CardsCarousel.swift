@@ -18,7 +18,7 @@ import SwiftUI
 ///   focused one reads as the hero.
 ///
 /// **Gestures:**
-/// - Horizontal swipe → switch focused card (native, no custom code).
+/// - Horizontal swipe → next card, one at a time (native). `CardPageDots` runs through many.
 /// - Tap any card → opens detail.
 /// - No drag-to-reorder, no expanded mode, no thresholds, no state.
 struct CardsCarousel: View {
@@ -33,8 +33,11 @@ struct CardsCarousel: View {
     /// Called with the centred card's ID each time the carousel comes to
     /// rest.
     var onSettle: (UUID?) -> Void = { _ in }
-    /// Opens the update-balance sheet for a card's ↻ or "Set balance".
+    /// Whether the cards are moving.
+    var onMoving: (Bool) -> Void = { _ in }
+    /// Opens the update-balance sheet, from the long-press menu or a credit card's "Add amount due".
     var onUpdateBalance: (Account) -> Void = { _ in }
+    var onPaid: (Account) -> Void = { _ in }
     /// The currently centered card. Updated by the system as the user
     /// swipes; can also be set programmatically to scroll to a card.
     @Binding var activeID: UUID?
@@ -93,7 +96,8 @@ struct CardsCarousel: View {
                         isActive: account.id == (activeID ?? accounts.first?.id),
                         balance: balances[account.id],
                         monthSpent: monthSpent[account.id] ?? 0,
-                        onUpdateBalance: { onUpdateBalance(account) }
+                        onUpdateBalance: { onUpdateBalance(account) },
+                        onPaid: { onPaid(account) }
                     )
                         // ISO width (85.6 × 54 mm) unless the screen is too
                         // narrow; margins below centre it exactly.
@@ -124,6 +128,13 @@ struct CardsCarousel: View {
                                 Label("Edit Account", systemImage: "pencil")
                             }
 
+                            Button {
+                                Haptics.tap()
+                                onUpdateBalance(account)
+                            } label: {
+                                Label("Update Balance", systemImage: "slider.horizontal.3")
+                            }
+
                             Button(role: .destructive) {
                                 Haptics.warning()
                                 onArchive(account)
@@ -136,9 +147,11 @@ struct CardsCarousel: View {
             }
             .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.viewAligned)
+        // One card per swipe, however hard. The page dots are the fast way through.
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
         .scrollPosition(id: $activeID, anchor: .center)
         .onScrollPhaseChange { _, newPhase in
+            onMoving(newPhase != .idle)
             if newPhase == .idle { onSettle(activeID) }
         }
         .contentMargins(.horizontal, edgeInset, for: .scrollContent)
@@ -170,6 +183,95 @@ struct CardsCarousel: View {
 }
 
 
+// MARK: - Page dots
+
+/// Page dots that also move the cards, as on the iOS home screen: slide along them to run through
+/// the accounts, or tap either side to step by one.
+struct CardPageDots: View {
+    let ids: [UUID]
+    @Binding var activeID: UUID?
+    /// While the cards move, the dots show their track: a hint that they can be slid too.
+    var cardsAreMoving = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isSliding = false
+    @State private var showsTrack = false
+    /// Where the slide began. Each step counts from here, not from wherever the cards have got to.
+    @State private var slideStart: Int?
+    @State private var width: CGFloat = 0
+
+    /// Finger travel for one card.
+    private static let step: CGFloat = 14
+
+    private var index: Int { ids.firstIndex { $0 == activeID } ?? 0 }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(ids, id: \.self) { id in
+                let isActive = id == activeID
+                Capsule()
+                    .fill(isActive ? Color.tulaBrandFallback : Color.secondary.opacity(0.28))
+                    .frame(width: isActive ? 22 : 6, height: 6)
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: activeID)
+        .padding(.horizontal, Spacing.md)
+        .padding(.vertical, Spacing.sm)
+        .background(Color(uiColor: .tertiarySystemFill).opacity(isSliding || showsTrack ? 1 : 0), in: Capsule())
+        .scaleEffect(isSliding && !reduceMotion ? 1.12 : 1)
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: isSliding)
+        .animation(.easeInOut(duration: 0.25), value: showsTrack)
+        .task(id: cardsAreMoving) {
+            if cardsAreMoving {
+                showsTrack = ids.count > 1
+            } else if showsTrack {
+                // Stays long enough to reach for.
+                try? await Task.sleep(for: .seconds(1.2))
+                if !Task.isCancelled { showsTrack = false }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .contentShape(Rectangle().inset(by: -14))
+        .gesture(slide)
+        .simultaneousGesture(
+            SpatialTapGesture().onEnded { tap in
+                show(index + (tap.location.x < width / 2 ? -1 : 1))
+            }
+        )
+        .onChange(of: isSliding) { _, sliding in
+            // Also covers a slide the system cancelled, which never reaches `onEnded`.
+            if !sliding { slideStart = nil }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Accounts")
+        .accessibilityValue("\(index + 1) of \(ids.count)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: show(index + 1)
+            case .decrement: show(index - 1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private var slide: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .updating($isSliding) { _, state, _ in state = true }
+            .onChanged { drag in
+                let start = slideStart ?? index
+                slideStart = start
+                show(start + Int((drag.translation.width / Self.step).rounded()))
+            }
+    }
+
+    private func show(_ target: Int) {
+        guard !ids.isEmpty else { return }
+        let id = ids[min(max(target, 0), ids.count - 1)]
+        guard id != activeID else { return }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { activeID = id }
+    }
+}
+
 // MARK: - Real-World Card View
 
 /// Designed to read as a physical payment card, ISO proportions
@@ -196,6 +298,7 @@ struct AccountCardView: View {
     var balance: Double? = nil
     var monthSpent: Double = 0
     var onUpdateBalance: () -> Void = {}
+    var onPaid: () -> Void = {}
     @PrimaryCurrency private var currencyCode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -211,6 +314,7 @@ struct AccountCardView: View {
     private var isCredit: Bool { account.kind == .creditCard }
 
     private var accountTypeLabel: String {
+        if account.isPayLater { return account.type.title }
         switch account.kind {
         case .creditCard: return "Credit"
         case .bank:       return "Bank"
@@ -219,35 +323,23 @@ struct AccountCardView: View {
         }
     }
 
-    /// Every card leads with this month's spend — the number a tracker is
-    /// for — so the big figure means the same thing on each. Where the
-    /// account stands (balance or amount owed) sits small on the bottom row.
-    private var resolvedBalance: Double { balance ?? account.derivedBalance }
-    private var cardAmount: Double { monthSpent }
+    /// Every card leads with this month's spend, so the big figure means the same thing on each.
+    /// What the account holds or owes sits beside it, smaller.
     private var cardLabel: String { "Spent in \(Date.now.formatted(.dateTime.month(.wide)))" }
 
-    /// Where the account stands, shown beside the month's spend at the same
-    /// size; nil until a balance is set.
-    private var standingFigure: (label: String, amount: Double)? {
-        guard account.balanceIsSet else { return nil }
-        // Signed for banks, so a balance that has drifted below zero (income
-        // isn't tracked) shows as negative rather than hiding the sign.
-        switch account.kind {
-        case .creditCard: return (resolvedBalance < 0 ? "Credit" : "Owed", abs(resolvedBalance))
-        case .cash:       return ("On hand", resolvedBalance)
-        case .bank, .wallet: return ("Balance", resolvedBalance)
-        }
-    }
+    private var standing: AccountStanding? { account.standing(balance: balance ?? account.derivedBalance) }
+
+    private var owesMoney: Bool { standing?.kind == .leftToPay && (standing?.amount ?? 0) > 0 }
 
     private var limit: Double? {
         guard isCredit, let limit = account.creditLimit, limit > 0 else { return nil }
         return limit
     }
 
-    /// Used / limit for credit cards, 0…1. Nil without a limit.
+    /// Used / limit for credit cards, 0…1. Nil without a limit, or while what's owed isn't known.
     private var utilization: Double? {
-        guard let limit else { return nil }
-        return min(1, max(0, resolvedBalance / limit))
+        guard let limit, let standing else { return nil }
+        return standing.kind == .leftToPay ? min(1, standing.amount / limit) : 0
     }
 
     private var last4: String? {
@@ -295,18 +387,15 @@ struct AccountCardView: View {
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Double tap to view account details")
-        .accessibilityAction(named: account.balanceIsSet ? "Update balance" : "Set balance") {
-            onUpdateBalance()
+        .accessibilityActions {
+            if owesMoney { Button("I paid", action: onPaid) }
+            Button("Update balance", action: onUpdateBalance)
         }
     }
 
     private var accessibilityValue: String {
-        var parts = ["\(cardLabel): \(Currency.format(cardAmount, code: currencyCode))"]
-        if let standing = standingFigure {
-            parts.append("\(standing.label): \(Currency.format(standing.amount, code: currencyCode))")
-        } else {
-            parts.append("Balance not set")
-        }
+        var parts = ["\(cardLabel): \(Currency.whole(monthSpent, code: currencyCode))"]
+        if let standing { parts.append(standing.sentence(code: currencyCode)) }
         if let limit, let utilization {
             parts.append("\(Int((utilization * 100).rounded())) percent of \(Currency.format(limit, code: currencyCode)) limit used")
         }
@@ -368,17 +457,15 @@ struct AccountCardView: View {
                     .foregroundStyle(.white.opacity(0.85))
             }
             Spacer(minLength: Spacing.sm)
-            Image(systemName: isCredit ? "wave.3.right" : account.iconKey)
+            Image(systemName: account.type == .creditCard ? "wave.3.right" : account.iconKey)
                 .font(.tula(.title3, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.85))
                 .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
         }
     }
 
-    /// The month's spend and, once a balance is set, where the account
-    /// stands, side by side at one size. Two figures don't always fit at
-    /// title size, so the pair steps down together rather than each shrinking
-    /// on its own; with two, paise are dropped to save width.
+    /// The month's spend, with what the account holds or owes at the right edge, smaller. The month
+    /// steps down when the pair doesn't fit; the smaller figure stays put.
     private var amountBlock: some View {
         ViewThatFits(in: .horizontal) {
             figures(.title)
@@ -388,24 +475,27 @@ struct AccountCardView: View {
     }
 
     private func figures(_ style: Font.TextStyle) -> some View {
-        let standing = standingFigure
-        return HStack(alignment: .top, spacing: Spacing.xl) {
-            figure(standing == nil ? cardAmount : cardAmount.rounded(), label: cardLabel, style: style)
+        HStack(alignment: .bottom, spacing: 0) {
+            figure(Currency.whole(monthSpent, code: currencyCode), value: monthSpent, label: cardLabel,
+                   font: .tulaSystem(style, design: .rounded, weight: .bold))
             if let standing {
-                figure(standing.amount.rounded(), label: standing.label, style: style)
+                Spacer(minLength: Spacing.lg)
+                figure(standing.amountText(code: currencyCode), value: standing.amount, label: standing.label,
+                       font: .tulaSystem(.subheadline, design: .rounded, weight: .semibold), alignment: .trailing)
             }
         }
     }
 
-    private func figure(_ amount: Double, label: String, style: Font.TextStyle) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(Currency.format(amount, code: currencyCode))
-                .font(.tulaSystem(style, design: .rounded, weight: .bold))
+    private func figure(_ text: String, value: Double, label: String, font: Font,
+                        alignment: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: alignment, spacing: 1) {
+            Text(text)
+                .font(font)
                 .lineLimit(1)
                 .fixedSize()
                 .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
-                .contentTransition(.numericText(value: amount))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: amount)
+                .contentTransition(.numericText(value: value))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: value)
 
             Text(label)
                 .textCase(.uppercase)
@@ -418,7 +508,15 @@ struct AccountCardView: View {
     }
 
     private var bottomRow: some View {
-        HStack(alignment: .center) {
+        // The limit gives way first when the row is tight (large text, long numbers).
+        ViewThatFits(in: .horizontal) {
+            bottomRow(showsLimit: true)
+            bottomRow(showsLimit: false)
+        }
+    }
+
+    private func bottomRow(showsLimit: Bool) -> some View {
+        HStack(alignment: .center, spacing: Spacing.md) {
             if let last4 {
                 // Masked number as printed on cards: small, tight bullets
                 // set slightly lower and lighter than the digits.
@@ -434,17 +532,8 @@ struct AccountCardView: View {
                 }
                 .shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5)
             }
-            Spacer(minLength: Spacing.sm)
-            standing
-        }
-    }
-
-    /// Where the account stands, plus a small button to correct it — always
-    /// there, since Tula doesn't see income and a balance drifts until updated.
-    private var standing: some View {
-        HStack(spacing: 6) {
-            if account.balanceIsSet {
-                if let utilization {
+            if showsLimit, let utilization {
+                HStack(spacing: 6) {
                     UtilizationRing(fraction: utilization)
                     Text("\(Int((utilization * 100).rounded()))% used")
                         .font(.tula(.caption, weight: .bold))
@@ -452,34 +541,38 @@ struct AccountCardView: View {
                         .foregroundStyle(.white.opacity(0.92))
                         .fixedSize()
                 }
-                Button(action: onUpdateBalance) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.tula(.caption2, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 24, height: 24)
-                        .background(.white.opacity(0.18), in: Circle())
-                        .contentShape(Circle().inset(by: -10))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true) // offered as the card's "Update balance" action
-            } else {
-                Button(action: onUpdateBalance) {
-                    HStack(spacing: 3) {
-                        Text("Set balance")
-                        Image(systemName: "chevron.right")
-                            .font(.tula(.caption2, weight: .bold))
-                    }
-                    .font(.tula(.caption, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.white.opacity(0.18), in: Capsule())
-                    .contentShape(Capsule().inset(by: -8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true) // offered as the card's "Set balance" action
+            }
+            Spacer(minLength: 0)
+            if owesMoney {
+                pill("I Paid", action: onPaid)
+            } else if isCredit, standing == nil {
+                pill("Add amount due", showsChevron: true, action: onUpdateBalance)
             }
         }
+    }
+
+    private func pill(_ title: String, showsChevron: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 3) {
+                Text(title)
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.tula(.caption2, weight: .bold))
+                }
+            }
+            .font(.tula(.caption, weight: .bold))
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.white.opacity(0.18), in: Capsule())
+            .contentShape(Capsule().inset(by: -8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHidden(true) // offered as one of the card's own actions
     }
 }
 // MARK: - Card parts

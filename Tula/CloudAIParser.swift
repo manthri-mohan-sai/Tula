@@ -666,8 +666,8 @@ enum CloudAIParser {
         **In India, "Hotel" on a receipt almost always means restaurant = "Food".** \
         \(categoryList)
 
-        "date": YYYY-MM-DD. Indian dates are DD/MM/YYYY (day first). null if missing.
-        "time": HH:MM (24h). null if missing.
+        "date": YYYY-MM-DD, whatever way it is printed (03/10/26, 03.10.2026, 3-Oct-2026 all mean 2026-10-03). Indian dates are DD/MM/YYYY (day first). null if missing.
+        "time": the bill or print time as HH:MM (24h): 8:38 PM → 20:38. null if missing.
         "payment_mode": Cash/Card/UPI/etc. null if not visible.
         "card_last4": last 4 digits of the card number if visible (e.g. "9068" from ************9068 or ****9068 or XXXX-5678). Also check CARD NO / A/C NO fields. ONLY the 4 digits. null if not visible.
         """
@@ -825,9 +825,10 @@ enum CloudAIParser {
           not the app. If NO clear business name appears, INFER a GENERIC \
           PLACE TYPE from the items: "Restaurant", "Pharmacy", "Grocery Store", etc.
 
-        - **date**: transaction date in YYYY-MM-DD format. null if not present.
+        - **date**: transaction date in YYYY-MM-DD format, whatever way it is printed \
+          (03/10/26, 03.10.2026, 3-Oct-2026 → 2026-10-03; Indian dates are day first). null if not present.
 
-        - **time**: transaction time in HH:MM (24-hour) format. null if not present.
+        - **time**: transaction time in HH:MM (24-hour) format (8:38 PM → 20:38). null if not present.
 
         - **items**: EVERY individual purchased item as {"name", "price", \
           "quantity"}. Read each line item — do NOT skip any, do NOT merge. \
@@ -1403,7 +1404,7 @@ enum CloudAIParser {
     private static let imageUserMessage = """
     Read this receipt image carefully. Extract ALL fields: the grand total \
     (amount), the ACTUAL merchant/restaurant name (NOT the delivery app), \
-    every individual line item with its price, the category, and the date. \
+    every individual line item with its price, the category, and the date and time. \
     Do not skip any items or leave any field empty.
     """
 

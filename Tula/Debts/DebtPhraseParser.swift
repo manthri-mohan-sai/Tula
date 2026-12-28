@@ -134,13 +134,17 @@ extension DebtLedger {
                        in context: ModelContext) throws -> String {
         let code = account?.currencyCode
             ?? UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
+        let ledgers = (try? context.fetch(FetchDescriptor<Debt>())) ?? []
         switch phrase.kind {
         case .principal:
-            try addPrincipal(person: phrase.person, direction: phrase.direction,
+            let person = try storedName(phrase.person, among: ledgers.map(\.person)) ?? phrase.person
+            try addPrincipal(person: person, direction: phrase.direction,
                              amount: phrase.amount, account: account,
                              rawInput: rawInput, in: context)
         case .repayment:
-            guard let debt = ledger(for: phrase.person, direction: phrase.direction, in: context)
+            let open = ledgers.filter { $0.direction == phrase.direction && !$0.isSettled }
+            let person = try storedName(phrase.person, among: open.map(\.person)) ?? phrase.person
+            guard let debt = ledger(for: person, direction: phrase.direction, in: context)
                 ?? bestOpenMatch(for: phrase.person, direction: phrase.direction, in: context),
                   !debt.isSettled
             else { throw PhraseError.noOpenLedger(phrase.person, phrase.direction) }
@@ -152,11 +156,24 @@ extension DebtLedger {
         return "\(phrase.summary) · \(Currency.format(phrase.amount, code: code))"
     }
 
+    /// Nil when nobody by that name is known. Two Kirans can't be guessed between, so that throws.
+    private static func storedName(_ spoken: String, among names: [String]) throws -> String? {
+        switch PersonName.match(spoken, among: names) {
+        case .one(let name): return name
+        case .none: return nil
+        case .several(let names): throw PhraseError.severalPeople(spoken, names)
+        }
+    }
+
     enum PhraseError: LocalizedError {
         case noOpenLedger(String, DebtDirection)
+        case severalPeople(String, [String])
 
         var errorDescription: String? {
             switch self {
+            case .severalPeople(let person, let names):
+                let people = names.map { PersonName($0).shown }
+                return "You know more than one \(person): \(people.joined(separator: ", ")). Say the nickname, or pick them in Lend & Borrow."
             case .noOpenLedger(let person, .lent): return "\(person) doesn't owe you anything in Tula."
             case .noOpenLedger(let person, .borrowed): return "You don't owe \(person) anything in Tula."
             }

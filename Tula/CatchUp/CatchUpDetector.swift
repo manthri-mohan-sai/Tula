@@ -3,7 +3,7 @@ import Foundation
 /// Derives `CatchUpState` from stored data.
 ///
 /// Pure by design — no `ModelContext`, injected `now` and `calendar`. `HomeView`
-/// already holds `allExpenses` via `@Query`, so this costs no extra fetch, and
+/// passes what `SpendingIndex` holds, so this costs no extra fetch, and
 /// the whole thing is unit-testable without a container.
 enum CatchUpDetector {
 
@@ -11,8 +11,21 @@ enum CatchUpDetector {
     /// unactionable; past this the UI offers "dismiss older" instead of chips.
     static let maxLookbackDays = 7
 
+    /// All that's read of an expense.
+    struct Entry {
+        let date: Date
+        let amount: Double
+
+        init(date: Date, amount: Double) {
+            self.date = date
+            self.amount = amount
+        }
+
+        init(_ expense: Expense) { self.init(date: expense.date, amount: expense.amount) }
+    }
+
     /// - Parameters:
-    ///   - expenses: any order; only `date` and `amount` are read.
+    ///   - expenses: any order.
     ///   - noSpendDays: day keys the user explicitly closed.
     ///   - recurringRules: all rules; filtered internally (see below).
     ///   - overdueDates: per-rule overdue occurrences, normally
@@ -25,7 +38,7 @@ enum CatchUpDetector {
     ///     this forward so those days stop being counted, without fabricating
     ///     no-spend markers for days the user never actually accounted for.
     static func state(
-        expenses: [Expense],
+        entries expenses: [Entry],
         noSpendDays: Set<String>,
         recurringRules: [RecurringRule],
         overdueDates: [UUID: [Date]],
@@ -174,7 +187,7 @@ enum CatchUpDetector {
         windowStart: Date,
         firstDay: Date,
         noSpendDays: Set<String>,
-        expenses: [Expense],
+        expenses: [Entry],
         calendar: Calendar
     ) -> Int {
         guard windowStart > firstDay else { return 0 }

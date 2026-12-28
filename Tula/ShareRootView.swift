@@ -173,6 +173,7 @@ struct ShareRootView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+            .background(KeyboardDismissOnTap(isKept: { _ in false }))
             actionBar
         }
         .toolbar {

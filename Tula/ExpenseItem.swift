@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// A line item as plain values, for display in `ExpenseItemsSheet`. Comes from
 /// `Expense.items`, or, for receipts saved before items had their own field,
@@ -177,6 +178,10 @@ struct ExpenseItemsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @PrimaryCurrency private var currencyCode
     @State private var showingPricePaywall = false
+    @Environment(\.modelContext) private var context
+    /// How many times each item (by ItemTaxonomy key) was bought in the last year, loaded once.
+    @State private var timesBought: [String: Int] = [:]
+    @State private var openItemName: String?
 
     /// Price memory: a priced item opens what you paid for it before (Plus).
     private var pricesUnlocked: Bool { EntitlementsStore.shared.access(.receiptItems).isGranted }
@@ -197,6 +202,13 @@ struct ExpenseItemsSheet: View {
             }
             .background(Color(.systemGroupedBackground))
             .paywallSheet(isPresented: $showingPricePaywall, highlight: .plus)
+            .navigationDestination(item: $openItemName) { PriceItemView(itemName: $0) }
+            .task {
+                guard pricesUnlocked, timesBought.isEmpty else { return }
+                var counts: [String: Int] = [:]
+                for point in PriceMemoryStore.points(in: context) { counts[point.key, default: 0] += 1 }
+                timesBought = counts
+            }
             .navigationTitle("Items")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -299,11 +311,13 @@ struct ExpenseItemsSheet: View {
     private func itemRows(_ items: [ExpenseItem]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if item.price > 0 && pricesUnlocked {
-                    NavigationLink { PriceItemView(itemName: item.name) } label: { itemRow(item, chevron: true) }
+                // Only items bought more than once have a price history worth opening. A Button rather
+                // than a NavigationLink, which drew a second chevron of its own.
+                if item.price > 0 && pricesUnlocked && (timesBought[ItemTaxonomy.key(item.name)] ?? 0) > 1 {
+                    Button { openItemName = item.name } label: { itemRow(item, chevron: true) }
                         .buttonStyle(.plain)
                         .accessibilityHint("Shows what you paid for it before")
-                } else if item.price > 0 {
+                } else if item.price > 0 && !pricesUnlocked {
                     Button { showingPricePaywall = true } label: { itemRow(item, chevron: false) }
                         .buttonStyle(.plain)
                 } else {

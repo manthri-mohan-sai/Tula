@@ -116,7 +116,7 @@ enum InsightEngine {
         // MARK: Today insights
 
         let todayStart = calendar.startOfDay(for: now)
-        let todayExpenses = expenses.filter { $0.date >= todayStart }
+        let todayExpenses = expenses.filter { calendar.isDate($0.date, inSameDayAs: now) }
         let todayTotal = todayExpenses.reduce(0) { $0 + $1.spendAmount }
 
         if todayExpenses.isEmpty {

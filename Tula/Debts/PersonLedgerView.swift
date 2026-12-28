@@ -4,6 +4,8 @@ import SwiftData
 /// One person: what each side owes, the history, and the actions.
 struct PersonLedgerView: View {
     let personKey: String
+    /// Which ledger to open on when there are two; otherwise whichever is open.
+    var side: DebtDirection? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -11,13 +13,18 @@ struct PersonLedgerView: View {
 
     @Query private var ledgers: [Debt]
 
+    @State private var pickedSide: DebtDirection?
     @State private var form: DebtFormView.Mode?
+    @State private var repaying: Debt?
+    @State private var choosingMerge = false
+    @State private var pickedForMerge: String?
+    @State private var mergeTarget: String?
     @State private var writingOff: Debt?
     @State private var deletingLedger: Debt?
     @State private var deletingEntry: DebtEntry?
     @State private var remindingFor: ReminderTarget?
     @State private var renaming = false
-    @State private var newName = ""
+    @State private var pickedName: String?
     @State private var errorMessage: String?
     @State private var showingPaywall = false
 
@@ -30,41 +37,105 @@ struct PersonLedgerView: View {
         }
     }
 
-    init(personKey: String) {
+    init(personKey: String, side: DebtDirection? = nil) {
         self.personKey = personKey
+        self.side = side
         _ledgers = Query(filter: #Predicate<Debt> { $0.personKey == personKey },
                          sort: \Debt.createdAt)
-    }
-
-    /// Lent first: "they owe you" reads before "you owe them".
-    private var ordered: [Debt] {
-        ledgers.sorted { a, b in a.direction == .lent && b.direction == .borrowed }
     }
 
     private var name: String {
         ledgers.max(by: { $0.lastActivity < $1.lastActivity })?.person ?? ""
     }
 
+    private var person: PersonName { PersonName(name) }
+
+    private func ledger(_ direction: DebtDirection) -> Debt? {
+        ledgers.first { $0.direction == direction }
+    }
+
+    /// The ledger on screen.
+    private var current: Debt? {
+        if let picked = pickedSide ?? side, let debt = ledger(picked) { return debt }
+        return ledgers.first { !$0.isSettled } ?? ledgers.first
+    }
+
     var body: some View {
-        List {
-            Section {
-                header
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+        withDialogs
+            .alert("Couldn't save", isPresented: Binding(
+                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
             }
-            ForEach(ordered, id: \.id) { debt in
-                ledgerSection(debt)
+    }
+
+    // `body` is in steps: as one chain it's too much for the type checker.
+
+    private var page: some View {
+        ScrollView {
+            if let debt = current {
+                VStack(spacing: 0) {
+                    header(debt)
+                    actions(debt)
+                        .padding(.top, Spacing.xl)
+                    history(debt)
+                        .padding(.top, Spacing.xxl)
+                }
+                .padding(.bottom, Spacing.xxxl)
+                .adaptiveContentWidth()
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color.tulaBackground)
-        .navigationTitle(name)
+        .background { TopTint(color: PersonAvatar.tint(for: name)) }
+        .navigationTitle(person.shown)
+        .tulaNavigationSubtitle(person.realName ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .overlay {
             if ledgers.isEmpty {
                 ContentUnavailableView("Nothing here", systemImage: "person.crop.circle.badge.questionmark")
+            }
+        }
+    }
+
+    private var withSheets: some View {
+        page
+        .sheet(item: $repaying) { debt in
+            DebtRepaymentSheet(debt: debt)
+        }
+        .sheet(isPresented: $choosingMerge, onDismiss: {
+            // The alert can't open until the sheet has gone.
+            mergeTarget = pickedForMerge
+            pickedForMerge = nil
+        }) {
+            NavigationStack {
+                ChoosePersonView(title: "Same Person As", excludedKey: personKey, allowsNew: false) { picked in
+                    pickedForMerge = picked
+                    choosingMerge = false
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { choosingMerge = false }
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $renaming, onDismiss: {
+            // A new name is a new key, which closes this page; let the sheet go first.
+            if let picked = pickedName { rename(to: picked) }
+            pickedName = nil
+        }) {
+            NavigationStack {
+                PersonNameForm(title: "Edit Name", action: "Save", editing: name) { picked in
+                    pickedName = picked
+                    renaming = false
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { renaming = false }
+                    }
+                }
             }
         }
         .sheet(item: $form) { mode in
@@ -74,6 +145,18 @@ struct PersonLedgerView: View {
             DebtReminderSheet(debt: target.debt)
         }
         .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
+    }
+
+    private var withDialogs: some View {
+        withSheets
+        .alert("Combine into one person?", isPresented: Binding(
+            get: { mergeTarget != nil }, set: { if !$0 { mergeTarget = nil } }
+        ), presenting: mergeTarget) { target in
+            Button("Combine") { rename(to: target) }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text("Everything with \(person.shown) moves to \(PersonName(target).shown). This can't be undone.")
+        }
         .confirmationDialog(
             writingOff.map { $0.direction == .lent ? "Forgive the rest?" : "Mark the rest as waived?" } ?? "",
             isPresented: Binding(get: { writingOff != nil }, set: { if !$0 { writingOff = nil } }),
@@ -87,8 +170,8 @@ struct PersonLedgerView: View {
             }
         } message: { debt in
             Text(debt.direction == .lent
-                 ? "\(debt.person) won't owe you anything. No account balance changes."
-                 : "You won't owe \(debt.person) anything. No account balance changes.")
+                 ? "\(person.shown) won't owe you anything. No account balance changes."
+                 : "You won't owe \(person.shown) anything. No account balance changes.")
         }
         .confirmationDialog(
             "Delete this entry?",
@@ -116,134 +199,159 @@ struct PersonLedgerView: View {
                 Haptics.warning()
             }
         } message: { debt in
-            Text("Every \(debt.direction == .lent ? "lending" : "borrowing") entry with \(debt.person) is removed, and account balances are recalculated without them.")
-        }
-        .alert("Rename", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Save") { rename() }
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert("Couldn't save", isPresented: Binding(
-            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
+            Text("Every \(debt.direction == .lent ? "lending" : "borrowing") entry with \(person.shown) is removed, and account balances are recalculated without them.")
         }
     }
 
     // MARK: - Header
 
-    private var header: some View {
-        let owedToYou = ledgers.filter { $0.direction == .lent }.reduce(0) { $0 + $1.outstanding }
-        let youOwe = ledgers.filter { $0.direction == .borrowed }.reduce(0) { $0 + $1.outstanding }
-        let net = owedToYou - youOwe
-        return VStack(spacing: Spacing.sm) {
-            PersonAvatar(name: name, size: 64)
-            Group {
-                if abs(net) < DebtMath.epsilon {
-                    Text("All settled")
-                } else if net > 0 {
-                    Text("Owes you \(Currency.format(net, code: currencyCode))")
-                } else {
-                    Text("You owe \(Currency.format(-net, code: currencyCode))")
-                }
-            }
-            .font(.tula(.title3, weight: .semibold))
-            .foregroundStyle(abs(net) < DebtMath.epsilon ? Color.secondary : (net > 0 ? .green : .orange))
-            if owedToYou >= DebtMath.epsilon && youOwe >= DebtMath.epsilon {
-                Text("They owe \(Currency.format(owedToYou, code: currencyCode)) · You owe \(Currency.format(youOwe, code: currencyCode))")
-                    .font(.tula(.caption))
+    private func header(_ debt: Debt) -> some View {
+        let isLent = debt.direction == .lent
+        let open = debt.openEntries
+        let given = open.filter { $0.kind == .principal }.reduce(0) { $0 + $1.amount }
+        let returned = open.filter { $0.kind != .principal }.reduce(0) { $0 + $1.amount }
+        return VStack(spacing: 0) {
+            PersonAvatar(name: name, size: 56)
+                .padding(.top, Spacing.md)
+            if ledgers.count > 1, let lent = ledger(.lent), let borrowed = ledger(.borrowed) {
+                FigureTabs(
+                    items: [
+                        .init(id: DebtDirection.lent, title: "They Owe You",
+                              value: Currency.format(lent.outstanding, code: currencyCode)),
+                        .init(id: DebtDirection.borrowed, title: "You Owe",
+                              value: Currency.format(borrowed.outstanding, code: currencyCode)),
+                    ],
+                    selection: Binding(get: { debt.direction }, set: { pickedSide = $0 })
+                )
+                .padding(.top, Spacing.lg)
+            } else {
+                Text(Currency.format(debt.outstanding, code: currencyCode))
+                    .font(.tulaHeroAmount)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.top, Spacing.md)
+                Text(debt.isSettled ? "All settled" : (isLent ? "\(person.short) owes you" : "You owe \(person.short)"))
+                    .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
+            }
+            if !debt.isSettled {
+                HStack(spacing: Spacing.md) {
+                    figure(isLent ? "You lent" : "You borrowed", given)
+                    figure(isLent ? "Got back" : "You paid", returned)
+                }
+                .padding(Spacing.lg)
+                .background(Color.tulaCardSurface,
+                            in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                .padding(.top, Spacing.lg)
+            }
+            if let remindAt = debt.remindAt, !debt.isSettled {
+                Label("Reminder on \(remindAt.formatted(.dateTime.day().month(.abbreviated).hour().minute()))",
+                      systemImage: "bell.fill")
+                    .font(.tula(.footnote))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, Spacing.md)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, Spacing.md)
     }
 
-    // MARK: - Ledger
+    private func figure(_ title: String, _ amount: Double) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.tula(.caption))
+                .foregroundStyle(.secondary)
+            Text(Currency.format(amount, code: currencyCode))
+                .font(.tula(.body, weight: .semibold))
+                .monospacedDigit()
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
 
-    private func ledgerSection(_ debt: Debt) -> some View {
-        let entries = debt.entries.sorted { $0.date != $1.date ? $0.date > $1.date : $0.createdAt > $1.createdAt }
-        let lent = debt.direction == .lent
-        return Section {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(debt.isSettled ? "Settled" : (lent ? "Still owes you" : "You still owe"))
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                    Text(Currency.format(debt.outstanding, code: currencyCode))
-                        .font(.tula(.title2, weight: .bold))
-                }
-                Spacer()
-                if let remindAt = debt.remindAt, !debt.isSettled {
-                    Label(remindAt.formatted(.dateTime.day().month(.abbreviated)), systemImage: "bell.fill")
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                }
-            }
+    // MARK: - Actions
 
-            HStack(spacing: Spacing.sm) {
-                if !debt.isSettled {
-                    Button {
-                        form = .repayment(debt)
-                    } label: {
-                        Label(lent ? "Got paid back" : "Paid back", systemImage: "checkmark")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                Button {
-                    openPrincipal(.more(debt))
-                } label: {
-                    Label(lent ? "Lend more" : "Borrow more",
-                          systemImage: DebtLedger.canAddPrincipal ? "plus" : "lock.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
+    private func actions(_ debt: Debt) -> some View {
+        let isLent = debt.direction == .lent
+        let color = PersonAvatar.tint(for: name)
+        return HStack(alignment: .top, spacing: Spacing.sm) {
+            if !debt.isSettled {
+                action(isLent ? "Got Back" : "I Paid", "checkmark", color) { repaying = debt }
             }
-            .font(.tula(.subheadline, weight: .medium))
-
-            ForEach(entries, id: \.id) { entry in
-                DebtEntryRow(entry: entry)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            deletingEntry = entry
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                    }
+            action(isLent ? "Lend More" : "Borrow More", DebtLedger.canAddPrincipal ? "plus" : "lock.fill", color) {
+                openPrincipal(.more(debt))
             }
-        } header: {
-            HStack {
-                Text(lent ? "Lent to \(debt.person)" : "Borrowed from \(debt.person)")
-                Spacer()
-                Menu {
-                    if !debt.isSettled {
-                        Button {
-                            remindingFor = ReminderTarget(debt: debt)
-                        } label: {
-                            Label(debt.remindAt == nil ? "Remind me…" : "Change reminder…", systemImage: "bell")
-                        }
-                        Button {
-                            writingOff = debt
-                        } label: {
-                            Label(lent ? "Forgive the rest…" : "Mark rest as waived…",
-                                  systemImage: "hand.raised")
-                        }
-                    }
-                    Button(role: .destructive) {
-                        deletingLedger = debt
-                    } label: {
-                        Label("Delete history…", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.tula(.body))
+            if !debt.isSettled {
+                action(debt.remindAt == nil ? "Remind Me" : "Reminder", "bell", color) {
+                    remindingFor = ReminderTarget(debt: debt)
                 }
-                .accessibilityLabel("More for this ledger")
+                if isLent {
+                    // Opens the share sheet; the user picks the app and sends it.
+                    ShareLink(item: reminderText(debt)) {
+                        CircleActionLabel(title: "Message", icon: "message", color: color)
+                    }
+                    .buttonStyle(PressableScaleStyle(scale: 0.92))
+                }
             }
         }
+    }
+
+    private func action(_ title: String, _ icon: String, _ color: Color, perform: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            perform()
+        } label: {
+            CircleActionLabel(title: title, icon: icon, color: color)
+        }
+        .buttonStyle(PressableScaleStyle(scale: 0.92))
+    }
+
+    private func reminderText(_ debt: Debt) -> String {
+        let amount = Currency.plainFormat(debt.outstanding, code: currencyCode)
+        let day = debt.openSince.formatted(.dateTime.day().month(.abbreviated))
+        return "Hi \(person.firstName), a small reminder about the \(amount) from \(day). Please send it when you can."
+    }
+
+    // MARK: - History
+
+    private func history(_ debt: Debt) -> some View {
+        let rows = runningHistory(debt)
+        return VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text("History")
+                .font(.tula(.footnote, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.entry.id) { row in
+                    Button {
+                        Haptics.tap()
+                        deletingEntry = row.entry
+                    } label: {
+                        DebtEntryRow(entry: row.entry, leftAfter: row.left)
+                            .padding(.horizontal, Spacing.md)
+                    }
+                    .buttonStyle(PlainRowButtonStyle())
+                    .accessibilityHint("Offers to delete it")
+                    if row.entry.id != rows.last?.entry.id {
+                        Divider().padding(.leading, 64)
+                    }
+                }
+            }
+            .background(Color.tulaCardSurface,
+                        in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Newest first, each with what was still owed after it.
+    private func runningHistory(_ debt: Debt) -> [(entry: DebtEntry, left: Double)] {
+        var left = 0.0
+        var rows: [(entry: DebtEntry, left: Double)] = []
+        for entry in debt.chronological {
+            left += entry.kind == .principal ? entry.amount : -entry.amount
+            rows.append((entry, max(0, left)))
+        }
+        return rows.reversed()
     }
 
     // MARK: - Toolbar
@@ -256,30 +364,55 @@ struct PersonLedgerView: View {
                     Button {
                         openPrincipal(.new(direction: .lent, person: name))
                     } label: {
-                        Label("I lent \(name) money", systemImage: "arrow.up.right")
+                        Label("I lent \(person.shown) money", systemImage: "arrow.up.right")
                     }
                 }
                 if !ledgers.contains(where: { $0.direction == .borrowed }) {
                     Button {
                         openPrincipal(.new(direction: .borrowed, person: name))
                     } label: {
-                        Label("I borrowed from \(name)", systemImage: "arrow.down.left")
+                        Label("I borrowed from \(person.shown)", systemImage: "arrow.down.left")
                     }
                 }
                 Button {
-                    newName = name
                     renaming = true
                 } label: {
-                    Label("Rename", systemImage: "pencil")
+                    Label("Name & Nickname", systemImage: "pencil")
+                }
+                Button {
+                    choosingMerge = true
+                } label: {
+                    Label("Same Person Twice…", systemImage: "person.2")
+                }
+                if let debt = current {
+                    Divider()
+                    if !debt.isSettled {
+                        Button {
+                            writingOff = debt
+                        } label: {
+                            Label(debt.direction == .lent ? "Forgive the Rest…" : "Mark Rest as Waived…",
+                                  systemImage: "hand.raised")
+                        }
+                    }
+                    Button(role: .destructive) {
+                        deletingLedger = debt
+                    } label: {
+                        Label("Delete History…", systemImage: "trash")
+                    }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
+                    .font(.tula(.body, weight: .medium))
             }
+            .tint(.primary)
+            .accessibilityLabel("More")
             .disabled(ledgers.isEmpty)
         }
     }
 
-    private func rename() {
+    /// Renaming onto a known person joins the two histories.
+    private func rename(to newName: String) {
+        guard newName != name else { return }
         do {
             try DebtLedger.rename(personKey: personKey, to: newName, in: context)
             // The ledgers now live under a new key; this screen's query no

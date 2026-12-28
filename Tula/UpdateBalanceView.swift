@@ -16,45 +16,25 @@ struct UpdateBalanceView: View {
 
     init(account: Account) {
         self.account = account
-        _targetValue = State(initialValue: max(0, account.derivedBalance))
+        _targetValue = State(initialValue: account.standing?.amount ?? 0)
     }
+
+    private var isCredit: Bool { account.kind == .creditCard }
 
     private var prompt: String {
-        account.kind == .creditCard
-            ? "What do you currently owe on this card?"
-            : "What's the real balance now?"
-    }
-
-    private var difference: Double { targetValue - account.derivedBalance }
-
-    /// Human-readable, sign-aware description of a balance value. For credit
-    /// cards a positive value means "owed" and a negative value means the
-    /// card is "in credit" (overpaid) — surfacing this is what stops the
-    /// sheet from looking like a bare, confusing number.
-    private func balanceDescription(_ value: Double) -> String {
-        let magnitude = Currency.format(abs(value), code: currencyCode)
-        if account.kind == .creditCard {
-            if value > 0.01 { return "\(magnitude) owed" }
-            if value < -0.01 { return "\(magnitude) in credit" }
-            return "nothing owed"
-        }
-        return Currency.format(value, code: currencyCode)
+        isCredit ? "How much is left to pay on this card?" : "How much is in it now?"
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
-                    VStack(spacing: Spacing.xs) {
-                        Text("Tula shows")
-                            .font(.tula(.caption)).foregroundStyle(.secondary)
-                        Text(Currency.format(account.displayAmount, code: currencyCode))
-                            .font(.tula(.title3, weight: .semibold))
-                        Text(account.displayLabel)
-                            .font(.tula(.caption2))
+                    if let standing = account.standing {
+                        Text(standing.sentence(code: currencyCode))
+                            .font(.tula(.subheadline, weight: .medium))
                             .foregroundStyle(.secondary)
+                            .padding(.top, Spacing.lg)
                     }
-                    .padding(.top, Spacing.lg)
 
                     VStack(spacing: Spacing.sm) {
                         Text(prompt)
@@ -72,27 +52,14 @@ struct UpdateBalanceView: View {
                         .frame(maxWidth: .infinity)
                     }
 
-                    if abs(difference) >= 0.01 {
-                        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-                            Image(systemName: difference > 0 ? "arrow.up.right" : "arrow.down.right")
-                                .font(.tula(.caption2, weight: .bold))
-                                .foregroundStyle(difference > 0 ? .orange : .green)
-                                .accessibilityHidden(true)
-                            Text("This sets it to \(balanceDescription(targetValue)) — \(difference > 0 ? "up" : "down") by \(Currency.format(abs(difference), code: currencyCode)).")
-                                .font(.tula(.caption))
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                    } else {
-                        Text("Already matches — nothing to adjust.")
-                            .font(.tula(.caption))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("This doesn't change your spending.")
+                        .font(.tula(.caption))
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, Spacing.xl)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Update Balance")
+            .navigationTitle(isCredit ? "Left to Pay" : "Update Balance")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -101,7 +68,6 @@ struct UpdateBalanceView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .fontWeight(.semibold)
-                        .disabled(abs(difference) < 0.01)
                 }
             }
             .task {
@@ -116,6 +82,7 @@ struct UpdateBalanceView: View {
             account: account,
             to: targetValue,
             source: .manual,
+            confirming: true,
             in: context
         )
         context.safeSave(); WidgetRefresh.refresh(using: context)

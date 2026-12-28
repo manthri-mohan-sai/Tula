@@ -1,11 +1,33 @@
 import SwiftUI
 import SwiftData
 
+/// The items on a bill that a search found, and what they cost.
+struct ItemMatch: Equatable {
+    /// "Milk ×2, Curd +3"
+    let names: String
+    /// Nil when any of them has no price: part of the cost would read as all of it.
+    let amount: Double?
+
+    init(items: [(name: String, quantity: Int, price: Double?)]) {
+        let shown = items.prefix(2).map { $0.quantity > 1 ? "\($0.name) ×\($0.quantity)" : $0.name }.joined(separator: ", ")
+        names = items.count > 2 ? "\(shown) +\(items.count - 2)" : shown
+        let prices = items.compactMap { item in item.price.flatMap { $0 > 0 ? $0 : nil } }
+        amount = !items.isEmpty && prices.count == items.count ? prices.reduce(0, +) : nil
+    }
+
+    func text(currencyCode: String) -> String {
+        guard let amount else { return names }
+        return "\(names) · \(Currency.format(amount, code: currencyCode))"
+    }
+}
+
 /// Single-line representation of an expense. Used on the home screen's recent
 /// activity, account/category detail screens, etc.
 struct ExpenseRow: View {
     let expense: Expense
     var showTimeOnly: Bool = false
+    /// In search results: the items that matched, shown on their own line.
+    var itemMatch: ItemMatch? = nil
     @PrimaryCurrency private var currencyCode
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Category disc scales with the row's text so it never dwarfs — or is
@@ -214,9 +236,22 @@ struct ExpenseRow: View {
                     }
                     if !subtitleParts.isEmpty {
                         Text(subtitleParts.joined(separator: " · "))
-                            .font(.tula(.caption))
+                            .font(.tula(.footnote))
                             .foregroundStyle(.secondary)
                             .lineLimit(isAccessibilitySize ? 3 : 1)
+                    }
+                    if let itemMatch {
+                        // The amount keeps its room; long names are cut first.
+                        HStack(spacing: 4) {
+                            Text(itemMatch.names).lineLimit(1)
+                            if let amount = itemMatch.amount {
+                                Text("· \(Currency.format(amount, code: currencyCode))")
+                                    .monospacedDigit()
+                                    .fixedSize()
+                            }
+                        }
+                        .font(.tula(.footnote, weight: .semibold))
+                        .foregroundStyle(Color.tulaBrandFallback)
                     }
                 }
             }
@@ -232,17 +267,17 @@ struct ExpenseRow: View {
                     .lineLimit(1)
                 if let tax = expense.tax, tax > 0 {
                     Text("+\(Currency.format(tax, code: currencyCode)) tax")
-                        .font(.tula(.caption2, weight: .medium))
+                        .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
                 }
                 if let discount = expense.discount, discount > 0 {
                     Text("-\(Currency.format(discount, code: currencyCode)) off")
-                        .font(.tula(.caption2, weight: .medium))
+                        .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
                 }
                 ReimbursementTag(expense: expense)
                 Text(relativeDateString(for: expense.date))
-                    .font(.tula(.caption2))
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: isAccessibilitySize ? .infinity : nil, alignment: .leading)
@@ -364,6 +399,7 @@ struct ExpenseRow: View {
     private var accessibilitySummary: String {
         var parts: [String] = [primaryLabel]
         parts.append(Currency.format(expense.amount, code: currencyCode))
+        if let itemMatch { parts.append("Found \(itemMatch.text(currencyCode: currencyCode))") }
         if let tax = expense.tax, tax > 0 {
             parts.append("\(Currency.format(tax, code: currencyCode)) tax")
         }

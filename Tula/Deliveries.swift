@@ -5,7 +5,8 @@
 //  Daily deliveries: milk, newspaper, water cans, house help. Scheduled days
 //  tick themselves; a tap marks a day skipped or extra. What's owed builds up
 //  until the person settles up, which logs one expense, so Stats show what
-//  was actually paid. Android's deliveries follow the same rules.
+//  was actually paid. Paid from a Pay Later account, each day marked as came
+//  is logged there instead (DeliveryBook). Android's deliveries follow the same rules.
 //
 
 import SwiftUI
@@ -34,7 +35,7 @@ extension Supplier {
 
     func quantity(on day: Date) -> Int {
         guard Self.calendar.startOfDay(for: day) >= Self.calendar.startOfDay(for: startDate) else { return 0 }
-        return marks[DayKey.string(from: day)] ?? usualQuantity(on: day)
+        return marks[DayKey.string(from: day)] ?? (isLogged(day) ? 0 : usualQuantity(on: day))
     }
 
     /// The price that applied on a day (a rise counts from its day on).
@@ -57,34 +58,52 @@ extension Supplier {
 
     struct Tally { var due: Double; var delivered: Int; var skipped: Int; var extra: Int }
 
-    /// What's owed from the period's start through `today`.
+    /// What's still to settle up, from the period's start through `today`. Days logged to an
+    /// account are already spending, so they never count here.
     func tally(through today: Date = .now) -> Tally {
         let cal = Self.calendar
-        let end = cal.startOfDay(for: today)
+        let end = min(cal.startOfDay(for: today), lastUnloggedDay ?? .distantFuture)
         var day = periodStart
         var tally = Tally(due: 0, delivered: 0, skipped: 0, extra: 0)
         guard day <= end, !(isPaused && billingKind == .monthly) else { return tally }
         switch billingKind {
         case .perDelivery:
-            while day <= end {
-                let q = quantity(on: day)
-                tally.due += Double(q) * price(on: day)
-                tally.delivered += q > 0 ? 1 : 0
-                if q == 0 && usualQuantity(on: day) > 0 { tally.skipped += 1 }
-                if q > usualQuantity(on: day) && usualQuantity(on: day) > 0 { tally.extra += 1 }
-                guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
-                day = next
-            }
+            return count(from: day, through: end)
         case .monthly:
-            // One month's price for every month the period has reached.
-            var months = Set<String>()
+            // One month's pay for every month the period has reached, less
+            // that month's leaves over the allowance.
+            var leavesByMonth: [String: Int] = [:]
             while day <= end {
                 let parts = cal.dateComponents([.year, .month], from: day)
-                months.insert("\(parts.year ?? 0)-\(parts.month ?? 0)")
+                let month = "\(parts.year ?? 0)-\(parts.month ?? 0)"
+                let isLeave = isScheduled(day) && quantity(on: day) == 0
+                leavesByMonth[month, default: 0] += isLeave ? 1 : 0
+                if isLeave { tally.skipped += 1 } else if isScheduled(day) { tally.delivered += 1 }
                 guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
                 day = next
             }
-            tally.due = Double(months.count) * price
+            tally.due = leavesByMonth.values.reduce(0) { total, leaves in
+                total + Self.monthlyDue(pay: price, leaves: leaves, allowed: allowedLeaves, deduction: leaveDeduction)
+            }
+        }
+        tally.due = (tally.due * 100).rounded() / 100
+        return tally
+    }
+
+    /// Per-delivery days counted one by one, both ends included.
+    func count(from first: Date, through last: Date) -> Tally {
+        let cal = Self.calendar
+        var tally = Tally(due: 0, delivered: 0, skipped: 0, extra: 0)
+        var day = first
+        while day <= last {
+            let q = quantity(on: day)
+            let usual = usualQuantity(on: day)
+            tally.due += Double(q) * price(on: day)
+            tally.delivered += q > 0 ? 1 : 0
+            if state(on: day) == .skipped { tally.skipped += 1 }
+            if q > usual && usual > 0 { tally.extra += 1 }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
         }
         tally.due = (tally.due * 100).rounded() / 100
         return tally
@@ -92,16 +111,12 @@ extension Supplier {
 
     /// Delivered → extra → skipped → delivered on a scheduled day; 0 → 1 → 2 on others.
     func cycle(_ day: Date) {
-        let key = DayKey.string(from: day)
-        let usual = usualQuantity(on: day)
-        let current = quantity(on: day)
-        let next: Int = switch current {
+        let next: Int = switch quantity(on: day) {
         case 0: 1
         case 1: 2
         default: 0
         }
-        marks[key] = next == usual ? nil : next
-        updatedAt = .now
+        setQuantity(next, on: day)
     }
 
     /// Ticked day by day: paid per delivery and not paused.
@@ -109,14 +124,39 @@ extension Supplier {
 
     func setQuantity(_ quantity: Int, on day: Date) {
         let wanted = max(0, quantity)
-        marks[DayKey.string(from: day)] = wanted == usualQuantity(on: day) ? nil : wanted
+        // A logged day keeps even the usual answer: without one, nobody said it came.
+        marks[DayKey.string(from: day)] = wanted == usualQuantity(on: day) && !isLogged(day) ? nil : wanted
+        stampMark(on: day)
         updatedAt = .now
     }
 
+    /// Sets every scheduled day from `from` through `to` (both inclusive, capped
+    /// at today) to `quantity`: 1 clears the marks back to delivered, 0 marks
+    /// them skipped. Unscheduled days are left alone.
+    func markRange(from: Date, to: Date, quantity: Int) {
+        let cal = Self.calendar
+        let end = min(cal.startOfDay(for: to), cal.startOfDay(for: .now))
+        var day = max(cal.startOfDay(for: from), cal.startOfDay(for: startDate))
+        while day <= end {
+            if isScheduled(day) { setQuantity(quantity, on: day) }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+    }
+
+    /// Today's mark keeps the moment it was made ("came 8:04"); a past day
+    /// changed later has no true time, so it keeps none.
+    private func stampMark(on day: Date) {
+        let key = DayKey.string(from: day)
+        markTimes[key] = Self.calendar.isDateInToday(day) ? .now : nil
+    }
+
     func changePrice(to newPrice: Double, from day: Date = .now) {
-        guard abs(newPrice - price) > 0.004 else { return }
+        let key = DayKey.string(from: day)
         if priceChanges.isEmpty { priceChanges[DayKey.string(from: startDate)] = price }
-        priceChanges[DayKey.string(from: day)] = newPrice
+        // A one-day price set ahead of this would otherwise bring the old price back.
+        priceChanges = priceChanges.filter { $0.key < key }
+        priceChanges[key] = newPrice
         price = newPrice
         updatedAt = .now
     }
@@ -146,38 +186,119 @@ extension Supplier {
             }
         }
         settledThrough = through
-        let lastKey = DayKey.string(from: through)
-        marks = marks.filter { $0.key > lastKey }
+        // Paid days keep their marks, so the calendar stays true.
         updatedAt = .now
         context.safeSave()
+    }
+}
+
+// MARK: - Kind, timing and leaves
+
+extension Supplier {
+    var kindValue: SupplierKind { SupplierKind(rawValue: kind) ?? .delivery }
+    var timingValue: SupplierTiming { SupplierTiming(rawValue: timing) ?? .varies }
+    var isService: Bool { kindValue == .service }
+
+    /// Words for a day that came and one that didn't, by kind.
+    var cameWord: String { isService ? "Present" : "Delivered" }
+    var missedWord: String { isService ? "On leave" : "Skipped" }
+
+    /// Minutes from midnight it usually starts: the fixed time or the window's
+    /// start. Nil comes any time, and sorts last.
+    var expectedMinute: Int? {
+        switch timingValue {
+        case .fixed: fixedTime
+        case .window: windowStart
+        case .varies: nil
+        }
+    }
+
+    /// When to ask whether it came: 15 minutes after a fixed time, or the
+    /// window's end. Nil when off, or when it varies.
+    var checkInMinute: Int? {
+        guard checkInEnabled else { return nil }
+        switch timingValue {
+        case .fixed: return fixedTime.map { min($0 + Self.checkInDelayMinutes, Self.lastMinuteOfDay) }
+        case .window: return windowEnd
+        case .varies: return nil
+        }
+    }
+
+    static let checkInDelayMinutes = 15
+    static let lastMinuteOfDay = 24 * 60 - 1
+
+    /// Someone said what happened that day (a tap, or a notification answer).
+    func isMarked(_ day: Date) -> Bool {
+        let key = DayKey.string(from: day)
+        return marks[key] != nil || markTimes[key] != nil
+    }
+
+    func markTime(on day: Date) -> Date? { markTimes[DayKey.string(from: day)] }
+
+    /// What a monthly supplier is owed for a month: pay, less `deduction` for
+    /// each leave over `allowed`, never below zero. No deduction only counts leaves.
+    static func monthlyDue(pay: Double, leaves: Int, allowed: Int?, deduction: Double?) -> Double {
+        guard let deduction, deduction > 0 else { return pay }
+        let over = max(0, leaves - (allowed ?? 0))
+        return max(0, pay - Double(over) * deduction)
+    }
+
+    struct MonthAttendance: Equatable {
+        /// Scheduled days in the whole month (from the start date on).
+        var scheduled: Int
+        /// Scheduled days so far that came.
+        var present: Int
+        /// Scheduled days so far marked as not coming.
+        var leaves: Int
+        var allowed: Int?
+        var pay: Double
+        var due: Double
+
+        var over: Int { max(0, leaves - (allowed ?? 0)) }
+        var cut: Double { max(0, pay - due) }
+    }
+
+    /// One month's present days, leaves and pay, counted through `today`.
+    func attendance(inMonthOf month: Date, today: Date = .now) -> MonthAttendance {
+        let cal = Self.calendar
+        let first = cal.date(from: cal.dateComponents([.year, .month], from: month)) ?? month
+        let count = cal.range(of: .day, in: .month, for: first)?.count ?? 30
+        let end = cal.startOfDay(for: today)
+        var result = MonthAttendance(scheduled: 0, present: 0, leaves: 0, allowed: allowedLeaves, pay: price, due: price)
+        for offset in 0..<count {
+            guard let day = cal.date(byAdding: .day, value: offset, to: first), isScheduled(day) else { continue }
+            result.scheduled += 1
+            guard day <= end else { continue }
+            if quantity(on: day) == 0 { result.leaves += 1 } else { result.present += 1 }
+        }
+        result.due = Self.monthlyDue(pay: price, leaves: result.leaves, allowed: allowedLeaves, deduction: leaveDeduction)
+        return result
     }
 }
 
 // MARK: - Deliveries screen
 
 struct DeliveriesView: View {
+    @Environment(\.modelContext) private var context
+    @Query private var accounts: [Account]
     @Query(sort: \Supplier.createdAt) private var suppliers: [Supplier]
     @Query private var categories: [Category]
     @PrimaryCurrency private var currencyCode
     @State private var adding = false
 
     var body: some View {
-        let owed = suppliers.reduce(0) { $0 + $1.tally().due }
-        let daily = suppliers.filter(\.isTickedDaily)
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.xxl) {
                 if suppliers.isEmpty {
                     emptyState
                 } else {
-                    summary(owed)
-                    if !daily.isEmpty {
-                        VStack(alignment: .leading, spacing: Spacing.md) {
-                            SectionHeader(title: "Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
-                            DeliveryRingsRow(suppliers: daily)
-                        }
+                    ForEach(suppliers.filter(\.hasEarlierDue)) { EarlierDueCard(supplier: $0) }
+                    VStack(alignment: .leading, spacing: Spacing.md) {
+                        SectionHeader(title: "Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
+                        DeliveriesTimelineCard(suppliers: suppliers)
                     }
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        SectionHeader(title: "On the tab")
+                        SectionHeader(title: "This month")
                         ForEach(suppliers) { supplier in
                             NavigationLink {
                                 SupplierDetailView(supplier: supplier)
@@ -187,10 +308,12 @@ struct DeliveriesView: View {
                             .buttonStyle(PressableScaleStyle(scale: 0.98))
                         }
                     }
-                    Text("Not counted as spending until you settle up.")
-                        .font(.tula(.footnote))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
+                    if suppliers.contains(where: { $0.loggedFrom == nil }) {
+                        Text("What you settle up here counts as spending once you do.")
+                            .font(.tula(.footnote))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
                 }
             }
             .adaptiveContentWidth()
@@ -205,27 +328,11 @@ struct DeliveriesView: View {
             }
         }
         .sheet(isPresented: $adding) { SupplierFormView(supplier: nil) }
-    }
-
-    private func summary(_ owed: Double) -> some View {
-        Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("On the tab")
-                    .textCase(.uppercase)
-                    .font(.tula(.caption, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(Color.tulaBrandFallback)
-                HeroAmountText(amount: owed, currencyCode: currencyCode, size: 36)
-                Text("You pay for what came, when you settle up.")
-                    .font(.tula(.subheadline))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
+        .onAppear { DeliveryBook.refresh(in: context) }
     }
 
     private func supplierCard(_ supplier: Supplier) -> some View {
-        let tally = supplier.tally()
+        let tally = supplier.loggedFrom == nil ? supplier.tally() : supplier.loggedThisMonth()
         let category = categories.first { $0.id == supplier.categoryID }
         let tint = supplier.tint(category: category)
         return Card {
@@ -249,10 +356,18 @@ struct DeliveriesView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: Spacing.sm)
-                    Text(Currency.format(tally.due, code: currencyCode))
-                        .font(.tula(.subheadline, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(Currency.format(tally.due, code: currencyCode))
+                            .font(.tula(.subheadline, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                        if tally.due > 0 {
+                            Text(wayToPay(supplier))
+                                .font(.tula(.caption))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Image(systemName: "chevron.right")
                         .font(.tula(.caption, weight: .semibold))
                         .foregroundStyle(.tertiary)
@@ -275,7 +390,7 @@ struct DeliveriesView: View {
                 .frame(width: 64, height: 64)
                 .background(Circle().fill(Color.tulaBrandFallback.opacity(0.16)))
                 .accessibilityHidden(true)
-            Text("Nothing on the tab yet")
+            Text("No deliveries yet")
                 .font(.tula(.headline))
             Text("Add the milk, the newspaper or the house help. Tula ticks each day, you fix the days that differ, and you settle at month end.")
                 .font(.tula(.subheadline))
@@ -296,14 +411,21 @@ struct DeliveriesView: View {
         .padding(.vertical, Spacing.xxxl)
     }
 
+    private func wayToPay(_ s: Supplier) -> String {
+        guard s.loggedFrom != nil else { return "settle up here" }
+        return "pay from \(accounts.first { $0.id == s.accountID }?.name ?? "its account")"
+    }
+
     private func subtitle(_ s: Supplier, _ t: Supplier.Tally) -> String {
         if s.isPaused { return "Paused" }
         var parts = [s.item.isEmpty ? nil : s.item]
         switch s.billingKind {
-        case .monthly: parts.append("monthly")
+        case .monthly:
+            parts.append("monthly")
+            if t.skipped > 0 { parts.append("\(t.skipped) \(s.isService ? (t.skipped == 1 ? "leave" : "leaves") : "missed")") }
         case .perDelivery:
             parts.append("\(t.delivered) \(t.delivered == 1 ? "day" : "days")")
-            if t.skipped > 0 { parts.append("\(t.skipped) skipped") }
+            if t.skipped > 0 { parts.append("\(t.skipped) \(s.missedWord.lowercased())") }
             if t.extra > 0 { parts.append("\(t.extra) extra") }
         }
         return parts.compactMap { $0 }.joined(separator: " · ")
@@ -338,7 +460,7 @@ struct MonthStrip: View {
         guard day <= today else { return Color(.quaternarySystemFill) }
         let q = supplier.quantity(on: day)
         let usual = supplier.usualQuantity(on: day)
-        if q == 0 { return usual > 0 ? Color.red.opacity(0.45) : Color(.quaternarySystemFill) }
+        if q == 0 { return supplier.state(on: day) == .skipped ? Color.red.opacity(0.45) : Color(.quaternarySystemFill) }
         if q > max(usual, 1) { return tint }
         return tint.opacity(0.4)
     }
@@ -350,10 +472,15 @@ struct SupplierDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Bindable var supplier: Supplier
+    @Query private var categories: [Category]
+    @Query private var accounts: [Account]
     @PrimaryCurrency private var currencyCode
+    @State private var openingAccount: Account?
+    @State private var pricedDay: PricedDay?
     @State private var settling = false
     @State private var editing = false
     @State private var monthOffset = 0
+    @State private var markingDays = false
     /// Delete was chosen in the edit sheet: pop this screen, then delete once it's gone.
     @State private var deletePending = false
 
@@ -361,45 +488,54 @@ struct SupplierDetailView: View {
         let tally = supplier.tally()
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(detailLine)
-                        .font(.tula(.subheadline, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
+                if supplier.billingKind == .monthly {
+                    SupplierMonthSection(supplier: supplier, tint: supplier.tint(category: categories.first { $0.id == supplier.categoryID }))
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(detailLine)
+                            .font(.tula(.subheadline, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
 
-                Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
-                    VStack(alignment: .leading, spacing: Spacing.md) {
-                        HStack(alignment: .bottom) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(periodLabel)
-                                    .font(.tula(.caption, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                                    .textCase(.uppercase)
-                                Text(Currency.format(tally.due, code: currencyCode))
-                                    .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                            }
-                            Spacer()
-                            if supplier.billingKind == .perDelivery {
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text("\(tally.delivered) delivered")
-                                    if tally.skipped > 0 { Text("\(tally.skipped) skipped") }
-                                    if tally.extra > 0 { Text("\(tally.extra) extra") }
+                    if supplier.loggedFrom != nil {
+                        if supplier.hasEarlierDue { EarlierDueCard(supplier: supplier) }
+                        loggedCard
+                    } else {
+                        Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
+                            VStack(alignment: .leading, spacing: Spacing.md) {
+                                HStack(alignment: .bottom) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(periodLabel)
+                                            .font(.tula(.caption, weight: .bold))
+                                            .foregroundStyle(.secondary)
+                                            .textCase(.uppercase)
+                                        Text(Currency.format(tally.due, code: currencyCode))
+                                            .font(.tulaHeroAmount)
+                                            .monospacedDigit()
+                                    }
+                                    Spacer()
+                                    if supplier.billingKind == .perDelivery {
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text("\(tally.delivered) \(supplier.cameWord.lowercased())")
+                                            if tally.skipped > 0 { Text("\(tally.skipped) \(supplier.missedWord.lowercased())") }
+                                            if tally.extra > 0 { Text("\(tally.extra) extra") }
+                                        }
+                                        .font(.tula(.caption))
+                                        .foregroundStyle(.secondary)
+                                    }
                                 }
-                                .font(.tula(.caption))
-                                .foregroundStyle(.secondary)
+                                Button { settling = true } label: {
+                                    Text("Settle up")
+                                        .font(.tula(.subheadline, weight: .bold))
+                                        .foregroundStyle(Color.onBrand)
+                                        .frame(maxWidth: .infinity, minHeight: 48)
+                                        .background(Capsule().fill(Color.tulaBrandFallback))
+                                }
+                                .buttonStyle(PressableScaleStyle(scale: 0.98))
+                                .disabled(tally.due <= 0)
+                                .opacity(tally.due <= 0 ? 0.5 : 1)
                             }
                         }
-                        Button { settling = true } label: {
-                            Text("Settle up")
-                                .font(.tula(.subheadline, weight: .bold))
-                                .foregroundStyle(Color.onBrand)
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .background(Capsule().fill(Color.tulaBrandFallback))
-                        }
-                        .buttonStyle(PressableScaleStyle(scale: 0.98))
-                        .disabled(tally.due <= 0)
-                        .opacity(tally.due <= 0 ? 0.5 : 1)
                     }
                 }
 
@@ -407,13 +543,17 @@ struct SupplierDetailView: View {
                     Card(padding: Spacing.md, cornerRadius: CornerRadius.large) {
                         DeliveryCalendar(supplier: supplier, monthOffset: $monthOffset) { day in
                             Haptics.selection()
-                            supplier.cycle(day)
-                            context.safeSave()
+                            DeliveryBook.change(supplier, days: [day], in: context) { $0.cycle(day) }
+                        } onSet: { day, count in
+                            Haptics.impact()
+                            DeliveryBook.change(supplier, days: [day], in: context) { $0.setQuantity(count, on: day) }
+                        } onPrice: { day in
+                            pricedDay = PricedDay(date: day)
                         }
                     }
                 }
 
-                if let settled = supplier.settledThrough {
+                if supplier.loggedFrom == nil, let settled = supplier.settledThrough {
                     Label("Paid up to \(settled.formatted(.dateTime.day().month(.abbreviated)))", systemImage: "checkmark.seal")
                         .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
@@ -426,6 +566,24 @@ struct SupplierDetailView: View {
         .navigationTitle(supplier.name)
         .toolbar {
             ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button { markingDays = true } label: { Label("Mark days…", systemImage: "calendar.badge.checkmark") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("More")
+            }
+        }
+        .onAppear { DeliveryBook.refresh(in: context) }
+        .navigationDestination(item: $openingAccount) { AccountDetailView(account: $0) }
+        .sheet(item: $pricedDay) { priced in
+            DayPriceSheet(supplier: supplier, day: priced.date)
+                .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $markingDays) {
+            MarkDaysSheet(supplier: supplier)
+                .presentationDetents([.medium])
         }
         .sheet(isPresented: $settling) {
             SettleSupplierSheet(supplier: supplier, suggested: tally.due)
@@ -439,6 +597,49 @@ struct SupplierDetailView: View {
             deletePending = false
             context.delete(supplier)
             context.safeSave()
+        }
+    }
+
+    /// This month's days in the account, for a delivery logged as it comes. Paying is that account's I Paid.
+    private var loggedCard: some View {
+        let logged = supplier.loggedThisMonth()
+        let account = accounts.first { $0.id == supplier.accountID }
+        return Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Date.now.formatted(.dateTime.month(.wide)))
+                            .font(.tula(.caption, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Text(Currency.format(logged.due, code: currencyCode))
+                            .font(.tulaHeroAmount)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(logged.delivered) \(supplier.cameWord.lowercased())")
+                        if logged.skipped > 0 { Text("\(logged.skipped) \(supplier.missedWord.lowercased())") }
+                        if logged.extra > 0 { Text("\(logged.extra) extra") }
+                    }
+                    .font(.tula(.caption))
+                    .foregroundStyle(.secondary)
+                }
+                Text("Logged to \(account?.name ?? "its account") on the days you mark as came. Pay from there.")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
+                if let account {
+                    Button { openingAccount = account } label: {
+                        Text("Open \(account.name)")
+                            .font(.tula(.subheadline, weight: .bold))
+                            .foregroundStyle(Color.tulaBrandFallback)
+                            .padding(.horizontal, Spacing.lg)
+                            .frame(minHeight: 40)
+                            .background(Capsule().fill(Color.tulaBrandFallback.opacity(0.13)))
+                    }
+                    .buttonStyle(PressableScaleStyle(scale: 0.98))
+                }
+            }
         }
     }
 
@@ -456,11 +657,14 @@ struct SupplierDetailView: View {
     }
 }
 
-/// A month of deliveries; tap a past day to change it.
+/// A month of deliveries; tap a past day to change it, hold it for a count or its own price.
 struct DeliveryCalendar: View {
     let supplier: Supplier
     @Binding var monthOffset: Int
     let onTap: (Date) -> Void
+    let onSet: (Date, Int) -> Void
+    let onPrice: (Date) -> Void
+    @PrimaryCurrency private var currencyCode
 
     var body: some View {
         let cal = Calendar.current
@@ -496,9 +700,9 @@ struct DeliveryCalendar: View {
                 }
             }
             HStack(spacing: Spacing.md) {
-                legend(Color.tulaBrandFallback.opacity(0.3), "Delivered")
-                legend(Color.tulaBrandFallback, "Extra")
-                legend(Color.red.opacity(0.45), "Skipped")
+                DeliveryLegendItem(text: supplier.cameWord, fill: .tulaBrandFallback)
+                DeliveryLegendItem(text: "Extra", fill: .tulaBrandFallback, badge: "×2")
+                DeliveryLegendItem(text: supplier.missedWord, showsCross: true)
             }
             .font(.tula(.caption2))
             .foregroundStyle(.secondary)
@@ -510,31 +714,135 @@ struct DeliveryCalendar: View {
         let q = supplier.quantity(on: day)
         let usual = supplier.usualQuantity(on: day)
         let isToday = Calendar.current.isDate(day, inSameDayAs: today)
-        let fill: Color = !past ? Color(.quaternarySystemFill)
-            : q == 0 ? (usual > 0 ? Color.red.opacity(0.14) : Color(.quaternarySystemFill))
-            : q > max(usual, 1) ? Color.tulaBrandFallback : Color.tulaBrandFallback.opacity(0.3)
-        let mark = !past ? "" : q == 0 && usual > 0 ? "skip" : q > 1 ? "×\(q)" : ""
-        return Button { if past { onTap(day) } } label: {
-            VStack(spacing: 0) {
-                Text("\(number)").font(.tula(.footnote, weight: .bold))
-                Text(mark).font(.system(size: 9, weight: .heavy))
+        // Delivered days are the loud ones; a missed day stays quiet with a small coral ×.
+        let came = past && q > 0
+        let state = supplier.state(on: day)
+        let missed = past && state == .skipped
+        return Button { onTap(day) } label: {
+            VStack(spacing: 1) {
+                Text("\(number)")
+                    .font(.tula(.footnote, weight: came ? .bold : .semibold))
+                    .foregroundStyle(came ? Color.onBrand : missed ? Color.secondary : Color(.tertiaryLabel))
+                if missed {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.deliveryMissed)
+                } else if came && q > max(usual, 1) {
+                    Text("×\(q)")
+                        .font(.tula(.caption2, weight: .heavy))
+                        .foregroundStyle(Color.onBrand)
+                }
             }
-            .foregroundStyle(q > max(usual, 1) && past ? Color.onBrand : (past ? Color.primary : Color.secondary))
             .frame(maxWidth: .infinity, minHeight: 40)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fill))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(came ? Color.tulaBrandFallback : Color(.quaternarySystemFill)))
             .overlay {
                 if isToday { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary, lineWidth: 1.5) }
             }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if past {
+                ForEach(CountMenu.choices) { choice in
+                    Button(choice.title) { onSet(day, choice.count) }
+                }
+                Button("Didn't come", role: .destructive) { onSet(day, 0) }
+                Divider()
+                Button("Price that day: \(Currency.format(supplier.price(on: day), code: currencyCode))") { onPrice(day) }
+            }
+        }
         .disabled(!past)
-        .accessibilityLabel("\(day.formatted(.dateTime.day().month())), \(q == 0 ? (usual > 0 ? "skipped" : "no delivery") : q > 1 ? "\(q) deliveries" : "delivered")")
+        .accessibilityLabel("\(day.formatted(.dateTime.day().month())), \(label(state))")
+    }
+}
+
+extension DeliveryCalendar {
+    private func label(_ state: DeliveryDayState) -> String {
+        switch state {
+        case .came(let count): count > 1 ? "\(count) times" : supplier.cameWord.lowercased()
+        case .skipped: supplier.missedWord.lowercased()
+        case .unanswered: "not marked"
+        case .notToday: "not due"
+        }
+    }
+}
+
+/// The calendar legend: a filled swatch, or a quiet swatch with a coral ×.
+struct DeliveryLegendItem: View {
+    let text: String
+    var fill: Color = Color(.quaternarySystemFill)
+    var showsCross = false
+    var badge: String?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(fill)
+                .frame(width: 12, height: 12)
+                .overlay {
+                    if showsCross {
+                        Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(Color.deliveryMissed)
+                    } else if let badge {
+                        Text(badge).font(.system(size: 6, weight: .heavy)).foregroundStyle(Color.onBrand)
+                    }
+                }
+            Text(text)
+        }
+    }
+}
+
+/// Sets a run of days to delivered or skipped in one go, for catching up
+/// after a holiday or a week away from the app.
+struct MarkDaysSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    let supplier: Supplier
+    @State private var from: Date
+    @State private var to: Date
+    @State private var skipped = true
+
+    init(supplier: Supplier) {
+        self.supplier = supplier
+        let today = Calendar.current.startOfDay(for: .now)
+        let weekAgo = Calendar.current.date(byAdding: .day, value: -6, to: today) ?? today
+        _from = State(initialValue: min(today, max(weekAgo, Calendar.current.startOfDay(for: supplier.startDate))))
+        _to = State(initialValue: today)
     }
 
-    private func legend(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10)
-            Text(text)
+    var body: some View {
+        let today = Calendar.current.startOfDay(for: .now)
+        // A start in the future would make an empty range, which traps.
+        let start = min(Calendar.current.startOfDay(for: supplier.startDate), today)
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("From", selection: $from, in: start...today, displayedComponents: .date)
+                    DatePicker("To", selection: $to, in: from...today, displayedComponents: .date)
+                    Picker("Mark as", selection: $skipped) {
+                        Text(supplier.cameWord).tag(false)
+                        Text(supplier.missedWord).tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                } footer: {
+                    Text("Only days \(supplier.name) is due are changed.")
+                        .font(.tula(.footnote))
+                }
+            }
+            .navigationTitle("Mark days")
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: from) { _, newFrom in if to < newFrom { to = newFrom } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") {
+                        DeliveryBook.change(supplier, days: DeliveryBook.days(from: from, through: to), in: context) {
+                            $0.markRange(from: from, to: to, quantity: skipped ? 0 : 1)
+                        }
+                        Haptics.success()
+                        dismiss()
+                    }
+                }
+            }
         }
     }
 }
@@ -623,17 +931,33 @@ struct SupplierFormView: View {
     @State private var billing: SupplierBilling = .perDelivery
     @State private var mask = 127
     @State private var startDate = Date.now
+    /// Days before today that the start date adds: skipped, or left as delivered.
+    @State private var backfillSkipped = false
     @State private var categoryID: UUID?
     @State private var subcategory: String?
     @State private var accountID: UUID?
     @State private var paused = false
     @State private var iconKey: String?
     @State private var colorHex: String?
+    @State private var kind: SupplierKind = .delivery
+    @State private var timing: SupplierTiming = .fixed
+    @State private var fixedTime = SupplierFormView.defaultFixedTime
+    @State private var windowStart = SupplierFormView.defaultWindowStart
+    @State private var windowEnd = SupplierFormView.defaultWindowEnd
+    @State private var checkIn = true
+    @State private var editingFixedTime = false
+    @State private var allowedLeaves = 0
+    @State private var leaveDeduction: Double = 0
     @State private var confirmDelete = false
     @State private var deletePending = false
     @FocusState private var focused: Field?
 
-    private enum Field { case name, item, price }
+    private enum Field { case name, item, price, deduction }
+
+    static let defaultFixedTime = 8 * 60
+    static let defaultWindowStart = 9 * 60
+    static let defaultWindowEnd = 10 * 60
+    static let maxLeavesAllowed = 31
 
     private var subcategoryNames: [String] {
         categories.first { $0.id == categoryID }?.subcategoryNames ?? []
@@ -653,7 +977,8 @@ struct SupplierFormView: View {
     private var saveHint: String? {
         if trimmedName.isEmpty { return "Add who it comes from to save." }
         if price <= 0 { return "Add a price to save." }
-        if billing == .perDelivery && mask == 0 { return "Pick at least one day." }
+        if mask == 0 { return "Pick at least one day." }
+        if timing == .window && windowEnd <= windowStart { return "End the window after it starts." }
         return nil
     }
 
@@ -679,17 +1004,25 @@ struct SupplierFormView: View {
                         iconPicker
                         colorPicker
                     }
+                    TulaSegmented(options: SupplierKind.allCases, selection: kind,
+                                  label: { $0 == .service ? "Service" : "Delivery" },
+                                  onSelect: { kind = $0 },
+                                  icon: { $0 == .service ? "person.fill" : "shippingbox.fill" })
                     TulaFormCard {
-                        TulaFormTextRow(icon: "person", label: "From", placeholder: "e.g. Heritage Dairy", text: $name, capitalization: .words)
+                        TulaFormTextRow(icon: "person", label: kind == .service ? "Who" : "From",
+                                        placeholder: kind == .service ? "e.g. Lakshmi" : "e.g. Heritage Dairy",
+                                        text: $name, capitalization: .words)
                             .focused($focused, equals: .name)
                             .submitLabel(.next)
                             .onSubmit { focused = .item }
                         TulaFormDivider()
-                        TulaFormTextRow(icon: "shippingbox", label: "What", placeholder: "e.g. Milk, 1 L", text: $item)
+                        TulaFormTextRow(icon: kind == .service ? "sparkles" : "shippingbox", label: "What",
+                                        placeholder: kind == .service ? "e.g. Cleaning, cooking" : "e.g. Milk, 1 L", text: $item)
                             .focused($focused, equals: .item)
                             .submitLabel(.next)
                             .onSubmit { focused = .price }
                     }
+                    scheduleSection
                     paySection
                     bookkeepingCard
                     if let saveHint { TulaFormHint(text: saveHint) }
@@ -699,10 +1032,12 @@ struct SupplierFormView: View {
                 .padding(.top, Spacing.sm)
                 .padding(.bottom, Spacing.xxl)
                 .animation(AppAnimation.adaptive(AppAnimation.gentle), value: billing)
+                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: timing)
+                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: kind)
             }
             .background(Color.tulaBackground)
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(supplier == nil ? "New delivery" : "Edit delivery")
+            .navigationTitle("\(supplier == nil ? "New" : "Edit") \(kind == .service ? "service" : "delivery")")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
@@ -808,21 +1143,155 @@ struct SupplierFormView: View {
                         .frame(minHeight: 44)
                         .focused($focused, equals: .price)
                 }
-                if billing == .perDelivery {
+                if billing == .monthly && kind == .service {
                     TulaFormDivider()
-                    weekdayPicker
-                        .padding(.horizontal, Spacing.sm)
-                        .padding(.vertical, Spacing.sm)
+                    TulaFormRow(icon: "figure.walk.departure", label: "Leaves allowed") {
+                        Stepper(value: $allowedLeaves, in: 0...Self.maxLeavesAllowed) {
+                            Text("\(allowedLeaves) a month")
+                                .font(.tula(.subheadline, weight: .semibold))
+                                .monospacedDigit()
+                        }
+                        .accessibilityLabel("Leaves allowed a month")
+                        .accessibilityValue("\(allowedLeaves)")
+                    }
+                    TulaFormDivider()
+                    TulaFormRow(icon: "minus.circle", label: "Per extra leave") {
+                        FormattedAmountField(value: $leaveDeduction, currencyCode: currencyCode, placeholder: "Count only",
+                                             font: .tula(.subheadline, weight: .semibold), accessibilityLabel: "Cut per extra leave")
+                            .frame(minHeight: 44)
+                            .focused($focused, equals: .deduction)
+                    }
                 }
                 TulaFormDivider()
                 TulaFormRow(icon: "calendar", label: "Started") {
                     DatePicker("Started", selection: $startDate, displayedComponents: .date)
                         .labelsHidden()
                 }
+                if backfillRange != nil {
+                    TulaFormDivider()
+                    TulaFormRow(icon: "calendar.badge.clock", label: "Days until today") {
+                        Picker("Days until today", selection: $backfillSkipped) {
+                            Text(kind == .service ? "Present" : "Delivered").tag(false)
+                            Text(kind == .service ? "On leave" : "Skipped").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
             }
             if supplier != nil, billing == .perDelivery {
                 TulaFormHint(text: "A new price counts from today; earlier days keep the old one.")
             }
+            if billing == .monthly && kind == .service {
+                TulaFormHint(text: leaveDeduction > 0
+                             ? "Each leave past \(allowedLeaves) in a month takes \(Currency.format(leaveDeduction, code: currencyCode)) off."
+                             : "Leaves are counted; leave the cut blank to pay the full month.")
+            }
+        }
+    }
+
+    // MARK: Days and time
+
+    private var scheduleSection: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            SectionHeader(title: kind == .service ? "Comes on" : "Delivered on")
+            TulaFormCard {
+                weekdayPicker
+                    .padding(.horizontal, Spacing.sm)
+                    .padding(.vertical, Spacing.sm)
+            }
+            SectionHeader(title: "When it comes")
+                .padding(.top, Spacing.sm)
+            TulaSegmented(options: SupplierTiming.allCases, selection: timing,
+                          label: Self.timingLabel,
+                          onSelect: { timing = $0 })
+            TulaFormCard {
+                switch timing {
+                case .fixed: fixedTimeRows
+                case .window: windowRows
+                case .varies:
+                    Text(kind == .service ? "Mark them present when they come." : "Tap it in when it comes.")
+                        .font(.tula(.subheadline))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(Spacing.lg)
+                }
+                if timing != .varies {
+                    TulaFormDivider()
+                    TulaFormRow(icon: "bell", label: checkInLabel) {
+                        Toggle(checkInLabel, isOn: $checkIn)
+                            .labelsHidden()
+                            .tint(Color.tulaBrandFallback)
+                    }
+                }
+            }
+        }
+    }
+
+    static func timingLabel(_ timing: SupplierTiming) -> String {
+        switch timing {
+        case .fixed: "Fixed time"
+        case .window: "Window"
+        case .varies: "Varies"
+        }
+    }
+
+    private var fixedTimeRows: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(DeliveryCheckIns.clock(fixedTime))
+                    .font(.tulaDisplay(size: 40, relativeTo: .largeTitle))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                Spacer()
+                Button(editingFixedTime ? "Done" : "Change") {
+                    withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { editingFixedTime.toggle() }
+                }
+                .font(.tula(.subheadline, weight: .semibold))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .frame(minHeight: 44)
+            }
+            if editingFixedTime {
+                DatePicker("Time", selection: minutesBinding($fixedTime), displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+            }
+            DayTimeStrip(start: fixedTime, end: nil, tint: heroTint)
+        }
+        .padding(Spacing.lg)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var windowRows: some View {
+        VStack(spacing: 0) {
+            TulaFormRow(icon: "clock", label: "From") {
+                DatePicker("From", selection: minutesBinding($windowStart), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+            }
+            TulaFormDivider()
+            TulaFormRow(icon: "clock.badge.checkmark", label: "To") {
+                DatePicker("To", selection: minutesBinding($windowEnd), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+            }
+            DayTimeStrip(start: windowStart, end: windowEnd, tint: heroTint)
+                .padding(Spacing.lg)
+        }
+    }
+
+    /// "Ask me at 8:15 AM if it came": 15 minutes after a fixed time, at a window's end.
+    private var checkInLabel: String {
+        let minute = timing == .window ? windowEnd : min(fixedTime + Supplier.checkInDelayMinutes, Supplier.lastMinuteOfDay)
+        return "Ask me at \(DeliveryCheckIns.clock(minute)) if \(kind == .service ? "they came" : "it came")"
+    }
+
+    /// A time of day as minutes from midnight, for a `DatePicker`.
+    private func minutesBinding(_ minutes: Binding<Int>) -> Binding<Date> {
+        Binding {
+            Calendar.current.date(byAdding: .minute, value: minutes.wrappedValue, to: Calendar.current.startOfDay(for: .now)) ?? .now
+        } set: { date in
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+            minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
         }
     }
 
@@ -865,6 +1334,12 @@ struct SupplierFormView: View {
                     TulaMenuValue(text: accounts.first { $0.id == accountID }?.name ?? "Ask when settling")
                 }
             }
+            if billing == .perDelivery, kind == .delivery,
+               let account = accounts.first(where: { $0.id == accountID }), account.type == .payLater {
+                TulaFormHint(text: "Each day you mark as came is logged to \(account.name). Nothing is logged for a day you don't mark.")
+                    .padding(.horizontal, Spacing.lg)
+                    .padding(.bottom, Spacing.md)
+            }
         }
     }
 
@@ -897,9 +1372,9 @@ struct SupplierFormView: View {
                     // Tinted when on, neutral when off: seven solid circles read too heavy.
                     Text(cal.veryShortStandaloneWeekdaySymbols[bit])
                         .font(.tula(.footnote, weight: on ? .bold : .medium))
-                        .foregroundStyle(on ? Color.tulaBrandFallback : Color.secondary)
+                        .foregroundStyle(on ? heroTint : Color.secondary)
                         .frame(width: 40, height: 40)
-                        .background(Circle().fill(on ? Color.tulaBrandFallback.opacity(0.2) : Color(.tertiarySystemFill)))
+                        .background(Circle().fill(on ? heroTint.opacity(0.2) : Color(.tertiarySystemFill)))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -929,6 +1404,14 @@ struct SupplierFormView: View {
         paused = supplier.isPaused
         iconKey = supplier.iconKey
         colorHex = supplier.colorHex
+        kind = supplier.kindValue
+        timing = supplier.timingValue
+        fixedTime = supplier.fixedTime ?? Self.defaultFixedTime
+        windowStart = supplier.windowStart ?? Self.defaultWindowStart
+        windowEnd = supplier.windowEnd ?? Self.defaultWindowEnd
+        checkIn = supplier.checkInEnabled
+        allowedLeaves = supplier.allowedLeaves ?? 0
+        leaveDeduction = supplier.leaveDeduction ?? 0
     }
 
     private func finishPendingDelete() {
@@ -938,18 +1421,34 @@ struct SupplierFormView: View {
         context.safeSave()
     }
 
+    /// The past days the start date brings in, up to yesterday: all of them for
+    /// a new supplier, only the newly added ones when the start moves earlier.
+    private var backfillRange: (from: Date, to: Date)? {
+        let cal = Calendar.current
+        let from = cal.startOfDay(for: startDate)
+        guard let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: .now)) else { return nil }
+        var to = yesterday
+        if let supplier {
+            guard let beforeOld = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: supplier.startDate)) else { return nil }
+            to = min(to, beforeOld)
+        }
+        return from <= to ? (from, to) : nil
+    }
+
     private func save() {
         let target = supplier ?? Supplier(name: name, price: price)
         if supplier == nil { context.insert(target) }
         target.name = trimmedName
         target.item = trimmedItem
         if supplier != nil, target.billingKind == .perDelivery, billing == .perDelivery {
-            target.changePrice(to: price)
+            if abs(target.price - price) > 0.004 { target.changePrice(to: price) }
         } else {
             target.price = price
         }
         target.billing = billing.rawValue
-        target.weekdaysMask = billing == .monthly ? 127 : mask
+        // Monthly pay keeps its days too: a scheduled day marked off is a leave.
+        target.weekdaysMask = mask
+        let backfill = backfillRange
         target.startDate = Calendar.current.startOfDay(for: startDate)
         target.categoryID = categoryID
         target.subcategory = subcategory.flatMap { subcategoryNames.contains($0) ? $0 : nil }
@@ -957,8 +1456,24 @@ struct SupplierFormView: View {
         target.isPaused = paused
         target.iconKey = iconKey
         target.colorHex = colorHex
+        target.kind = kind.rawValue
+        target.timing = timing.rawValue
+        target.fixedTime = timing == .fixed ? fixedTime : nil
+        target.windowStart = timing == .window ? windowStart : nil
+        target.windowEnd = timing == .window ? windowEnd : nil
+        target.checkInEnabled = checkIn
+        let countsLeaves = billing == .monthly && kind == .service
+        target.allowedLeaves = countsLeaves ? allowedLeaves : nil
+        target.leaveDeduction = countsLeaves && leaveDeduction > 0 ? leaveDeduction : nil
         target.updatedAt = .now
-        context.safeSave()
+        if backfillSkipped, let backfill { target.markRange(from: backfill.from, to: backfill.to, quantity: 0) }
+        DeliveryBook.saved(target, in: context)
+        let asks = checkIn && timing != .varies
+        Task {
+            // Only prompts the first time; otherwise the current answer stands.
+            if asks { _ = await NotificationManager.requestAuthorization() }
+            await DeliveryCheckIns.rescheduleAll(context: context)
+        }
         Haptics.success()
         dismiss()
     }

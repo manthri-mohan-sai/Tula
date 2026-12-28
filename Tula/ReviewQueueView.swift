@@ -134,7 +134,7 @@ struct ReviewQueueView: View {
                     Text("People")
                         .font(.tula(.subheadline, weight: .medium))
                 } footer: {
-                    Text("Lent it, or paid back what you borrowed? Pick that from the tag menu and it moves to Lend & Borrow, out of your spending.")
+                    Text("Lent or paid back a loan? Pick it from the tag menu to move it to Lend & Borrow.")
                         .font(.tula(.footnote))
                 }
             }
@@ -306,7 +306,7 @@ struct ReviewQueueView: View {
                     Button {
                         moveToLedger(expenses, person: owed.person, direction: .borrowed, kind: .repayment)
                     } label: {
-                        Label("Paid back \(owed.person)", systemImage: "arrow.uturn.left")
+                        Label("Paid back \(PersonName(owed.person).shown)", systemImage: "arrow.uturn.left")
                     }
                 }
                 Divider()

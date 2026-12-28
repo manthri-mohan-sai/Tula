@@ -4,19 +4,19 @@ extension DebtEntry {
     /// "Lent to Gopi", "Gopi paid back", "Forgave the rest" — or, inside the
     /// person's own screen where the name is already the title, "Lent".
     func title(showsPerson: Bool) -> String {
-        let name = debt?.person ?? "Someone"
+        let name = debt.map { PersonName($0.person).shown } ?? "Someone"
         let direction = debt?.direction ?? .lent
         switch (direction, kind, showsPerson) {
         case (.lent, .principal, true): return "Lent to \(name)"
         case (.lent, .principal, false): return "Lent"
         case (.lent, .repayment, true): return "\(name) paid back"
-        case (.lent, .repayment, false): return "Paid back to you"
+        case (.lent, .repayment, false): return "Got back"
         case (.lent, .writeOff, true): return "Forgave \(name) the rest"
         case (.lent, .writeOff, false): return "Forgave the rest"
         case (.borrowed, .principal, true): return "Borrowed from \(name)"
         case (.borrowed, .principal, false): return "Borrowed"
         case (.borrowed, .repayment, true): return "Paid back \(name)"
-        case (.borrowed, .repayment, false): return "You paid back"
+        case (.borrowed, .repayment, false): return "Paid"
         case (.borrowed, .writeOff, true): return "\(name) waived the rest"
         case (.borrowed, .writeOff, false): return "Waived the rest"
         }
@@ -29,6 +29,8 @@ extension DebtEntry {
 struct DebtEntryRow: View {
     let entry: DebtEntry
     var showsPerson: Bool = false
+    /// On the person's own screen: what was still owed after this entry, in place of the date.
+    var leftAfter: Double? = nil
     @PrimaryCurrency private var currencyCode
 
     private var flow: Double {
@@ -54,8 +56,15 @@ struct DebtEntryRow: View {
         return flow > 0 ? "+" : "−"
     }
 
+    private var dateText: String {
+        let isThisYear = Calendar.current.isDate(entry.date, equalTo: .now, toGranularity: .year)
+        let day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return entry.date.formatted(isThisYear ? day : day.year())
+    }
+
     private var subtitle: String? {
         var parts: [String] = []
+        if leftAfter != nil { parts.append(dateText) }
         if let note = entry.note, !note.isEmpty { parts.append(note) }
         if let account = entry.account { parts.append(account.name) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -97,7 +106,7 @@ struct DebtEntryRow: View {
                     .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(color)
-                Text(entry.date.formatted(.dateTime.day().month(.abbreviated)))
+                Text(leftAfter.map { "\(Currency.format($0, code: currencyCode)) left" } ?? dateText)
                     .font(.tula(.caption2))
                     .foregroundStyle(.secondary)
             }

@@ -293,12 +293,9 @@ enum ImportManager {
         var result = ImportResult()
 
         // Build lookup dictionaries (case-insensitive)
-        let categoryMap = Dictionary(
-            uniqueKeysWithValues: categories.map { ($0.name.lowercased(), $0) }
-        )
-        let accountMap = Dictionary(
-            uniqueKeysWithValues: accounts.map { ($0.name.lowercased(), $0) }
-        )
+        // Two categories can share a name (one archived, or from two phones): keep the first.
+        let categoryMap = Dictionary(categories.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let accountMap = Dictionary(accounts.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
 
         for row in rows {
             if row.isDuplicate {

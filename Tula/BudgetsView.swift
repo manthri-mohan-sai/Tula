@@ -12,6 +12,7 @@ import SwiftData
 struct BudgetsView: View {
     @Environment(\.modelContext) private var context
     @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
+    @AppStorage(BudgetAttention.key) private var attentionThreshold: Double = BudgetAttention.defaultValue
 
     @Query(filter: #Predicate<Budget> { $0.isActive == true },
            sort: \Budget.createdAt, order: .reverse)
@@ -142,14 +143,14 @@ struct BudgetsView: View {
     private var attentionBudgets: [Budget] {
         let spend = shownSpend
         return allCategoryBudgets
-            .filter { $0.status(spent: spend.spent($0)) != .healthy }
+            .filter { $0.status(spent: spend.spent($0), attention: attentionThreshold) != .healthy }
             .sorted { $0.progress(spent: spend.spent($0)) > $1.progress(spent: spend.spent($1)) }
     }
 
     private var onTrackBudgets: [Budget] {
         let spend = shownSpend
         return allCategoryBudgets
-            .filter { $0.status(spent: spend.spent($0)) == .healthy }
+            .filter { $0.status(spent: spend.spent($0), attention: attentionThreshold) == .healthy }
             .sorted { $0.progress(spent: spend.spent($0)) > $1.progress(spent: spend.spent($1)) }
     }
 
@@ -270,7 +271,7 @@ struct BudgetsView: View {
 
                     let troubled = attentionBudgets
                     if !troubled.isEmpty {
-                        budgetSection("Needs attention", tint: .red, budgets: troubled)
+                        budgetSection("Needs attention · \(BudgetAttention.label(attentionThreshold))+ used", tint: .red, budgets: troubled)
                     }
                     let onTrack = onTrackBudgets
                     if !onTrack.isEmpty {
@@ -299,6 +300,7 @@ struct BudgetsView: View {
         .navigationTitle("Budgets")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { attentionMenu }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.tap()
@@ -325,6 +327,24 @@ struct BudgetsView: View {
             BudgetFormView(existingBudget: b,
                            categoryAutoTotal: categoryMonthlySum)
         }
+    }
+
+    /// When a budget moves to "Needs attention" (and the warning alert fires).
+    private var attentionMenu: some View {
+        Menu {
+            Picker("Needs attention at", selection: $attentionThreshold) {
+                ForEach(BudgetAttention.choices, id: \.self) { value in
+                    Text("\(BudgetAttention.label(value)) used").tag(value)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.tula(.body, weight: .semibold))
+        }
+        .tint(.primary)
+        .accessibilityLabel("Needs attention at \(BudgetAttention.label(attentionThreshold)) used")
+        .onChange(of: attentionThreshold) { Haptics.selection() }
     }
 
     // MARK: - Category empty prompt
@@ -386,6 +406,8 @@ struct BudgetsView: View {
 /// specific category ("Uncategorized"). A progress bar tracks actual
 /// monthly spending vs the total.
 struct OverallBudgetCard: View {
+    // Not private, so the memberwise initializer stays internal.
+    @AppStorage(BudgetAttention.key) var attentionThreshold: Double = BudgetAttention.defaultValue
     let categoryBudgets:   [Budget]
     let overallBudget:     Budget?
     let monthlyEquivalent: (Budget) -> Double
@@ -513,7 +535,7 @@ struct OverallBudgetCard: View {
 
     private var heroColor: Color {
         if isOverBudget { return .red }
-        if progress >= 0.75 { return .orange }
+        if progress >= attentionThreshold { return .orange }
         return Color.tulaBrandFallback
     }
 
@@ -525,7 +547,7 @@ struct OverallBudgetCard: View {
                     .font(.tula(.footnote, weight: .semibold))
                     .foregroundStyle(isOverBudget ? Color.red : Color.tulaBrandFallback)
                 Text(Currency.format(isOverBudget ? totalMonthlySpent - displayTotal : safeToSpendToday, code: currencyCode))
-                    .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
+                    .font(.tulaHeroAmount)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
@@ -681,7 +703,7 @@ struct OverallBudgetCard: View {
                         let remaining = displayTotal - totalMonthlySpent
                         Text(Currency.format(remaining, code: currencyCode))
                             .font(.tula(.title3, weight: .semibold))
-                            .foregroundStyle(progress >= 0.75 ? .orange : .primary)
+                            .foregroundStyle(progress >= attentionThreshold ? Color.orange : Color.primary)
                         Text("Remaining")
                             .font(.tula(.caption))
                             .foregroundStyle(.secondary)
@@ -705,7 +727,7 @@ struct OverallBudgetCard: View {
                 overallStatBox(
                     value: Currency.format(allowance, code: currencyCode),
                     label: "Per Day Left",
-                    color: progress >= 0.75 ? .orange : .primary
+                    color: progress >= attentionThreshold ? .orange : .primary
                 )
             } else if isOverBudget {
                 overallStatBox(
@@ -833,6 +855,7 @@ private struct BudgetTransactionsScreen: View {
 /// pop visually. The full breakdown ("where it went") lives one tap deeper on
 /// the detail screen — keeping the list scannable even with many budgets.
 struct BudgetCard: View {
+    @AppStorage(BudgetAttention.key) var attentionThreshold: Double = BudgetAttention.defaultValue
     let budget: Budget
     let spent: Double
     let currencyCode: String
@@ -841,7 +864,7 @@ struct BudgetCard: View {
 
     private var progressValue: Double { budget.progress(spent: spent) }
     private var remaining: Double { budget.amount - spent }
-    private var status: Budget.Status { budget.status(spent: spent) }
+    private var status: Budget.Status { budget.status(spent: spent, attention: attentionThreshold) }
     private var pace: BudgetPace { budget.pace(spent: spent) }
     private var daysLeft: Int { budget.daysRemaining() }
 
@@ -932,7 +955,7 @@ struct BudgetCard: View {
                         .lineLimit(1)
                     if let periodLabel {
                         Text(periodLabel)
-                            .font(.tula(.caption2, weight: .medium))
+                            .font(.tula(.footnote))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -951,17 +974,17 @@ struct BudgetCard: View {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(percentText)
-                        .font(.tulaSystem(size: 30, weight: .bold, design: .rounded))
+                        .font(.tulaCardAmount)
                         .foregroundStyle(ringColor)
                         .contentTransition(.numericText(value: progressValue))
                         .animation(.snappy(duration: 0.35), value: progressValue)
                     Text("\(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode))")
-                        .font(.tula(.caption, weight: .medium))
+                        .font(.tula(.footnote, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                     if waiting > 0 {
                         Text("Includes \(Currency.format(waiting, code: currencyCode)) waiting to be paid back")
-                            .font(.tula(.caption2))
+                            .font(.tula(.footnote))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -1020,7 +1043,7 @@ struct BudgetCard: View {
             }
 
             Text(statusLine)
-                .font(.tula(.caption, weight: .medium))
+                .font(.tula(.footnote, weight: .medium))
                 .foregroundStyle(statusLineColor)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -1289,7 +1312,9 @@ struct BudgetTransactionsView: View {
 
             VStack(spacing: 4) {
                 Text(Currency.format(spent, code: currencyCode))
-                    .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
+                    .font(.tulaHeroAmount)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .contentTransition(.numericText(value: spent))
 
                 Text("of \(Currency.format(budget.amount, code: currencyCode)) \(budget.period.shortLabel)")

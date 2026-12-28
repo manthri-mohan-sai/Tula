@@ -1,21 +1,18 @@
 import SwiftUI
 import SwiftData
 
-/// Records money lent or borrowed, more of it, or a repayment.
+/// Records money lent or borrowed. Money coming back is `DebtRepaymentSheet`.
 struct DebtFormView: View {
     enum Mode: Identifiable {
         /// A new entry for anyone. `person` pre-fills the name.
         case new(direction: DebtDirection, person: String?)
         /// More money on an existing ledger.
         case more(Debt)
-        /// Money back against an existing ledger.
-        case repayment(Debt)
 
         var id: String {
             switch self {
             case .new(let direction, let person): return "new-\(direction.rawValue)-\(person ?? "")"
             case .more(let debt): return "more-\(debt.id.uuidString)"
-            case .repayment(let debt): return "repay-\(debt.id.uuidString)"
             }
         }
     }
@@ -40,61 +37,36 @@ struct DebtFormView: View {
     @State private var errorMessage: String?
     @State private var didLoad = false
 
-    @FocusState private var nameFocused: Bool
+    @State private var choosingPerson = false
+    @FocusState private var amountFocused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var amountFontSize: CGFloat = 46
 
     private var accounts: [Account] {
         allAccounts.filter { !$0.isArchived && !$0.isVault }
     }
 
-    private var ledger: Debt? {
-        switch mode {
-        case .new: return nil
-        case .more(let debt), .repayment(let debt): return debt
-        }
-    }
-
-    private var isRepayment: Bool {
-        if case .repayment = mode { return true }
+    private var isNew: Bool {
+        if case .new = mode { return true }
         return false
     }
 
-    private var entryKind: DebtEntryKind { isRepayment ? .repayment : .principal }
-
-    /// Whether the money leaves the chosen account.
-    private var moneyLeaves: Bool {
-        DebtMath.accountFlow(direction: direction, kind: entryKind, amount: 1) < 0
-    }
-
-    private var outstanding: Double { ledger?.outstanding ?? 0 }
-
     private var title: String {
         switch mode {
-        case .new: return direction == .lent ? "Lend" : "Borrow"
-        case .more(let debt): return debt.direction == .lent ? "Lend more" : "Borrow more"
-        case .repayment(let debt):
-            return debt.direction == .lent ? "\(debt.person) paid back" : "Pay back \(debt.person)"
+        case .new: return "Lend & Borrow"
+        case .more(let debt): return debt.direction == .lent ? "Lend More" : "Borrow More"
         }
     }
 
-    private var nameSuggestions: [String] {
-        let query = DebtMath.personKey(person)
-        var seen = Set<String>()
-        return allDebts
-            .sorted { $0.lastActivity > $1.lastActivity }
-            .compactMap { debt -> String? in
-                guard !debt.touchesVault, seen.insert(debt.personKey).inserted else { return nil }
-                guard query.isEmpty || debt.personKey.contains(query), debt.personKey != query else { return nil }
-                return debt.person
-            }
-            .prefix(4)
-            .map { $0 }
+    /// The chosen person first if they'd otherwise be out of sight, then whoever was dealt with lately.
+    private var faces: [String] {
+        let known = PersonBalance.group(allDebts.filter { !$0.touchesVault }).map(\.name)
+        let recent = Array(known.prefix(4))
+        guard !person.isEmpty, !recent.contains(person) else { return recent }
+        return [person] + recent.prefix(3)
     }
 
     private var canSave: Bool {
-        guard AmountLimits.isAcceptable(amount) else { return false }
-        if case .new = mode { return !DebtMath.personKey(person).isEmpty }
-        if isRepayment { return amount <= outstanding + DebtMath.epsilon }
-        return true
+        AmountLimits.isAcceptable(amount) && !DebtMath.personKey(person).isEmpty
     }
 
     // MARK: - Body
@@ -102,74 +74,33 @@ struct DebtFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if case .new = mode {
+                if isNew {
                     Section {
                         Picker("Direction", selection: $direction) {
-                            Text("I lent").tag(DebtDirection.lent)
-                            Text("I borrowed").tag(DebtDirection.borrowed)
+                            Text("I Lent").tag(DebtDirection.lent)
+                            Text("I Borrowed").tag(DebtDirection.borrowed)
                         }
                         .pickerStyle(.segmented)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                     }
-                    nameSection
                 }
-
                 Section {
-                    FormattedAmountField(value: $amount, currencyCode: currencyCode,
-                                         placeholder: "0", font: .title2.weight(.semibold),
-                                         alignment: .leading)
-                    if isRepayment {
-                        HStack {
-                            Text("Left: \(Currency.format(outstanding, code: currencyCode))")
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Full amount") { amount = (outstanding * 100).rounded() / 100 }
-                                .buttonStyle(.borderless)
-                        }
-                        .font(.tula(.subheadline))
-                    }
-                } header: {
-                    Text("Amount")
-                        .font(.tula(.subheadline, weight: .medium))
-                } footer: {
-                    Group {
-                        if isRepayment, amount > outstanding + DebtMath.epsilon {
-                            Text("That's more than the \(Currency.format(outstanding, code: currencyCode)) left.")
-                                .foregroundStyle(.red)
-                        }
-                    }
-                    .font(.tula(.footnote))
+                    amountEntry
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
-
-                Section {
-                    Picker(moneyLeaves ? "Paid from" : "Received in", selection: $accountID) {
-                        Text("No account").tag(UUID?.none)
-                        ForEach(accounts) { account in
-                            Text(account.name).tag(Optional(account.id))
-                        }
-                    }
-                    DatePicker("Date", selection: $date, in: ...Date.now, displayedComponents: .date)
-                    TextField("Note (optional)", text: $note, axis: .vertical)
-                        .lineLimit(1...3)
-                } footer: {
-                    Group {
-                        Text(accountID == nil
-                             ? "No account balance changes. Use this for cash you don't track in Tula."
-                             : "Moves the account balance. Never counted as spending.")
-                    }
-                    .font(.tula(.footnote))
+                if isNew {
+                    peopleSection
                 }
-
-                if !isRepayment {
-                    Section {
-                        Toggle(direction == .lent ? "Remind me to follow up" : "Remind me to pay back",
-                               isOn: $remindEnabled.animation())
-                        if remindEnabled {
-                            DatePicker("On", selection: $remindAt, in: Date.now...,
-                                       displayedComponents: [.date, .hourAndMinute])
-                        }
-                    }
+                detailsSection
+                reminderSection
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationDestination(isPresented: $choosingPerson) {
+                ChoosePersonView(title: "Choose Person", selected: person) { picked in
+                    person = picked
+                    choosingPerson = false
                 }
             }
             .navigationTitle(title)
@@ -180,6 +111,7 @@ struct DebtFormView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
+                        .fontWeight(.semibold)
                         .disabled(!canSave)
                 }
             }
@@ -192,32 +124,119 @@ struct DebtFormView: View {
                 Text(errorMessage ?? "")
             }
             .onAppear(perform: load)
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                if amount == 0 { amountFocused = true }
+            }
         }
     }
 
-    private var nameSection: some View {
+    private var amountEntry: some View {
+        VStack(spacing: Spacing.xs) {
+            Text(isNew ? "Amount" : PersonName(person).shown)
+                .font(.tula(.subheadline))
+                .foregroundStyle(.secondary)
+            FormattedAmountField(
+                value: $amount,
+                currencyCode: currencyCode,
+                placeholder: "0",
+                font: .system(size: AmountHeroSize.fontSize(for: amount, currencyCode: currencyCode, base: amountFontSize),
+                              weight: .bold, design: .rounded),
+                alignment: .center
+            )
+            .focused($amountFocused)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var peopleSection: some View {
         Section {
-            TextField("Name", text: $person)
-                .textContentType(.name)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-                .focused($nameFocused)
-            if nameFocused || person.isEmpty {
-                ForEach(nameSuggestions, id: \.self) { name in
-                    Button {
-                        person = name
-                        nameFocused = false
-                    } label: {
-                        HStack(spacing: Spacing.sm) {
-                            PersonAvatar(name: name, size: 26)
-                            Text(name).foregroundStyle(.primary)
-                        }
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(faces, id: \.self) { name in
+                    face(name)
+                }
+                Button {
+                    amountFocused = false
+                    choosingPerson = true
+                } label: {
+                    faceLabel(faces.isEmpty ? "Add person" : "All") {
+                        Image(systemName: faces.isEmpty ? "plus" : "ellipsis")
+                            .font(.tula(.body, weight: .bold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 46, height: 46)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                            .padding(4)
                     }
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(faces.isEmpty ? "Add person" : "All people")
             }
+            .padding(.vertical, Spacing.xs)
+            .listRowInsets(EdgeInsets(top: Spacing.sm, leading: Spacing.sm, bottom: Spacing.sm, trailing: Spacing.sm))
         } header: {
             Text(direction == .lent ? "Lent to" : "Borrowed from")
                 .font(.tula(.subheadline, weight: .medium))
+        }
+    }
+
+    private func face(_ name: String) -> some View {
+        let isPicked = name == person
+        return Button {
+            Haptics.selection()
+            person = name
+        } label: {
+            faceLabel(PersonName(name).short) {
+                PersonAvatar(name: name, size: 46)
+                    .padding(4)
+                    .overlay {
+                        Circle().strokeBorder(isPicked ? Color.tulaBrandFallback : .clear, lineWidth: 2.5)
+                    }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isPicked ? [.isSelected] : [])
+    }
+
+    private func faceLabel(_ title: String, @ViewBuilder image: () -> some View) -> some View {
+        VStack(spacing: 2) {
+            image()
+            Text(title)
+                .font(.tula(.caption, weight: .semibold))
+                .foregroundStyle(Color.primary)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    private var detailsSection: some View {
+        Section {
+            Picker(direction == .lent ? "Paid from" : "Received in", selection: $accountID) {
+                Text("Not in Tula").tag(UUID?.none)
+                ForEach(accounts) { account in
+                    Text(account.name).tag(Optional(account.id))
+                }
+            }
+            DatePicker("Date", selection: $date, in: ...Date.now, displayedComponents: .date)
+            LabeledContent("Note") {
+                TextField("Optional", text: $note)
+                    .limitText($note, to: TextLimits.note)
+                    .multilineTextAlignment(.trailing)
+            }
+        } footer: {
+            Text("Never counted as spending.")
+                .font(.tula(.footnote))
+        }
+    }
+
+    private var reminderSection: some View {
+        Section {
+            Toggle("Remind Me", isOn: $remindEnabled.animation())
+            if remindEnabled {
+                DatePicker("On", selection: $remindAt, in: Date.now...,
+                           displayedComponents: [.date, .hourAndMinute])
+            }
         }
     }
 
@@ -230,47 +249,29 @@ struct DebtFormView: View {
         case .new(let presetDirection, let presetPerson):
             direction = presetDirection
             person = presetPerson ?? ""
-            nameFocused = presetPerson == nil
         case .more(let debt):
             direction = debt.direction
             person = debt.person
             remindEnabled = debt.remindAt != nil
             if let existing = debt.remindAt { remindAt = existing }
-        case .repayment(let debt):
-            direction = debt.direction
-            person = debt.person
-            amount = (debt.outstanding * 100).rounded() / 100
         }
         accountID = defaultAccountID()
     }
 
-    /// The account last used for this person, else the app's last-used one.
     private func defaultAccountID() -> UUID? {
-        if let recent = ledger?.entries
-            .sorted(by: { $0.date > $1.date })
-            .compactMap(\.account)
-            .first(where: { !$0.isArchived && !$0.isVault }) {
-            return recent.id
-        }
-        let stored = UserDefaults.standard.string(forKey: "lastUsedAccountID").flatMap { UUID(uuidString: $0) }
-        if let stored, accounts.contains(where: { $0.id == stored }) { return stored }
-        return accounts.first?.id
+        if case .more(let debt) = mode { return debt.usualAccountID(among: accounts) }
+        return Debt.lastUsedAccountID(among: accounts)
     }
 
     private func save() {
         let account = accounts.first { $0.id == accountID }
         do {
-            switch mode {
-            case .new, .more:
-                let entry = try DebtLedger.addPrincipal(person: person, direction: direction,
-                                                        amount: amount, account: account,
-                                                        date: date, note: note, in: context)
-                if let debt = entry.debt {
-                    DebtLedger.setReminder(remindEnabled ? remindAt : nil, on: debt, in: context)
-                }
-            case .repayment(let debt):
-                try DebtLedger.addRepayment(on: debt, amount: amount, account: account,
-                                            date: date, note: note, in: context)
+            let entry = try DebtLedger.addPrincipal(person: person, direction: direction,
+                                                    amount: amount, account: account,
+                                                    date: date, note: note, in: context)
+            // Someone picked here may already have a reminder; leave it unless a new one is set.
+            if let debt = entry.debt, remindEnabled || !isNew {
+                DebtLedger.setReminder(remindEnabled ? remindAt : nil, on: debt, in: context)
             }
             Haptics.success()
             dismiss()

@@ -43,6 +43,15 @@ enum EMIPlanner {
         return max(months + 1, 1)
     }
 
+    /// Payment dates up to `now`, never more than the tenure has.
+    static func dueDates(from firstPayment: Date, months: Int, now: Date = .now,
+                         calendar: Calendar = .current) -> [Date] {
+        let firstDay = calendar.startOfDay(for: firstPayment)
+        return (0..<max(months, 1))
+            .compactMap { calendar.date(byAdding: .month, value: $0, to: firstDay) }
+            .filter { $0 <= now }
+    }
+
     /// Create and insert a finite monthly recurring rule for the EMI plan.
     @discardableResult
     static func createPlan(_ input: Input, in context: ModelContext) -> RecurringRule {
@@ -86,13 +95,9 @@ enum EMIPlanner {
         // RIGHT HERE, rather than relying on the engine's walk — guarantees the
         // installment shows in the transaction list immediately. lastGeneratedDate
         // is advanced so the engine continues from the next month with no dupes.
-        var due = firstDay
-        let now = Date()
-        while due <= now {
+        for due in dueDates(from: firstDay, months: months) {
             RecurringEngine.createTransaction(rule: rule, date: due, in: context)
             rule.lastGeneratedDate = due
-            guard let next = calendar.date(byAdding: .month, value: 1, to: due) else { break }
-            due = next
         }
 
         // One-time processing fee (charged once, not spread across installments).

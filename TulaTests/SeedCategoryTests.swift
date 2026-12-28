@@ -30,6 +30,14 @@ struct SeedCategoryTests {
         #expect(Set(names).count == names.count)
     }
 
+    @Test("the defaults are alphabetical, with Other last")
+    func alphabetical() {
+        let names = SeedData.defaultCategories.map(\.name)
+        #expect(names.last == "Other")
+        let rest = Array(names.dropLast())
+        #expect(rest == rest.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+    }
+
     @Test("an existing install gets the new categories once, and petrol moves to Fuel")
     func migration() throws {
         let defaults = UserDefaults.standard

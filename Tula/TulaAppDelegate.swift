@@ -26,6 +26,7 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        KeyboardDismissal.shared.start()
         NotificationManager.registerCategories()
         LogRecurringIntent.logOccurrence = { id, due in await RecurringConfirmationHandler.logOccurrence(ruleID: id, dueDate: due) }
 
@@ -188,6 +189,14 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             await DebtNotifications.handle(response)
             return
         }
+        if DeliveryCheckIns.handles(categoryID: categoryID) {
+            await DeliveryCheckIns.handle(response)
+            return
+        }
+        if NudgeCenter.handles(categoryID: categoryID) {
+            await NudgeCenter.handle(response)
+            return
+        }
 
         // Lock Screen actions on the nightly log reminder. Handled before the
         // route check so the text field and "Nothing spent" work regardless of
@@ -347,13 +356,8 @@ enum RecurringConfirmationHandler {
         )
         guard let rule = (try? context.fetch(descriptor))?.first else { return }
 
-        RecurringEngine.createTransaction(rule: rule, date: dueDate, in: context, fallbackName: fallbackName, manual: true)
-        // Advance the boundary so nextDueDate() doesn't have to walk
-        // from startDate through every past occurrence.
-        if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < dueDate {
-            rule.lastGeneratedDate = dueDate
-        }
-        if rule.isBill { rule.lastPaidDate = .now }
+        RecurringEngine.logOccurrence(rule: rule, due: dueDate, paidOn: RecurringEngine.defaultPaidDate(for: rule, due: dueDate),
+                                      in: context, fallbackName: fallbackName)
         // With bills paid this way, bills still due stay on the Upcoming widget.
         context.safeSave(); WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
         NotificationManager.refreshDailyReminder(using: context)

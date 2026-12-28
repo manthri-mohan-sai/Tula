@@ -10,6 +10,8 @@ struct RecurringRulesView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \RecurringRule.createdAt) private var allRules: [RecurringRule]
+    @Query(sort: \Category.sortOrder) private var allCategories: [Category]
+    @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var allAccounts: [Account]
     @PrimaryCurrency private var currencyCode
 
     /// Rules beyond the Free cap after a downgrade ("Paused · Plus").
@@ -21,15 +23,22 @@ struct RecurringRulesView: View {
     }
 
     @State private var showingAdd = false
+    @State private var showingAddEMI = false
     @State private var editingRule: RecurringRule?
     @State private var ruleToDelete: RecurringRule?
     @State private var showingDeleteConfirm = false
     @State private var ruleToLog: RecurringRule?
     @State private var logDate: Date?
-    @State private var showingLogConfirm = false
     @State private var showingVariableAmountSheet = false
     @State private var variableAmount: Double = 0
     @State private var sheetLogDate: Date = .now
+    /// For a late payment: nil until the user says when it was paid.
+    @State private var paidWhen: PaidWhen?
+    /// The payment just logged: named with its date, and open to Undo or a new date.
+    @State private var logged: LoggedPayment?
+    @State private var redating: LoggedPayment?
+    /// A rule just created with "Not yet", which turned on asking.
+    @State private var leftDue: LeftDuePayment?
 
     let showOnlyOverdue: Bool
 
@@ -88,17 +97,34 @@ struct RecurringRulesView: View {
                 }
                 if !showOnlyOverdue {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            Haptics.tap()
-                            showingAdd = true
+                        Menu {
+                            Button {
+                                showingAdd = true
+                            } label: {
+                                Label("Recurring Payment", systemImage: "repeat")
+                            }
+                            Button {
+                                showingAddEMI = true
+                            } label: {
+                                Label("EMI", systemImage: "calendar.badge.clock")
+                            }
                         } label: {
                             Image(systemName: "plus")
                         }
+                        .accessibilityLabel("Add")
                     }
                 }
             }
             .sheet(isPresented: $showingAdd) {
-                RecurringRuleFormView()
+                RecurringRuleFormView(onLogged: { logged = $0 }, onLeftDue: { leftDue = $0 })
+            }
+            .sheet(isPresented: $showingAddEMI) {
+                EMISetupSheet(
+                    accounts: allAccounts.filter { !$0.isArchived },
+                    categories: allCategories.filter { !$0.isArchived },
+                    currencyCode: currencyCode,
+                    title: "New EMI"
+                )
             }
             .sheet(item: $editingRule) { rule in
                 RecurringRuleFormView(rule: rule)
@@ -106,6 +132,42 @@ struct RecurringRulesView: View {
             .sheet(isPresented: $showingVariableAmountSheet) {
                 variableAmountSheet
             }
+            .sheet(item: $redating) { payment in
+                PaidDateSheet(paidOn: payment.paidOn) { day in
+                    payment.move(to: day, in: context)
+                    logged = payment.dated(day)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let logged {
+                    LoggedPaymentBanner(
+                        payment: logged,
+                        currencyCode: currencyCode,
+                        onUndo: { undo(logged) },
+                        onChangeDate: { redating = logged }
+                    )
+                    .padding(.horizontal, Spacing.lg)
+                    .padding(.bottom, Spacing.md)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    // Held while the date is being changed; restarts for each new payment or date.
+                    .task(id: redating == nil ? logged.bannerID : nil) {
+                        guard redating == nil else { return }
+                        try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 14 : 7))
+                        if !Task.isCancelled { self.logged = nil }
+                    }
+                } else if let leftDue {
+                    LeftDueBanner(payment: leftDue)
+                        .padding(.horizontal, Spacing.lg)
+                        .padding(.bottom, Spacing.md)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .task(id: leftDue.id) {
+                            try? await Task.sleep(for: .seconds(UIAccessibility.isVoiceOverRunning ? 14 : 7))
+                            if !Task.isCancelled { self.leftDue = nil }
+                        }
+                }
+            }
+            .animation(AppAnimation.adaptive(AppAnimation.snappy), value: logged?.bannerID)
+            .animation(AppAnimation.adaptive(AppAnimation.snappy), value: leftDue?.id)
         }
         .presentationDragIndicator(.hidden)
     }
@@ -218,26 +280,10 @@ struct RecurringRulesView: View {
         } message: { rule in
             Text("“\(rule.name)” will be permanently removed.")
         }
-        .alert(
-            "Log this rule?",
-            isPresented: Binding(
-                get: { showingLogConfirm && ruleToLog != nil },
-                set: { if !$0 { showingLogConfirm = false; ruleToLog = nil } }
-            ),
-            presenting: ruleToLog
-        ) { rule in
-            Button("Log") {
-                if let date = logDate { logRule(rule, date: date) }
-            }
-            Button("Cancel", role: .cancel) { }
-        } message: { rule in
-            Text("This will record \(Currency.format(rule.amount, code: currencyCode)) as an expense.")
-        }
     }
 
-    /// Amount + date/time input sheet — shown when logging a variable-amount
-    /// rule, or any rule whose stored amount is 0, so the user can enter
-    /// the actual amount and confirm (or adjust) when it was paid.
+    /// Amount and paid date, for a payment that isn't simply "due today, usual amount":
+    /// late, early, or an amount that varies.
     private var variableAmountSheet: some View {
         NavigationStack {
             Form {
@@ -253,7 +299,7 @@ struct RecurringRulesView: View {
                         )
                     }
                 } header: {
-                    Text("How much was this?")
+                    Text("Amount")
                         .font(.tula(.subheadline, weight: .medium))
                 } footer: {
                     Group {
@@ -265,13 +311,20 @@ struct RecurringRulesView: View {
                 }
 
                 Section {
-                    DatePicker("Date", selection: $sheetLogDate, displayedComponents: .date)
-                    DatePicker("Time", selection: $sheetLogDate, displayedComponents: .hourAndMinute)
+                    if let logDate, asksWhen {
+                        PaidWhenRows(due: logDate, when: $paidWhen, other: $sheetLogDate)
+                    } else {
+                        if let logDate {
+                            LabeledContent("Due", value: logDate.formatted(.dateTime.day().month(.abbreviated).year()))
+                        }
+                        DatePicker("Paid on", selection: $sheetLogDate, in: ...Date.now, displayedComponents: .date)
+                        DatePicker("Time", selection: $sheetLogDate, in: ...Date.now, displayedComponents: .hourAndMinute)
+                    }
                 } header: {
-                    Text("When")
+                    Text(asksWhen ? "When did you pay?" : "When")
                         .font(.tula(.subheadline, weight: .medium))
                 } footer: {
-                    Text("Defaults to the scheduled date. Change if you're logging late or backdating.")
+                    Text(paidSheetFooter)
                         .font(.tula(.footnote))
                 }
             }
@@ -283,52 +336,34 @@ struct RecurringRulesView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Log") {
-                        guard let rule = ruleToLog else { return }
-                        // Pass logDate as originalDueDate so the notification
-                        // keyed on the scheduled date is cancelled even when
-                        // the user picks a different date in the sheet.
-                        logRule(rule, date: sheetLogDate, customAmount: variableAmount, originalDueDate: logDate)
+                        guard let rule = ruleToLog, let due = logDate else { return }
+                        let paidOn = asksWhen ? paidWhen?.date(due: due, other: sheetLogDate) : sheetLogDate
+                        guard let paidOn else { return }
+                        logPayment(rule, due: due, paidOn: paidOn, amount: variableAmount)
                         showingVariableAmountSheet = false
                     }
                     .fontWeight(.semibold)
-                    .disabled(variableAmount <= 0)
+                    .disabled(variableAmount <= 0 || (asksWhen && paidWhen == nil))
                 }
             }
         }
         .presentationDetents([.medium, .large])
     }
 
-    /// Skips the next occurrence of a recurring rule. For overdue rules,
-    /// advances `lastGeneratedDate` (and `lastPaidDate` for bills) past
-    /// all overdue dates so the overdue tag clears immediately. For
-    /// non-overdue rules, pauses until just after the next due date.
+    /// Skips what's waiting: every overdue occurrence, or else the next one. The date is
+    /// marked handled, so it can't come back as overdue or be logged later.
     private func skipNextOccurrence(_ rule: RecurringRule) {
-        let overdueDates = RecurringEngine.overdueDates(for: rule)
-        if !overdueDates.isEmpty {
-            // Skip all overdue occurrences by advancing the boundary
-            withAnimation(AppAnimation.snappy) {
-                if let latest = overdueDates.last {
-                    RecurringEngine.skipOccurrence(rule: rule, dueDate: latest)
-                    if rule.isBill {
-                        rule.lastPaidDate = .now
-                    }
-                }
-                context.safeSave()
-            }
-        } else {
-            guard let nextDue = RecurringEngine.nextDueDate(for: rule) else { return }
-            // Pause until the day after the next due date
-            let resumeDate = Calendar.current.date(byAdding: .day, value: 1, to: nextDue) ?? nextDue
-            withAnimation(AppAnimation.snappy) {
-                rule.isPaused = true
-                rule.pausedUntil = resumeDate
-                context.safeSave()
-            }
+        guard let due = RecurringEngine.overdueDates(for: rule).last ?? RecurringEngine.pendingDate(for: rule) else { return }
+        withAnimation(AppAnimation.snappy) {
+            RecurringEngine.skipOccurrence(rule: rule, dueDate: due)
+            context.safeSave()
         }
-        NotificationManager.cancelConfirmations(for: rule.id)
         if rule.isBill {
             BillReminderEngine.cancelBillNotifications(for: rule.id)
         }
+        // Clears the skipped day's alert and queues the ones after it.
+        NotificationManager.cancelConfirmations(for: rule.id)
+        RecurringEngine.generateMissingInBackground(context.container)
         Haptics.success()
     }
 
@@ -351,7 +386,7 @@ struct RecurringRulesView: View {
             rule.pausedUntil = nil
             context.safeSave()
         }
-        RecurringEngine.generateMissing(in: context)
+        RecurringEngine.generateMissingInBackground(context.container)
         Haptics.success()
     }
 
@@ -364,71 +399,50 @@ struct RecurringRulesView: View {
         Haptics.success()
     }
 
-    /// Route the "Mark Paid" action. Fixed-amount rules (amount > 0) show a
-    /// simple confirmation dialog; variable-amount or zero-amount rules open
-    /// the amount + date sheet so the user can enter the actual bill amount.
+    /// Due today at its usual amount: logged straight away, and the banner names the date.
+    /// Late, early or a varying amount: the sheet asks, since the date isn't obvious.
     private func markPaid(_ rule: RecurringRule) {
-        let overdueDates = RecurringEngine.overdueDates(for: rule)
-        let date = overdueDates.first ?? RecurringEngine.nextDueDate(for: rule) ?? .now
-        ruleToLog = rule
-        logDate = date
-
-        if rule.isVariable || rule.amount == 0 {
-            // Pre-fill with prediction (uses history) or fall back to rule amount.
-            let prediction = SmartAmountPredictor.predict(for: rule, on: date)
-            variableAmount = prediction.amount
-            sheetLogDate = defaultSheetDate(rule: rule, scheduledDate: date)
-            showingVariableAmountSheet = true
-        } else {
-            showingLogConfirm = true
+        guard let due = RecurringEngine.pendingDate(for: rule) else { return }
+        if Calendar.current.isDateInToday(due), !rule.isVariable, rule.amount > 0 {
+            logPayment(rule, due: due, paidOn: .now)
+            return
         }
+        ruleToLog = rule
+        logDate = due
+        variableAmount = rule.isVariable || rule.amount == 0
+            ? SmartAmountPredictor.predict(for: rule, on: due).amount
+            : rule.amount
+        sheetLogDate = RecurringEngine.defaultPaidDate(for: rule, due: due)
+        paidWhen = nil
+        showingVariableAmountSheet = true
     }
 
-    /// Returns a default date/time for the amount sheet.
-    /// - For rules with a specific time, use the scheduled date as-is.
-    /// - For all-day rules (hasSpecificTime == false), keep the scheduled
-    ///   calendar date but substitute the current wall-clock time so the
-    ///   picker doesn't show midnight as the default.
-    private func defaultSheetDate(rule: RecurringRule, scheduledDate: Date) -> Date {
-        guard !rule.hasSpecificTime else { return scheduledDate }
-        let cal = Calendar.current
-        let scheduledComponents = cal.dateComponents([.year, .month, .day], from: scheduledDate)
-        let nowComponents = cal.dateComponents([.hour, .minute], from: Date())
-        var merged = scheduledComponents
-        merged.hour = nowComponents.hour
-        merged.minute = nowComponents.minute
-        return cal.date(from: merged) ?? scheduledDate
-    }
-
-    /// Log a recurring rule occurrence as an expense. When `customAmount`
-    /// is provided (variable-amount bills), the expense is created with
-    /// that amount. `originalDueDate` is the scheduled date used to key
-    /// the pending notification — needed when the user picks a different
-    /// date in the sheet so we still cancel the right notification.
-    private func logRule(_ rule: RecurringRule, date: Date, customAmount: Double? = nil, originalDueDate: Date? = nil) {
+    private func logPayment(_ rule: RecurringRule, due: Date, paidOn: Date, amount: Double? = nil) {
         Haptics.success()
         withAnimation(AppAnimation.snappy) {
-            RecurringEngine.createTransaction(rule: rule, date: date, in: context, customAmount: customAmount,
-                                              scheduled: originalDueDate ?? date, manual: true)
-            if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < date {
-                rule.lastGeneratedDate = date
-            }
-            // Update lastPaidDate for bill rules so the overdue tag clears.
-            // Use .now (not the overdue date) so BillReminderEngine sees it
-            // as paid in the current month — matches markAsPaid semantics.
-            if rule.isBill {
-                rule.lastPaidDate = .now
-            }
-            context.safeSave()
-            WidgetRefresh.refresh(using: context)
+            logged = LoggedPayment.log(rule, due: due, paidOn: paidOn, amount: amount, in: context)
         }
-        // Cancel notification keyed on the original scheduled due date.
-        // If the user changed the date in the sheet, also cancel by that
-        // date so we don't leave a stale notification behind.
-        NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: date)
-        if let original = originalDueDate, !Calendar.current.isDate(original, inSameDayAs: date) {
-            NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: original)
+    }
+
+    private func undo(_ payment: LoggedPayment) {
+        Haptics.warning()
+        withAnimation(AppAnimation.snappy) {
+            payment.undo(in: context)
+            logged = nil
         }
+    }
+
+    private var asksWhen: Bool {
+        guard let rule = ruleToLog, let due = logDate else { return false }
+        return RecurringEngine.asksPaidDate(for: rule, due: due)
+    }
+
+    /// Which payment this covers and when the next one is.
+    private var paidSheetFooter: String {
+        guard let rule = ruleToLog, let due = logDate else { return "" }
+        let next = RecurringEngine.occurrence(after: due, for: rule).formatted(.dateTime.day().month(.abbreviated))
+        let early = due > .now && !Calendar.current.isDateInToday(due)
+        return early ? "You're paying early. Next due \(next)." : "Next due \(next)."
     }
 
     private func monthlyTotal(for rules: [RecurringRule]) -> Double {
@@ -470,7 +484,7 @@ struct RecurringRulesView: View {
             VStack(spacing: 4) {
                 Text("No recurring rules yet")
                     .font(.tula(.subheadline, weight: .semibold))
-                Text("Add subscriptions, rent, or recurring bills\nso they auto-log each month")
+                Text("Add subscriptions, rent, bills or EMIs\nso they auto-log each month")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -537,12 +551,16 @@ private struct RuleRow: View {
             return rule.outstandingAmount > 0 ? "\(progress) · \(left) left" : "\(progress) · done"
         }
         if rule.isBill {
-            let countdown = BillReminderEngine.countdownLabel(for: rule)
-            return "\(countdown) · \(rule.cadenceLabel)"
+            // The badge has the countdown; this has the date.
+            guard let due = RecurringEngine.pendingDate(for: rule) else { return rule.cadenceLabel.capitalized }
+            // Once it's due, say why Tula hasn't logged it.
+            let waits = rule.confirmationRequired && (due < .now || Calendar.current.isDateInToday(due))
+            return "Due \(due.formatted(.dateTime.day().month(.abbreviated))) · \(waits ? "asks first" : rule.cadenceLabel)"
         }
-        if let next = RecurringEngine.nextDueDate(for: rule) {
+        if let next = RecurringEngine.pendingDate(for: rule) {
             let nextStr = next.formatted(.dateTime.day().month(.abbreviated))
-            return "Next: \(nextStr) · \(rule.cadenceLabel)"
+            if Calendar.current.isDateInToday(next) { return "Due today · \(rule.cadenceLabel)" }
+            return "\(next < .now ? "Not logged" : "Next"): \(nextStr) · \(rule.cadenceLabel)"
         }
         return rule.cadenceLabel.capitalized
     }
@@ -550,9 +568,9 @@ private struct RuleRow: View {
     /// True when a relationship this rule depends on has been deleted.
     /// Expense rules need a category; transfer rules need from/to accounts.
     /// Only warns for rules that have actually generated transactions
-    /// (lastGeneratedDate != nil), so brand-new rules aren't flagged.
+    /// so brand-new rules aren't flagged.
     private var hasOrphanedRelationship: Bool {
-        guard rule.lastGeneratedDate != nil else { return false }
+        guard RecurringEngine.hasHandledOccurrence(rule) else { return false }
         switch rule.kind {
         case .expense:
             return rule.category == nil || rule.account == nil
@@ -604,7 +622,7 @@ private struct RuleRow: View {
                     .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text(subtitle)
-                    .font(.tula(.caption))
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
             }
 
@@ -613,7 +631,7 @@ private struct RuleRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 if rule.isVariable {
                     Text("Varies")
-                        .font(.tula(.caption, weight: .medium))
+                        .font(.tula(.footnote, weight: .medium))
                         .foregroundStyle(.secondary)
                 } else {
                     Text(Currency.format(rule.amount, code: currencyCode))
@@ -663,6 +681,14 @@ struct RecurringRuleFormView: View {
     @State private var deletePending = false
 
     let existingRule: RecurringRule?
+    /// The first payment was logged while creating the rule.
+    var onLogged: ((LoggedPayment) -> Void)?
+    /// "Not yet" turned on asking for a rule that would have logged itself.
+    var onLeftDue: ((LeftDuePayment) -> Void)?
+    /// Set while asking about payments that are already due as the rule is created.
+    @State private var passedDues: PassedDues?
+    /// The sheet's answer, saved once the sheet has closed: the form can't close under it.
+    @State private var firstPaymentAnswer: FirstPayment?
 
     // MARK: State
 
@@ -698,8 +724,11 @@ struct RecurringRuleFormView: View {
     @State private var notify: Bool
     @State private var showingDeleteConfirm = false
 
-    init(rule: RecurringRule? = nil) {
+    init(rule: RecurringRule? = nil, onLogged: ((LoggedPayment) -> Void)? = nil,
+         onLeftDue: ((LeftDuePayment) -> Void)? = nil) {
         self.existingRule = rule
+        self.onLogged = onLogged
+        self.onLeftDue = onLeftDue
         if let r = rule {
             _name = State(initialValue: r.name)
             _amount = State(initialValue: r.amount)
@@ -861,10 +890,18 @@ struct RecurringRuleFormView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
+                    Button("Save", action: saveTapped)
                         .disabled(!canSave || isPausedByPlan)
                         .fontWeight(.semibold)
                 }
+            }
+            .sheet(item: $passedDues, onDismiss: saveFirstPaymentAnswer) { passed in
+                FirstPaymentSheet(
+                    passed: passed,
+                    onPaid: { firstPaymentAnswer = .paidOnTime(passed.dues) },
+                    onNotYet: { firstPaymentAnswer = .due(from: passed.dues.first) },
+                    onStartNext: { firstPaymentAnswer = .startFrom(passed.next) }
+                )
             }
         }
     }
@@ -1354,9 +1391,76 @@ struct RecurringRuleFormView: View {
 
     // MARK: Actions
 
-    private func save() {
+    /// What to do with the payments a new rule starts with.
+    private enum FirstPayment {
+        /// Each one was paid on its due date.
+        case paidOnTime([Date])
+        /// Still to pay, from this date (nil: the start date).
+        case due(from: Date?)
+        /// Leave out everything before this date.
+        case startFrom(Date)
+        /// An edited rule moved to a past start date: nothing is logged for that day.
+        case unchanged
+    }
+
+    private func saveTapped() {
+        if isEditing {
+            save(first: startDate < Calendar.current.startOfDay(for: .now) ? .unchanged : .due(from: nil))
+            return
+        }
+        let dues = RecurringEngine.passedDueDates(forNew: scheduleProbe())
+        let onlyToday = dues.count == 1 && Calendar.current.isDateInToday(dues[0])
+        guard let last = dues.last, !(onlyToday && isVariable) else {
+            save(first: .due(from: nil))
+            return
+        }
+        passedDues = PassedDues(
+            dues: dues,
+            next: RecurringEngine.occurrence(after: last, for: scheduleProbe()),
+            name: name.trimmingCharacters(in: .whitespaces),
+            amount: isVariable ? nil : Currency.format(amount, code: currencyCode),
+            isBill: isBill,
+            asksAlready: confirmationRequired,
+            isMonthly: frequency == .monthly
+        )
+    }
+
+    private func saveFirstPaymentAnswer() {
+        guard let answer = firstPaymentAnswer else { return }
+        firstPaymentAnswer = nil
+        save(first: answer)
+    }
+
+    /// Only the schedule, never inserted: linking a category or account would insert it.
+    private func scheduleProbe() -> RecurringRule {
+        let probe = RecurringRule(name: name, amount: amount, kind: kind, dayOfMonth: dayOfMonth,
+                                  frequency: frequency, startDate: startDate)
+        if frequency == .weekly { probe.weekdaysSet = weekdays }
+        probe.customInterval = customInterval
+        probe.customUnit = customUnit
+        probe.endDate = hasEndDate ? endDate : nil
+        return probe
+    }
+
+    private func save(first: FirstPayment) {
+        var paid: LoggedPayment?
+        var waiting: LeftDuePayment?
+        // An unpaid one can only wait if Tula asks: a rule that logs itself would log it at once.
+        if case .due(let from?) = first, !confirmationRequired {
+            waiting = LeftDuePayment(name: name, due: from)
+        }
         if let rule = existingRule {
+            let calendar = Calendar.current
+            let startMoved = !calendar.isDate(rule.startDate, inSameDayAs: startDate)
+            let isNew = !RecurringEngine.hasHandledOccurrence(rule)
             applyChanges(to: rule)
+            if startMoved, isNew {
+                if case .due = first {
+                    rule.lastGeneratedDate = RecurringEngine.boundaryIncludingStart(startDate)
+                } else {
+                    rule.lastGeneratedDate = nil
+                }
+            }
         } else {
             let rule = RecurringRule(
                 name: name,
@@ -1367,7 +1471,20 @@ struct RecurringRuleFormView: View {
                 startDate: startDate
             )
             applyChanges(to: rule)
+            if waiting != nil { rule.confirmationRequired = true }
             context.insert(rule)
+            switch first {
+            case .paidOnTime(let dues):
+                begin(rule, on: dues.first)
+                paid = LoggedPayment.logOnTime(rule, dues: dues, in: context)
+            case .due(let from):
+                begin(rule, on: from)
+            case .startFrom(let next):
+                rule.startDate = next
+                rule.lastGeneratedDate = RecurringEngine.boundaryIncludingStart(next)
+            case .unchanged:
+                break
+            }
         }
         context.safeSave(); WidgetRefresh.refresh(using: context)
         // Re-run the engine so any new confirmation rule starts firing
@@ -1375,7 +1492,7 @@ struct RecurringRuleFormView: View {
         // new time/amount), instead of waiting for the next app launch.
         // For auto-log rules this also generates any past-due
         // occurrences if startDate is in the past.
-        RecurringEngine.generateMissing(in: context)
+        RecurringEngine.generateMissingInBackground(context.container)
         // Reschedule bill reminders if this is a bill rule
         if isBill {
             let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(
@@ -1385,6 +1502,15 @@ struct RecurringRuleFormView: View {
         }
         Haptics.success()
         dismiss()
+        if let paid { onLogged?(paid) }
+        if let waiting { onLeftDue?(waiting) }
+    }
+
+    /// Counts the start date as a due date. A first payment from before it (due on the 23rd,
+    /// created on the 27th) moves the start date back to that payment.
+    private func begin(_ rule: RecurringRule, on firstDue: Date?) {
+        if let firstDue, firstDue < Calendar.current.startOfDay(for: rule.startDate) { rule.startDate = firstDue }
+        rule.lastGeneratedDate = RecurringEngine.boundaryIncludingStart(rule.startDate)
     }
 
     /// Copies state into the given rule. Shared between edit (mutate
@@ -1486,8 +1612,9 @@ private struct MonthGroups {
         }
         var dueWithDate: [(RecurringRule, Date)] = []
         for rule in rules {
-            let next = RecurringEngine.nextDueDate(for: rule)
-            let loggedThisMonth = [rule.lastGeneratedDate, rule.lastPaidDate]
+            let next = RecurringEngine.pendingDate(for: rule, now: now, calendar: calendar)
+            let handled = RecurringEngine.hasHandledOccurrence(rule, calendar: calendar) ? rule.lastGeneratedDate : nil
+            let loggedThisMonth = [handled, rule.lastPaidDate]
                 .compactMap { $0 }
                 .contains { month.contains($0) }
             if let next, next < month.end {
@@ -1499,6 +1626,6 @@ private struct MonthGroups {
             }
         }
         due = dueWithDate.sorted { $0.1 < $1.1 }.map(\.0)
-        later.sort { (RecurringEngine.nextDueDate(for: $0) ?? .distantFuture) < (RecurringEngine.nextDueDate(for: $1) ?? .distantFuture) }
+        later.sort { (RecurringEngine.pendingDate(for: $0) ?? .distantFuture) < (RecurringEngine.pendingDate(for: $1) ?? .distantFuture) }
     }
 }

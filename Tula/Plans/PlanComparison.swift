@@ -152,8 +152,8 @@ struct PlanComparisonView: View {
     }
 
     private func groupTitle(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.tula(.caption, weight: .semibold))
+        Text(title)
+            .font(.tula(.subheadline, weight: .semibold))
             .foregroundStyle(.secondary)
     }
 

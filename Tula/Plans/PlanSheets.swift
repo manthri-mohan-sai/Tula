@@ -48,12 +48,12 @@ struct TrialEndingSheet: View {
                     .frame(width: 56, height: 56)
                     .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
                     .accessibilityHidden(true)
-                Text(eyebrow.uppercased())
-                    .font(.tula(.caption, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(Color.tulaBrandFallback)
                 Text(ending.isPromo ? "Your time with Tula Pro" : "14 days with Tula Pro")
                     .font(.tula(.title3, weight: .bold))
+                    .multilineTextAlignment(.center)
+                Text(eyebrow)
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
 

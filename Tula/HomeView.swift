@@ -99,6 +99,8 @@ struct HomeView: View {
     @State private var showingVoiceOverlay = false
     @State private var expenseToDelete: Expense?
     @State private var emiConvertExpense: Expense?
+    /// Replaced by an EMI; deleted once the form showing it has closed.
+    @State private var emiReplacedExpense: Expense?
     @State private var showingSettings = false
     @State private var showingRecurring = false
     @State private var showingOverdueOnly = false
@@ -267,7 +269,7 @@ struct HomeView: View {
         }
         let descriptor = FetchDescriptor<Expense>(predicate: #Predicate { ids.contains($0.id) })
         let fetched = (try? context.fetch(descriptor)) ?? []
-        let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        let order = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         recentRows = fetched.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
     }
 
@@ -729,7 +731,8 @@ struct HomeView: View {
                     message: toast,
                     onUndo: toastUndoAction != nil ? { performUndo() } : nil
                 )
-                .padding(.top, Spacing.xs)
+                .padding(.top, Spacing.lg)
+                .padding(.horizontal, Spacing.lg)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -858,7 +861,7 @@ struct HomeView: View {
                     onDismissOlder: dismissOlderCatchUpDays
                 )
             }
-            .sheet(item: $emiConvertExpense) { expense in
+            .sheet(item: $emiConvertExpense, onDismiss: deleteEMIReplacedExpense) { expense in
                 EMISetupSheet(
                     accounts: allAccounts.filter { !$0.isArchived },
                     categories: allCategories.filter { !$0.isArchived },
@@ -869,8 +872,7 @@ struct HomeView: View {
                     currencyCode: currencyCode
                 ) {
                     // Replace the one-off expense with the installment plan.
-                    context.delete(expense)
-                    RecurringEngine.generateMissing(in: context)
+                    emiReplacedExpense = expense
                 }
             }
             .sheet(isPresented: $showingShareSheet) {
@@ -882,10 +884,11 @@ struct HomeView: View {
                 LogAmountSheetView(
                     item: item,
                     currencyCode: currencyCode,
-                    onLog: { rule, date, amount in
+                    onLog: { rule, date, paidOn, amount in
                         logUpcoming(
                             rule: rule,
                             date: date,
+                            paidOn: paidOn,
                             customAmount: amount
                         )
                     },
@@ -948,7 +951,7 @@ struct HomeView: View {
             checkAPIKeyPrompt()
         }
         .onChange(of: allRecurringRules.count) { _, _ in
-            refreshRecurringCaches()
+            refreshRecurringCaches(newRulesOnly: true)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -2353,11 +2356,26 @@ struct HomeView: View {
     /// appear and again after actions that change rule state (log, skip,
     /// rule add/delete). Cheap filtering (paused, fulfilled, dismissed)
     /// still runs per-render via the computed properties above.
-    private func refreshRecurringCaches() {
+    private func deleteEMIReplacedExpense() {
+        guard let expense = emiReplacedExpense else { return }
+        emiReplacedExpense = nil
+        context.delete(expense)
+        context.safeSave()
+        WidgetRefresh.refresh(using: context)
+    }
+
+    /// `newRulesOnly` keeps what's known about the other rules: a prediction reads a rule's whole history.
+    private func refreshRecurringCaches(newRulesOnly: Bool = false) {
         var nextDates: [UUID: Date] = [:]
         var overdueDates: [UUID: [Date]] = [:]
         var predictions: [UUID: SmartAmountPredictor.Prediction] = [:]
         for rule in allRecurringRules where !rule.isPaused {
+            if newRulesOnly, let next = cachedNextDueDates[rule.id] {
+                nextDates[rule.id] = next
+                overdueDates[rule.id] = cachedOverdueDates[rule.id]
+                predictions[rule.id] = cachedPredictions[rule.id]
+                continue
+            }
             if let next = RecurringEngine.nextDueDate(for: rule) {
                 nextDates[rule.id] = next
                 predictions[rule.id] = SmartAmountPredictor.predict(
@@ -2408,8 +2426,13 @@ struct HomeView: View {
     ) {
         let horizon = catchUpHorizon > 0
             ? Date(timeIntervalSince1970: catchUpHorizon) : nil
+        // The index already holds every date and amount; fetching them all again stalls the screen.
+        let index = SpendingIndex.shared
+        let saved = index.isCurrent
+            ? index.records.map { CatchUpDetector.Entry(date: $0.date, amount: $0.paid) }
+            : fetchAllExpenses().map { CatchUpDetector.Entry($0) }
         catchUpState = CatchUpDetector.state(
-            expenses: fetchAllExpenses() + extra,
+            entries: saved + extra.map { CatchUpDetector.Entry($0) },
             noSpendDays: noSpendDays,
             recurringRules: allRecurringRules,
             overdueDates: overdueDates ?? cachedOverdueDates,
@@ -2591,32 +2614,20 @@ struct HomeView: View {
     private func logUpcoming(
         rule: RecurringRule,
         date: Date,
+        paidOn: Date,
         customAmount: Double? = nil
     ) {
         Haptics.success()
         withAnimation(AppAnimation.snappy) {
-            RecurringEngine.createTransaction(
-                rule: rule,
-                date: date,
-                in: context,
-                customAmount: customAmount,
-                manual: true
-            )
-            // Advance the boundary so the engine treats this occurrence
-            // as handled — prevents the overdue card from persisting.
-            if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < date {
-                rule.lastGeneratedDate = date
-            }
-            if rule.isBill {
-                rule.lastPaidDate = .now
-            }
+            RecurringEngine.logOccurrence(rule: rule, due: date, paidOn: paidOn, in: context, customAmount: customAmount)
             context.safeSave()
             WidgetRefresh.refresh(using: context)
         }
         NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: date)
         refreshRecurringCaches()
         triggerSavePulse()
-        showToast("Logged \(rule.name)")
+        let day = Calendar.current.isDateInToday(paidOn) ? "today" : paidOn.formatted(.dateTime.day().month(.abbreviated))
+        showToast("Logged \(rule.name) for \(day)")
     }
 
     private func contextIcon(for context: HomeContext) -> String {
@@ -2684,7 +2695,7 @@ struct HomeView: View {
             }
             return dueLabel
         case .overdue(let rule, let date):
-            let dueLabel = overdueRelativeLabel(for: date)
+            let dueLabel = overdueRelativeLabel(for: date, hasTime: rule.hasSpecificTime)
             // Compute prediction for the ACTUAL overdue date, not the
             // cached next-due-date prediction. The cache stores predictions
             // for the next occurrence (e.g. Wednesday), but the overdue
@@ -2725,10 +2736,10 @@ struct HomeView: View {
         return "Due \(date.formatted(.dateTime.day().month(.abbreviated)))"
     }
 
-    private func overdueRelativeLabel(for date: Date) -> String {
+    private func overdueRelativeLabel(for date: Date, hasTime: Bool) -> String {
         let cal = Calendar.current
         if cal.isDateInYesterday(date) { return "Overdue · yesterday" }
-        if cal.isDateInToday(date) { return "Overdue · earlier today" }
+        if cal.isDateInToday(date) { return hasTime ? "Overdue · earlier today" : "Due today" }
         let days = cal.dateComponents([.day], from: date, to: .now).day ?? 0
         if days <= 7 { return String(inflecting: "Overdue · ^[\(days) day](inflect: true) ago") }
         return
@@ -3395,18 +3406,23 @@ private struct SwipeableContextRow<Content: View>: View {
 private struct LogAmountSheetView: View {
     let item: LogConfirmationItem
     let currencyCode: String
-    let onLog: (RecurringRule, Date, Double) -> Void
+    /// Rule, the occurrence it covers, the day it was paid, amount.
+    let onLog: (RecurringRule, Date, Date, Double) -> Void
     let onMarkPaid: (RecurringRule, Date) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var amountValue: Double
+    @State private var paidOn: Date
+    /// For a late payment: nil until the user says when it was paid.
+    @State private var paidWhen: PaidWhen?
+    private var asksWhen: Bool { RecurringEngine.asksPaidDate(for: item.rule, due: item.date) }
     /// Hero amount size, scaled with Dynamic Type relative to `.largeTitle`.
-    @ScaledMetric(relativeTo: .largeTitle) private var heroFontSize: CGFloat = 48
+    @ScaledMetric(relativeTo: .largeTitle) private var heroFontSize: CGFloat = 42
 
     init(
         item: LogConfirmationItem,
         currencyCode: String,
-        onLog: @escaping (RecurringRule, Date, Double) -> Void,
+        onLog: @escaping (RecurringRule, Date, Date, Double) -> Void,
         onMarkPaid: @escaping (RecurringRule, Date) -> Void
     ) {
         self.item = item
@@ -3414,6 +3430,7 @@ private struct LogAmountSheetView: View {
         self.onLog = onLog
         self.onMarkPaid = onMarkPaid
         _amountValue = State(initialValue: item.amount)
+        _paidOn = State(initialValue: RecurringEngine.defaultPaidDate(for: item.rule, due: item.date))
     }
 
     var body: some View {
@@ -3520,11 +3537,14 @@ private struct LogAmountSheetView: View {
             detailRow(
                 icon: "calendar",
                 color: .blue,
-                title: "Date",
+                title: "Due",
                 value: item.date.formatted(
                     .dateTime.weekday(.abbreviated).day().month(.abbreviated)
                 )
             )
+            Divider().padding(.leading, 56)
+
+            paidOnRow
             Divider().padding(.leading, 56)
 
             detailRow(
@@ -3539,6 +3559,38 @@ private struct LogAmountSheetView: View {
                 .fill(Color(.secondarySystemGroupedBackground))
         )
         .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder
+    private var paidOnRow: some View {
+        if asksWhen {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("When did you pay?")
+                    .font(.tula(.footnote, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                PaidWhenRows(due: item.date, when: $paidWhen, other: $paidOn)
+                    .font(.tula(.subheadline))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        } else {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark")
+                    .font(.tula(.subheadline, weight: .medium))
+                    .foregroundStyle(.green)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Color.green.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .padding(.leading, 16)
+                DatePicker("Paid on", selection: $paidOn, in: ...Date.now, displayedComponents: .date)
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 16)
+            }
+            .padding(.vertical, 5)
+        }
     }
 
     private func detailRow(
@@ -3577,7 +3629,9 @@ private struct LogAmountSheetView: View {
     private var logButton: some View {
         VStack(spacing: 12) {
             Button {
-                onLog(item.rule, item.date, amountValue)
+                let day = asksWhen ? paidWhen?.date(due: item.date, other: paidOn) : paidOn
+                guard let day else { return }
+                onLog(item.rule, item.date, day, amountValue)
                 dismiss()
             } label: {
                 Text("Log \(item.ruleName)")
@@ -3587,7 +3641,7 @@ private struct LogAmountSheetView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Color.tulaBrandFallback)
-            .disabled(amountValue <= 0)
+            .disabled(amountValue <= 0 || (asksWhen && paidWhen == nil))
 
             Button {
                 onMarkPaid(item.rule, item.date)
@@ -3699,8 +3753,8 @@ private struct Toast: View {
             }
         }
         .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.sm + 2)
-        .background(.regularMaterial, in: Capsule())
+        .padding(.vertical, Spacing.md)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous))
         .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
     }
 }
@@ -3813,6 +3867,7 @@ private struct QuickLogBar: View {
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : AppAnimation.bouncy,
                    value: showPreview || parsedDebt != nil)
+        .keepsKeyboardOnTap()
         // Re-parse only after typing pauses — keeps the field responsive.
         .onChange(of: input) { _, newValue in
             scheduleParse(for: newValue)
@@ -4332,7 +4387,9 @@ private struct SpendingCardView: View {
             }
 
             Text(Currency.format(expense.amount, code: currencyCode))
-                .font(.tulaSystem(size: 36, weight: .bold, design: .rounded))
+                .font(.tulaCardAmount)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(foreground)
 
             if let merchant = expense.merchant, !merchant.isEmpty {

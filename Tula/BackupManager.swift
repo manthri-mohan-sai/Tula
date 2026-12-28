@@ -36,6 +36,8 @@ struct BackupBundle: Codable {
     var suppliers: [SupplierDTO]? = nil
     /// Insurance, warranties, documents and memberships. Optional so older backups still decode.
     var renewals: [RenewalDTO]? = nil
+    /// Files kept with renewals. Optional so older backups still decode; Android ignores it.
+    var renewalAttachments: [RenewalAttachmentDTO]? = nil
 }
 
 struct AccountDTO: Codable {
@@ -52,6 +54,7 @@ struct AccountDTO: Codable {
     let openingBalance: Double
     let last4Digits: String?     // Added in schema v2
     var isVault: Bool? = nil     // Privacy fields: optional so older backups decode
+    var isPayLater: Bool? = nil  // Optional so older backups decode
 }
 
 struct CategoryDTO: Codable {
@@ -153,6 +156,19 @@ struct SupplierDTO: Codable {
     var settledThrough: Date? = nil
     var iconKey: String? = nil
     var colorHex: String? = nil
+    // Timing, kind and leaves (optional: older builds send none and ignore them).
+    var kind: String? = nil
+    var timing: String? = nil
+    var fixedTime: Int? = nil
+    var windowStart: Int? = nil
+    var windowEnd: Int? = nil
+    var checkInEnabled: Bool? = nil
+    var allowedLeaves: Int? = nil
+    var leaveDeduction: Double? = nil
+    /// `yyyy-MM-dd` → when that day was marked.
+    var markTimes: [String: Date]? = nil
+    /// `yyyy-MM-dd`; empty when it settles up, absent from a build that doesn't know daily logging.
+    var loggedFrom: String? = nil
     let createdAt: Date
     let updatedAt: Date
 
@@ -162,7 +178,11 @@ struct SupplierDTO: Codable {
                     weekdaysMask: s.weekdaysMask, startDate: s.startDate, isPaused: s.isPaused ? true : nil,
                     categoryID: s.categoryID, subcategory: s.subcategory, accountID: s.accountID,
                     marks: s.marks.isEmpty ? nil : s.marks, priceChanges: s.priceChanges.isEmpty ? nil : s.priceChanges,
-                    settledThrough: s.settledThrough, iconKey: s.iconKey, colorHex: s.colorHex, createdAt: s.createdAt, updatedAt: s.updatedAt)
+                    settledThrough: s.settledThrough, iconKey: s.iconKey, colorHex: s.colorHex,
+                    kind: s.kind, timing: s.timing, fixedTime: s.fixedTime, windowStart: s.windowStart, windowEnd: s.windowEnd,
+                    checkInEnabled: s.checkInEnabled, allowedLeaves: s.allowedLeaves, leaveDeduction: s.leaveDeduction,
+                    markTimes: s.markTimes.isEmpty ? nil : s.markTimes, loggedFrom: s.loggedFrom ?? "",
+                    createdAt: s.createdAt, updatedAt: s.updatedAt)
     }
 
     @MainActor
@@ -183,6 +203,20 @@ struct SupplierDTO: Codable {
         // A record from a build that doesn't know icons or colours carries none: keep what was picked here.
         if let iconKey { s.iconKey = iconKey }
         if let colorHex { s.colorHex = colorHex }
+        // `kind` marks a build that knows timing and leaves: only then are its
+        // nils real (a cleared time), else keep what was set here.
+        if let kind {
+            s.kind = kind
+            s.timing = timing ?? SupplierTiming.varies.rawValue
+            s.fixedTime = fixedTime
+            s.windowStart = windowStart
+            s.windowEnd = windowEnd
+            s.checkInEnabled = checkInEnabled ?? true
+            s.allowedLeaves = allowedLeaves
+            s.leaveDeduction = leaveDeduction
+            s.markTimes = markTimes ?? [:]
+        }
+        if let loggedFrom { s.loggedFrom = loggedFrom.isEmpty ? nil : loggedFrom }
         s.createdAt = createdAt
         s.updatedAt = updatedAt
     }
@@ -523,8 +557,15 @@ enum BackupManager {
             balanceAdjustments: adjustments.compactMap(BalanceAdjustmentDTO.from),
             itemRules: itemRules.map(ItemRuleDTO.from),
             suppliers: suppliers.isEmpty ? nil : suppliers.map(SupplierDTO.from),
-            renewals: renewals.isEmpty ? nil : renewals.map(RenewalDTO.from)
+            renewals: renewals.isEmpty ? nil : renewals.map(RenewalDTO.from),
+            renewalAttachments: includeAttachments && !renewals.isEmpty ? renewalAttachmentEntries() : nil
         )
+    }
+
+    @MainActor
+    private static func renewalAttachmentEntries() -> [RenewalAttachmentDTO]? {
+        let entries = RenewalAttachments.backupEntries()
+        return entries.isEmpty ? nil : entries
     }
 
     // MARK: - Export
@@ -555,6 +596,7 @@ enum BackupManager {
     @MainActor
     static func deleteAllRecords(in context: ModelContext) throws {
         try wipeAll(in: context)
+        RenewalAttachments.removeEverything()
     }
 
     // MARK: - Import
@@ -606,6 +648,7 @@ enum BackupManager {
             account.createdAt = dto.createdAt
             account.last4Digits = dto.last4Digits
             account.isVault = dto.isVault ?? false
+            account.isPayLater = dto.isPayLater ?? false
             context.insert(account)
             accountByID[dto.id] = account
         }
@@ -654,6 +697,7 @@ enum BackupManager {
             renewal.id = dto.id
             context.insert(renewal)
         }
+        RenewalAttachments.restore(bundle.renewalAttachments ?? [])
 
         for dto in bundle.itemRules ?? [] {
             let rule = ItemRule(pattern: dto.pattern, categoryID: dto.categoryID, subcategory: dto.subcategory)
@@ -973,7 +1017,8 @@ extension AccountDTO {
             isArchived: a.isArchived, sortOrder: a.sortOrder, createdAt: a.createdAt,
             creditLimit: a.creditLimit, openingBalance: a.openingBalance,
             last4Digits: a.last4Digits,
-            isVault: a.isVault
+            isVault: a.isVault,
+            isPayLater: a.isPayLater
         )
     }
 }

@@ -11,37 +11,11 @@ enum BillReminderEngine {
 
     // MARK: - Due date computation
 
-    /// The effective due day for a bill rule. Falls back to `dayOfMonth`
-    /// if `dueDayOfMonth` is 0 (unset).
-    static func effectiveDueDay(for rule: RecurringRule) -> Int {
-        rule.dueDayOfMonth > 0 ? rule.dueDayOfMonth : rule.dayOfMonth
-    }
-
-    /// Next due date for this bill in the current or next month.
-    /// Returns the upcoming due date that hasn't been paid yet.
+    /// The bill's oldest unpaid due day, at the start of that day. Same schedule as
+    /// the engine that logs it, so the badge and "Paid" always mean the same bill.
     static func nextBillDueDate(for rule: RecurringRule, now: Date = .now) -> Date? {
-        guard rule.isBill, !rule.isPaused else { return nil }
-        let calendar = Calendar.current
-        let dueDay = effectiveDueDay(for: rule)
-
-        // This month's due date
-        var comps = calendar.dateComponents([.year, .month], from: now)
-        comps.day = min(dueDay, calendar.range(of: .day, in: .month, for: now)?.count ?? 28)
-        guard let thisMonthDue = calendar.date(from: comps) else { return nil }
-
-        // If already paid this period, return next month's due
-        if let lastPaid = rule.lastPaidDate,
-           calendar.isDate(lastPaid, equalTo: thisMonthDue, toGranularity: .month) {
-            // Paid this month — next due is next month
-            guard let nextMonth = calendar.date(byAdding: .month, value: 1, to: thisMonthDue) else { return nil }
-            var nextComps = calendar.dateComponents([.year, .month], from: nextMonth)
-            nextComps.day = min(dueDay, calendar.range(of: .day, in: .month, for: nextMonth)?.count ?? 28)
-            return calendar.date(from: nextComps)
-        }
-
-        // If this month's due is in the past and unpaid, return it (overdue)
-        // If in the future, return it (upcoming)
-        return thisMonthDue
+        guard rule.isBill else { return nil }
+        return RecurringEngine.pendingDate(for: rule, now: now).map { Calendar.current.startOfDay(for: $0) }
     }
 
     /// Days until the next bill due date. Negative means overdue.
@@ -98,7 +72,7 @@ enum BillReminderEngine {
         let scope = PrivacyScopeStore.load()
 
         for rule in rules where rule.isBill && !rule.isPaused {
-            guard let dueDate = nextBillDueDate(for: rule, now: now) else { continue }
+            guard let dueDate = RecurringEngine.reminderDate(for: rule, now: now) else { continue }
             let dueStart = calendar.startOfDay(for: dueDate)
 
             // Schedule reminders: N days before, 1 day before, and on due day
@@ -176,38 +150,18 @@ enum BillReminderEngine {
         }
     }
 
-    /// Mark a bill as paid: create an expense and update lastPaidDate.
+    /// "Pay Now" on a reminder: logs the due bill, dated now. A reminder left over from a
+    /// bill already paid in the app does nothing, rather than paying the next one.
     @MainActor
     static func markAsPaid(rule: RecurringRule, in context: ModelContext) {
-        // The period's due date, before lastPaidDate moves it on. It keys the
-        // expense's id, so an auto-logged copy of this period is the same record.
-        let dueDate = nextBillDueDate(for: rule)
-        let id = dueDate.map { RecurringEngine.occurrenceID(rule: rule, scheduled: $0, transfer: false, manual: true, in: context) } ?? UUID()
-        let expense = Expense(
-            amount: rule.amount,
-            merchant: rule.merchant ?? rule.name,
-            note: rule.note,
-            source: .recurring,
-            category: rule.category,
-            account: rule.account
-        )
-        if let id {
-            expense.id = id
-            expense.recurringRule = rule
-            context.insert(expense)
-        }
-        rule.lastPaidDate = Date.now
-
-        // Also advance lastGeneratedDate so the recurring engine doesn't
-        // double-generate for this period.
-        if let dueDate {
-            if rule.lastGeneratedDate == nil || rule.lastGeneratedDate! < dueDate {
-                rule.lastGeneratedDate = dueDate
-            }
-        }
-
+        guard let due = RecurringEngine.pendingDate(for: rule),
+              let days = daysUntilDue(for: rule), days <= maxReminderDays else { return }
+        RecurringEngine.logOccurrence(rule: rule, due: due, paidOn: .now, in: context)
         context.safeSave()
         WidgetRefresh.refresh(using: context)
         NotificationManager.refreshDailyReminder(using: context)
     }
+
+    /// The form's longest "Remind N days before".
+    private static let maxReminderDays = 14
 }

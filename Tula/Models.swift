@@ -39,6 +39,9 @@ final class Account {
     /// private (hidden while locked, one "Private" total elsewhere).
     var isVault: Bool = false
 
+    /// A `.creditCard` that's really a tab: a club card, a canteen, a shop. See `AccountType`.
+    var isPayLater: Bool = false
+
     @Relationship(deleteRule: .cascade, inverse: \Expense.account)
     var expenses: [Expense] = []
 
@@ -104,39 +107,6 @@ final class Account {
         case .bank, .cash, .wallet:
             return openingBalance + incoming - outgoing - expenseTotal + adjustmentTotal + debtFlow
         }
-    }
-
-    /// User-facing amount — always the magnitude of `derivedBalance`.
-    /// Never negative; the accompanying `displayLabel` provides context
-    /// (Balance / Spent / Outstanding / Credit balance). Using
-    /// `abs(derivedBalance)` ensures that incoming transfers (Money In)
-    /// are always reflected in the displayed number.
-    var displayAmount: Double {
-        abs(derivedBalance)
-    }
-
-    /// Label that matches `displayAmount` semantics.
-    var displayLabel: String { displayLabel(forBalance: derivedBalance) }
-
-    func displayLabel(forBalance balance: Double) -> String {
-        switch kind {
-        case .creditCard: return balance < 0 ? "Credit balance" : "Outstanding"
-        case .bank:
-            return balance < 0 ? "Spent" : "Balance"
-        case .cash:
-            return balance < 0 ? "Spent" : "On hand"
-        case .wallet:
-            return balance < 0 ? "Spent" : "Balance"
-        }
-    }
-
-    /// Whether the user has ever told Tula what this account holds: an
-    /// opening balance or an update. Without one, a bank's or wallet's
-    /// "balance" is only money out, so the card offers "Set balance" in
-    /// place of a figure. A credit card's amount owed comes from its
-    /// spending, so it always counts as set.
-    var balanceIsSet: Bool {
-        kind == .creditCard || openingBalance != 0 || !adjustments.isEmpty
     }
 }
 
@@ -282,9 +252,11 @@ final class Expense {
     /// "EMI 2/3" when this expense is one installment of an EMI plan, else nil.
     /// Index = this installment's position by date among the plan's expenses.
     var emiLabel: String? {
-        guard let rule = recurringRule, rule.isEMI, rule.installmentTotal > 0 else { return nil }
+        guard let rule = recurringRule else { return nil }
+        let total = rule.emiInstallmentTotal
+        guard total > 0 else { return nil }
         let index = rule.generatedExpenses.filter { $0.date <= date }.count
-        return "EMI \(max(index, 1))/\(rule.installmentTotal)"
+        return RecurringRule.emiLabel(index: index, total: total)
     }
 
     init(amount: Double, date: Date = .now, merchant: String? = nil,
@@ -336,6 +308,26 @@ final class Supplier {
     var iconKey: String? = nil
     /// Colour picked for its icon ("#RRGGBB"); nil uses its category's.
     var colorHex: String? = nil
+    /// `SupplierKind` raw value: a delivery (milk) or a service (house help).
+    var kind: String = SupplierKind.delivery.rawValue
+    /// `SupplierTiming` raw value: when it usually comes.
+    var timing: String = SupplierTiming.varies.rawValue
+    /// Minutes from midnight, when `timing` is fixed.
+    var fixedTime: Int? = nil
+    /// Minutes from midnight, when `timing` is a window.
+    var windowStart: Int? = nil
+    var windowEnd: Int? = nil
+    /// Ask "did it come?" after the time or window (never for "varies").
+    var checkInEnabled: Bool = true
+    /// Monthly pay: leaves a month before any cut; nil counts every leave.
+    var allowedLeaves: Int? = nil
+    /// Monthly pay: cut for each leave over `allowedLeaves`; nil only counts them.
+    var leaveDeduction: Double? = nil
+    /// `DayKey` → when that day was marked (came, didn't, present, leave).
+    var markTimes: [String: Date] = [:]
+    /// Paid from a Pay Later account: the `DayKey` from which each day marked as came is an
+    /// expense there. Nil settles up instead.
+    var loggedFrom: String? = nil
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -352,6 +344,19 @@ nonisolated enum SupplierBilling: String, CaseIterable, Sendable {
     case perDelivery
     /// A fixed amount a month (house help, a monthly tiffin).
     case monthly
+}
+
+nonisolated enum SupplierKind: String, CaseIterable, Sendable {
+    /// Something brought to the door: milk, water cans, the newspaper.
+    case delivery
+    /// Someone who comes to work: house help, a cook, a driver.
+    case service
+}
+
+nonisolated enum SupplierTiming: String, CaseIterable, Sendable {
+    case fixed
+    case window
+    case varies
 }
 
 // MARK: - Renewals
@@ -1002,6 +1007,24 @@ final class RecurringRule {
 
     /// Installments already generated / paid. Derived from linked expenses.
     var installmentsPaid: Int { generatedExpenses.count }
+
+    /// The plan's installment count. A rule whose EMI flags were lost (seen on a synced copy)
+    /// still carries EMIPlanner's "EMI · N months" note, so the count is read back from it.
+    var emiInstallmentTotal: Int {
+        Self.emiInstallmentTotal(isEMI: isEMI, installmentTotal: installmentTotal, note: note)
+    }
+
+    nonisolated static func emiInstallmentTotal(isEMI: Bool, installmentTotal: Int, note: String?) -> Int {
+        if isEMI, installmentTotal > 0 { return installmentTotal }
+        guard let note, note.hasPrefix("EMI · "), note.hasSuffix(" months") else { return 0 }
+        let digits = note.dropFirst("EMI · ".count).dropLast(" months".count)
+        return Int(digits).map { max($0, 0) } ?? 0
+    }
+
+    /// "EMI 3/6": this installment's position among the plan's payments, never below 1.
+    nonisolated static func emiLabel(index: Int, total: Int) -> String {
+        "EMI \(min(max(index, 1), total))/\(total)"
+    }
 
     /// Amount still owed across the remaining installments. 0 when complete.
     var outstandingAmount: Double {

@@ -141,6 +141,11 @@ enum ReceiptStorage {
         /// transaction to the right account in the user's account list.
         let paymentMode: String?
 
+        /// The receipt's date and whether it printed a time, read again from the text.
+        var dateTime: ReceiptDateTime? {
+            ReceiptDateParser.fromLines(rawText.components(separatedBy: "\n"))
+        }
+
         /// Confidence assessment of the parse result. UI uses this to
         /// decide whether to surface a "please verify" warning. We
         /// can't reliably KNOW we got the right answer — but we can
@@ -1670,72 +1675,11 @@ enum ReceiptStorage {
 
     // MARK: - Date extraction
     //
-    // **Strategy**: receipts typically print a transaction date in one of
-    // a few common formats. We try ISO-like first (most unambiguous),
-    // then DD/MM/YYYY which is the Indian default, then verbose formats
-    // like "15-Mar-2025" and "March 15, 2025".
-    //
-    // **DD/MM/YYYY assumption**: this is critical. Indian receipts use
-    // DD/MM/YYYY, not MM/DD/YYYY. Without forcing this, a parser sees
-    // "03/04/2025" and can't tell March 4 from April 3. We force DD/MM
-    // because we know the user is in India (currencyCode defaults to
-    // INR, locale typically en-IN).
-    //
-    // We also clamp parsed dates to the last 5 years to filter out
-    // wildly-wrong matches (e.g. "GSTIN 27ABCDE2024" being misread as
-    // a date in 2024).
+    // Day-first (Indian) dates, labelled lines first, with the time of day when printed.
+    // The rules live in `ReceiptDateParser` (ReceiptMeta.swift) so the AI path reads dates the same way.
 
-    /// Pull a transaction date from the OCR lines. Returns nil if no
-    /// recognizable date is present. Tries common Indian receipt formats.
     private static func extractDate(from lines: [String]) -> Date? {
-        let now = Date.now
-        let calendar = Calendar.current
-        // Sanity-check window: only accept dates between 5 years ago
-        // and tomorrow. Anything outside this is almost certainly a
-        // misread (GSTIN, ID number, year reference).
-        let lowerBound = calendar.date(byAdding: .year, value: -5, to: now) ?? .distantPast
-        let upperBound = calendar.date(byAdding: .day, value: 1, to: now) ?? .distantFuture
-
-        // Format patterns in order of preference. Each tuple is
-        // (regex pattern, date format string for parsing).
-        // Order matters — most specific first.
-        let formats: [(String, String)] = [
-            // ISO: 2025-03-15
-            (#"(\d{4}-\d{2}-\d{2})"#, "yyyy-MM-dd"),
-            // DD/MM/YYYY: 15/03/2025 — Indian default
-            (#"(\d{2}/\d{2}/\d{4})"#, "dd/MM/yyyy"),
-            // DD-MM-YYYY: 15-03-2025
-            (#"(\d{2}-\d{2}-\d{4})"#, "dd-MM-yyyy"),
-            // DD/MM/YY: 15/03/25 — short year
-            (#"(\d{2}/\d{2}/\d{2})"#, "dd/MM/yy"),
-            // DD-Mon-YYYY: 15-Mar-2025
-            (#"(\d{2}-[A-Za-z]{3}-\d{4})"#, "dd-MMM-yyyy"),
-            // DD Mon YYYY: 15 Mar 2025
-            (#"(\d{2}\s+[A-Za-z]{3}\s+\d{4})"#, "dd MMM yyyy"),
-            // Mon DD, YYYY: Mar 15, 2025
-            (#"([A-Za-z]{3}\s+\d{1,2},?\s+\d{4})"#, "MMM d, yyyy")
-        ]
-
-        for line in lines {
-            for (pattern, format) in formats {
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-                let nsLine = line as NSString
-                let range = NSRange(location: 0, length: nsLine.length)
-                guard let match = regex.firstMatch(in: line, options: [], range: range),
-                      match.numberOfRanges > 1 else { continue }
-
-                let raw = nsLine.substring(with: match.range(at: 1))
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_IN")
-                formatter.dateFormat = format
-                guard let parsed = formatter.date(from: raw) else { continue }
-
-                // Reject implausible dates (future > tomorrow, or > 5 years old)
-                guard parsed >= lowerBound, parsed <= upperBound else { continue }
-                return parsed
-            }
-        }
-        return nil
+        ReceiptDateParser.fromLines(lines)?.date
     }
 
 

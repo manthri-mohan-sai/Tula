@@ -41,11 +41,15 @@ enum WidgetRefresh {
         let now = Date.now
 
         // Pull expenses for this month — sufficient for both today and month totals.
-        guard let monthStart = calendar.dateInterval(of: .month, for: now)?.start else { return }
-        let dayStart = calendar.startOfDay(for: now)
+        // Bounded at both ends like Home: a future-dated expense isn't today's spend.
+        guard let month = calendar.dateInterval(of: .month, for: now),
+              let today = calendar.dateInterval(of: .day, for: now) else { return }
+        let monthStart = month.start
+        let monthEnd = month.end
+        let dayStart = today.start
 
         let monthExpenseFetch = FetchDescriptor<Expense>(
-            predicate: #Predicate { $0.date >= monthStart }
+            predicate: #Predicate { $0.date >= monthStart && $0.date < monthEnd }
         )
         // The widget sits on the home screen for anyone to see, so private
         // and vault spend is left out entirely — not even as a total.
@@ -53,7 +57,7 @@ enum WidgetRefresh {
         let monthExpenses = ((try? context.fetch(monthExpenseFetch)) ?? []).filter { !scope.isPrivate($0) }
         let monthTotal = monthExpenses.reduce(0) { $0 + $1.spendAmount }
         let todayTotal = monthExpenses
-            .filter { $0.date >= dayStart }
+            .filter { $0.date >= dayStart && $0.date < today.end }
             .reduce(0) { $0 + $1.spendAmount }
 
         // Active budgets — all periods, all scopes.

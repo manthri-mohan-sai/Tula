@@ -4,7 +4,7 @@ import UserNotifications
 import SwiftData
 
 /// Schedules notifications: a daily reminder to log expenses, and
-/// threshold alerts for budgets (75% / 100%).
+/// threshold alerts for budgets (the attention threshold, 85% by default, and 100%).
 ///
 /// All notifications use stable identifier prefixes so re-scheduling
 /// overwrites cleanly without piling up duplicate pending requests.
@@ -236,6 +236,7 @@ enum NotificationManager {
         } else {
             cancelMonthlySummary()
         }
+        NudgeCenter.refresh(using: context)
     }
 
     /// Today's or this month's expenses include something private: the
@@ -251,10 +252,11 @@ enum NotificationManager {
     private static func dailySummaryContent(using context: ModelContext) -> (title: String, body: String) {
         let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: .now)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? .now
         let code = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
 
         let todayDescriptor = FetchDescriptor<Expense>(
-            predicate: #Predicate { $0.date >= dayStart }
+            predicate: #Predicate { $0.date >= dayStart && $0.date < dayEnd }
         )
         let todayExpenses = (try? context.fetch(todayDescriptor)) ?? []
 
@@ -548,7 +550,7 @@ enum NotificationManager {
     }
 
     /// Fires *immediate* alerts for any budget that has just crossed a
-    /// 75% or 100% threshold. Crossing state is tracked per-budget via
+    /// the attention threshold (85% by default) or 100%. Crossing state is tracked per-budget via
     /// UserDefaults flags so we don't double-fire on every refresh.
     ///
     /// Call this whenever expense data may have changed — after a Quick
@@ -562,6 +564,7 @@ enum NotificationManager {
     ) {
         let prefix = budgetAlertPrefix
         let defaults = UserDefaults.standard
+        let attention = BudgetAttention.threshold
 
         for budget in budgets where budget.isActive {
             let progress = budget.progress(in: expenses)
@@ -571,7 +574,7 @@ enum NotificationManager {
             // Reset flags if user is back under threshold (period reset
             // or budget edit lowered the spend). Lets the alert fire
             // again next time they cross.
-            if progress < 0.75 {
+            if progress < attention {
                 defaults.removeObject(forKey: key75)
                 defaults.removeObject(forKey: key100)
                 continue
@@ -581,13 +584,13 @@ enum NotificationManager {
             if progress >= 1.0 && !defaults.bool(forKey: key100) {
                 fireBudgetAlert(budget: budget, progress: progress, level: .over)
                 defaults.set(true, forKey: key100)
-                // Mark 75% as already fired too — no need to chain notifications.
+                // Mark the warning as already fired too — no need to chain notifications.
                 defaults.set(true, forKey: key75)
                 continue
             }
 
-            // 75% crossed — fire the warning alert (single per period).
-            if progress >= 0.75 && !defaults.bool(forKey: key75) {
+            // Attention threshold crossed — fire the warning alert (single per period).
+            if progress >= attention && !defaults.bool(forKey: key75) {
                 fireBudgetAlert(budget: budget, progress: progress, level: .warning)
                 defaults.set(true, forKey: key75)
             }
@@ -599,7 +602,7 @@ enum NotificationManager {
 
         var title: String {
             switch self {
-            case .warning: return "75% of budget used"
+            case .warning: return "\(BudgetAttention.percentText) of budget used"
             case .over:    return "Budget exceeded"
             }
         }
@@ -739,7 +742,9 @@ enum NotificationManager {
                 Set([confirmCategory, billCategory, logCategory]
                     + ReviewNotifications.notificationCategories()
                     + DebtNotifications.notificationCategories()
-                    + ReimbursementNotifications.notificationCategories())
+                    + ReimbursementNotifications.notificationCategories()
+                    + DeliveryCheckIns.notificationCategories()
+                    + NudgeCenter.notificationCategories())
             )
     }
 

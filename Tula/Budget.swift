@@ -115,6 +115,25 @@ extension Budget {
     }
 }
 
+// MARK: - Attention threshold
+
+/// The share of a budget used at which it "needs attention": orange in Budgets and the
+/// warning alert. Set in Budgets; 85% unless changed. Android's `budgetAttentionThreshold`
+/// setting matches.
+nonisolated enum BudgetAttention {
+    static let key = "budgetAttentionThreshold"
+    static let defaultValue = 0.85
+    static let choices: [Double] = [0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+
+    static var threshold: Double {
+        let stored = UserDefaults.standard.object(forKey: key) as? Double ?? defaultValue
+        return min(max(stored, 0.5), 0.99)
+    }
+
+    static func label(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
+    static var percentText: String { label(threshold) }
+}
+
 // MARK: - Progress Computation
 
 extension Budget {
@@ -139,10 +158,10 @@ extension Budget {
         amount > 0 ? spent / amount : 0
     }
 
-    func status(spent: Double) -> Status {
+    func status(spent: Double, attention: Double = BudgetAttention.threshold) -> Status {
         let p = progress(spent: spent)
         if p > 1.0 { return .overBudget }
-        if p >= 0.75 { return .warning }
+        if p >= attention { return .warning }
         return .healthy
     }
 
@@ -178,8 +197,8 @@ extension Budget {
 
     /// High-level health label used by the UI (color + copy).
     enum Status {
-        case healthy       // < 75% used
-        case warning       // 75-100% used
+        case healthy       // below the attention threshold
+        case warning       // threshold (default 85%) up to 100% used
         case overBudget    // > 100% used
     }
 

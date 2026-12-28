@@ -16,6 +16,8 @@ struct ActivityListData {
     var sections: [Section] = []
     var byID: [PersistentIdentifier: Expense] = [:]
     var hidden: PrivateAggregate?
+    /// While searching: the items each bill was found by.
+    var itemMatches: [PersistentIdentifier: ItemMatch] = [:]
 }
 
 /// What a row asks of the screen around it.
@@ -80,6 +82,7 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
     private var actions = ActivityListActions(open: { _ in }, delete: { _ in }, duplicate: { _ in }, deleteSelection: {})
     private var currencyCode = ""
     private var appliedGeneration: Int?
+    private var appliedMatches: [PersistentIdentifier: ItemMatch] = [:]
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<SectionID, ItemID>!
@@ -144,7 +147,7 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
         let expenseCell = UICollectionView.CellRegistration<UICollectionViewListCell, PersistentIdentifier> { [weak self] cell, _, id in
             guard let self, let expense = self.data.byID[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                ExpenseRow(expense: expense, showTimeOnly: true)
+                ExpenseRow(expense: expense, showTimeOnly: true, itemMatch: self.data.itemMatches[id])
                     .modelContext(self.modelContext)
             }
             .margins(.vertical, 2)
@@ -207,6 +210,13 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
             snapshot.appendSections([.day(section.id)])
             snapshot.appendItems(section.ids.map(ItemID.expense), toSection: .day(section.id))
         }
+        // A row that stays keeps its cell, so one whose matched items changed is told to redraw.
+        let shown = Set(dataSource.snapshot().itemIdentifiers)
+        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
+            guard case .expense(let id) = item, shown.contains(item) else { return false }
+            return data.itemMatches[id] != appliedMatches[id]
+        })
+        appliedMatches = data.itemMatches
         dataSource.apply(snapshot, animatingDifferences: !first) { [weak self] in
             guard let self else { return }
             // Day totals change without their section changing identity.
@@ -321,7 +331,10 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
         }
         guard paths.count == 1, let path = paths.first, let expense = expense(at: path) else { return nil }
         return UIContextMenuConfiguration(identifier: nil) {
-            UIHostingController(rootView: ExpenseContextPreview(expense: expense).modelContext(self.modelContext))
+            // Without a preferred size UIKit gives the preview a large default box, leaving the card mostly empty.
+            let preview = UIHostingController(rootView: ExpenseContextPreview(expense: expense).modelContext(self.modelContext))
+            preview.sizingOptions = .preferredContentSize
+            return preview
         } actionProvider: { [weak self] _ in
             self?.menu(for: expense)
         }

@@ -32,4 +32,9 @@ nonisolated enum StableID {
         let day = String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
         return make("tula.occurrence.\(ruleID.uuidString.lowercased()).\(day)")
     }
+
+    /// What one day of a delivery cost, logged to its account. `day` is a `DayKey`.
+    static func delivery(supplierID: UUID, day: String) -> UUID {
+        make("tula.delivery.\(supplierID.uuidString.lowercased()).\(day)")
+    }
 }

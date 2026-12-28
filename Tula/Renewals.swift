@@ -9,6 +9,8 @@
 //  (RenewalRules.kt) and wording (feature/renewals/Renewals.kt).
 //
 
+import PhotosUI
+import QuickLook
 import SwiftUI
 import SwiftData
 import UserNotifications
@@ -423,10 +425,13 @@ final class RenewalOfferCenter {
 
 // MARK: - List
 
-private struct RenewalFormRequest: Identifiable {
+private struct RenewalFormRequest: Identifiable, Hashable {
     let id = UUID()
     let existing: Renewal?
     let offer: RenewalOfferCenter.Offer?
+
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 struct RenewalsView: View {
@@ -524,8 +529,9 @@ struct RenewalsView: View {
                 .accessibilityLabel(canAdd ? "Add a renewal" : "Add a renewal, needs Plus")
             }
         }
-        .sheet(item: $form) { request in
-            RenewalFormView(existing: request.existing, offer: request.offer)
+        // Pushed, not a sheet: from Home this list is already a sheet.
+        .navigationDestination(item: $form) { request in
+            RenewalFormView(existing: request.existing, offer: request.offer, pushed: true)
         }
         .paywallSheet(isPresented: $showPaywall)
     }
@@ -606,6 +612,8 @@ struct RenewalRow: View {
         let urgent = renewal.isActive && days <= 7
         // Amount first: a long provider name is what gets cut off, not the amount.
         let meta = [renewal.amount.map { Currency.format($0, code: currencyCode) }, renewal.provider].compactMap { $0 }.joined(separator: " · ")
+        let _ = RenewalAttachmentRevision.shared.value
+        let attached = RenewalAttachments.count(for: renewal.id)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: Spacing.md) {
                 RenewalIconTile(kind: renewal.kindValue)
@@ -613,23 +621,38 @@ struct RenewalRow: View {
                     Text(renewal.title)
                         .font(.tula(.subheadline, weight: .semibold))
                         .lineLimit(1)
-                    Text(meta.isEmpty ? renewal.kindLabel : meta)
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: Spacing.xs) {
+                        Text(meta.isEmpty ? renewal.kindLabel : meta)
+                            .lineLimit(1)
+                        if attached > 0 {
+                            Label("\(attached)", systemImage: "paperclip")
+                                .labelStyle(.titleAndIcon)
+                                .fixedSize()
+                                .accessibilityLabel(attached == 1 ? "1 attachment" : "\(attached) attachments")
+                        }
+                    }
+                    .font(.tula(.footnote))
+                    .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: Spacing.sm)
+                // Days left only when it needs attention; otherwise the date says enough.
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(renewal.isActive ? RenewalRules.leftText(days) : "Closed")
-                        .font(.tula(.caption, weight: .semibold))
-                        .foregroundStyle(urgent ? Color.red : soon ? Color.orange : Color.primary)
+                    if !renewal.isActive {
+                        Text("Closed")
+                            .font(.tula(.footnote, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    } else if soon {
+                        Text(RenewalRules.leftText(days))
+                            .font(.tula(.footnote, weight: .semibold))
+                            .foregroundStyle(urgent ? Color.red : Color.orange)
+                    }
                     Text("until \(renewal.endDate.formatted(.dateTime.day().month(.abbreviated).year()))")
-                        .font(.tula(.caption))
-                        .foregroundStyle(.tertiary)
+                        .font(.tula(.footnote))
+                        .foregroundStyle(soon || !renewal.isActive ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
                 }
                 .fixedSize()
             }
-            if renewal.isActive, (0...365).contains(days) {
+            if soon, (0...30).contains(days) {
                 // How much of the last year of cover is used.
                 let used = min(1, max(0.02, 1 - Double(days) / 365))
                 GeometryReader { geo in
@@ -657,6 +680,8 @@ struct RenewalFormView: View {
 
     let existing: Renewal?
     let offer: RenewalOfferCenter.Offer?
+    /// True when pushed onto the renewals list's stack instead of presented as its own sheet.
+    let pushed: Bool
 
     @State private var kind: RenewalKind
     @State private var cover: InsuranceCover
@@ -681,13 +706,24 @@ struct RenewalFormView: View {
     @State private var openBill: Expense?
     @State private var confirmDelete = false
     @State private var deletePending = false
+    /// Files are kept under this id; a new renewal takes it when saved.
+    @State private var attachmentID: UUID
+    @State private var attachments: [RenewalAttachments.File] = []
+    @State private var showCamera = false
+    @State private var showPhotos = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showFiles = false
+    @State private var previewURL: URL?
+    @State private var attachError: String?
 
     /// A payment for something already tracked moves its end date on.
     private var renewing: Bool { offer != nil && existing != nil }
 
-    init(existing: Renewal?, offer: RenewalOfferCenter.Offer?) {
+    init(existing: Renewal?, offer: RenewalOfferCenter.Offer?, pushed: Bool = false) {
         self.existing = existing
         self.offer = offer
+        self.pushed = pushed
+        _attachmentID = State(initialValue: existing?.id ?? UUID())
         let s = offer?.suggestion
         let paidOn = offer?.date ?? .now
         _kind = State(initialValue: existing?.kindValue ?? s?.kind ?? .insurance)
@@ -735,7 +771,7 @@ struct RenewalFormView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetOrPushed(pushed: pushed) {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
                     TulaFormHero(icon: RenewalRules.icon(kind), tint: kind.tint,
@@ -751,6 +787,7 @@ struct RenewalFormView: View {
                     if !renewing { detailsCard }
                     coverSection
                     if !renewing { optionalCard }
+                    if !renewing { attachmentsSection }
                     if !renewing, trimmedTitle.isEmpty {
                         TulaFormHint(text: "Add a name to save.")
                     }
@@ -773,6 +810,7 @@ struct RenewalFormView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(offer != nil ? "Not now" : "Cancel") {
                         if let offer { RenewalOfferCenter.shared.decline(offer) }
+                        if existing == nil { RenewalAttachments.removeAll(for: attachmentID) }
                         dismiss()
                     }
                 }
@@ -789,7 +827,7 @@ struct RenewalFormView: View {
                 }
             }
             .paywallSheet(isPresented: $showPaywall)
-            .sheet(item: $openBill) { expense in AddExpenseView(existingExpense: expense) }
+            .navigationDestination(item: $openBill) { expense in AddExpenseView(existingExpense: expense, pushed: true) }
             .onChange(of: kind) { _, new in
                 Haptics.selection()
                 guard !remindersEdited else { return }
@@ -798,6 +836,166 @@ struct RenewalFormView: View {
                 secondReminder = defaults.dropFirst().first
             }
             .onDisappear(perform: finishPendingDelete)
+            .onAppear { attachments = RenewalAttachments.files(for: attachmentID) }
+            .fullScreenCover(isPresented: $showCamera) {
+                ReceiptPicker(source: .camera) { pages in
+                    showCamera = false
+                    addImages(pages)
+                }
+                .ignoresSafeArea()
+            }
+            .photosPicker(isPresented: $showPhotos, selection: $photoItems,
+                          maxSelectionCount: max(1, RenewalAttachments.maxCount - attachments.count), matching: .images)
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                photoItems = []
+                Task { await addPhotos(items) }
+            }
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true, onCompletion: importFiles)
+            .quickLookPreview($previewURL, in: previewURLs)
+            .alert("Couldn't add the file", isPresented: Binding(get: { attachError != nil }, set: { if !$0 { attachError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(attachError ?? "")
+            }
+        }
+    }
+
+    // MARK: Attachments
+
+    /// The receipt on the bill this renewal came from.
+    private var billExpenseID: UUID? { existing?.expenseID ?? offer?.expenseID }
+
+    /// The bill's photo, written out so Quick Look can open it.
+    private var billPhotoURL: URL? {
+        guard let id = billExpenseID, let data = fetchExpense(id)?.receiptImageData else { return nil }
+        let url = FileManager.default.temporaryDirectory.appending(path: "bill-\(id.uuidString).jpg")
+        if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            try? data.write(to: url, options: .atomic)
+        }
+        return url
+    }
+
+    private var previewURLs: [URL] {
+        [billPhotoURL].compactMap { $0 } + attachments.map(\.url)
+    }
+
+    private var attachmentsSection: some View {
+        let bill = billPhotoURL
+        let full = attachments.count >= RenewalAttachments.maxCount
+        return VStack(alignment: .leading, spacing: Spacing.sm) {
+            SectionHeader(title: "Attachments") {
+                if !attachments.isEmpty {
+                    Text("\(attachments.count) of \(RenewalAttachments.maxCount)")
+                        .font(.tula(.caption))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            TulaFormCard {
+                if bill != nil || !attachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Spacing.sm) {
+                            if let bill {
+                                Button { previewURL = bill } label: { RenewalAttachmentTile(url: bill, badge: "Bill") }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Photo from the bill")
+                            }
+                            ForEach(attachments) { file in
+                                Button { previewURL = file.url } label: {
+                                    RenewalAttachmentTile(url: file.url, badge: file.isPDF ? "PDF" : nil)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(file.isPDF ? file.name : "Photo")
+                                .contextMenu {
+                                    Button(role: .destructive) { removeAttachment(file) } label: {
+                                        Label("Remove", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, Spacing.lg)
+                        .padding(.vertical, Spacing.md)
+                    }
+                    if !full { TulaFormDivider() }
+                }
+                if !full { addAttachmentRow }
+            }
+            TulaFormHint(text: "Kept on this iPhone and in backups.",
+                         icon: "paperclip")
+        }
+    }
+
+    @ViewBuilder
+    private var addAttachmentRow: some View {
+        let label = TulaFormRow(icon: "paperclip", label: "Add a file") {
+            Image(systemName: plus ? "plus" : "lock.fill")
+                .font(.tula(.caption, weight: .semibold))
+                .foregroundStyle(plus ? Color.tulaBrandFallback : Color.secondary)
+        }
+        .contentShape(Rectangle())
+        if plus {
+            Menu {
+                Button { showCamera = true } label: { Label("Take photo", systemImage: "camera") }
+                Button { showPhotos = true } label: { Label("Choose photo", systemImage: "photo.on.rectangle") }
+                Button { showFiles = true } label: { Label("Choose file or PDF", systemImage: "folder") }
+            } label: { label }
+            .buttonStyle(.plain)
+        } else {
+            Button { showPaywall = true } label: { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add a file, needs Plus")
+        }
+    }
+
+    private func addImages(_ images: [UIImage]) {
+        let id = attachmentID
+        let steps: [() throws -> RenewalAttachments.File] = images.map { image in
+            { try RenewalAttachments.addImage(image, to: id) }
+        }
+        addAttachments(steps)
+    }
+
+    private func importFiles(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else {
+            attachError = RenewalAttachments.AddError.unreadable.localizedDescription
+            return
+        }
+        let id = attachmentID
+        let steps: [() throws -> RenewalAttachments.File] = urls.map { url in
+            { try RenewalAttachments.addFile(at: url, to: id) }
+        }
+        addAttachments(steps)
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        var images: [UIImage] = []
+        for item in items {
+            if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                images.append(image)
+            }
+        }
+        if images.count < items.count { attachError = RenewalAttachments.AddError.unreadable.localizedDescription }
+        addImages(images)
+    }
+
+    /// Stops at the first failure so one alert explains it.
+    private func addAttachments(_ steps: [() throws -> RenewalAttachments.File]) {
+        for step in steps {
+            do { _ = try step() } catch {
+                attachError = error.localizedDescription
+                break
+            }
+        }
+        if !steps.isEmpty { Haptics.selection() }
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+            attachments = RenewalAttachments.files(for: attachmentID)
+        }
+    }
+
+    private func removeAttachment(_ file: RenewalAttachments.File) {
+        RenewalAttachments.remove(file)
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+            attachments = RenewalAttachments.files(for: attachmentID)
         }
     }
 
@@ -922,7 +1120,7 @@ struct RenewalFormView: View {
                                            chosen: chosenReminders)
             .map { $0.date.formatted(.dateTime.day().month(.abbreviated)) }
         guard !dates.isEmpty else { return "Those dates have already passed for this end date." }
-        return "Tula will remind you on \(dates.formatted(.list(type: .and)))."
+        return "Reminders on \(dates.formatted(.list(type: .and)))."
     }
 
     private var exactLengthRow: some View {
@@ -1013,6 +1211,7 @@ struct RenewalFormView: View {
         guard deletePending, let existing else { return }
         deletePending = false
         RenewalNotifications.cancel(existing.id)
+        RenewalAttachments.removeAll(for: existing.id)
         context.delete(existing)
         context.safeSave()
     }
@@ -1048,6 +1247,7 @@ struct RenewalFormView: View {
             target = existing
         } else {
             target = Renewal(kind: kind, title: title, endDate: end)
+            target.id = attachmentID
             context.insert(target)
         }
         if !renewing {

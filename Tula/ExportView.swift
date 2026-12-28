@@ -377,7 +377,7 @@ struct ExportView: View {
         var lines: [String] = []
         if hasPrivateExpenses && !includePrivate { lines.append("Private expenses are left out.") }
         if encrypt {
-            lines.append("Tula doesn't keep this password. Forget it and the file can't be opened, not even by Tula.")
+            lines.append("Tula doesn't keep this password. Lose it and the file can't be opened.")
         }
         return lines.isEmpty ? nil : lines.joined(separator: " ")
     }

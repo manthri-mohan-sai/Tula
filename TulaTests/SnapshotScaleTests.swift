@@ -49,7 +49,7 @@ struct SnapshotScaleTests {
         let month = Calendar.current.dateInterval(of: .month, for: .now)!
         var snapshot = AccountsSnapshot()
         let time = seconds {
-            snapshot = AccountsSnapshot.make(records: Self.records, inputs: .init(month: month, revealed: false))
+            snapshot = AccountsSnapshot.make(records: Self.records, inputs: .init(month: month, previousMonthToDate: month, previousMonth: month, revealed: false))
         }
         #expect(snapshot.expenseTotal.count == 5)
         #expect(time < 0.5)

@@ -528,7 +528,7 @@ struct CurrencyPickerView: View {
                         .buttonStyle(.plain)
                     }
                 } footer: {
-                    Text("Indian Rupee uses Indian-style grouping (1,25,000); other currencies use Western grouping (125,000).")
+                    Text("Rupees group as 1,25,000; other currencies as 125,000.")
                         .font(.tula(.footnote))
                 }
             }
@@ -607,7 +607,7 @@ struct ThemePickerView: View {
                     }
                     .padding(.vertical, 8)
                 } footer: {
-                    Text("Applies across the entire app and all widgets. Themes and app icons other than Saffron are part of Plus.")
+                    Text("Applies to the app and widgets. Themes and icons other than Saffron need Plus.")
                         .font(.tula(.footnote))
                 }
 

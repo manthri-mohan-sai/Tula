@@ -17,6 +17,7 @@ struct RemindersView: View {
 
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
     @AppStorage(ReviewNotifications.enabledKey) private var reviewPromptsEnabled: Bool = true
+    @AppStorage(NudgeCenter.toneKey) private var nudgeTone: NudgeTone = .playful
 
     @State private var authStatus: UNAuthorizationStatus = .notDetermined
     @State private var showingDeniedAlert = false
@@ -64,6 +65,8 @@ struct RemindersView: View {
             if permissionDenied {
                 deniedSection
             }
+
+            nudgesSection
 
             Section {
                 Toggle("Log reminder", isOn: $reminderEnabled)
@@ -157,7 +160,7 @@ struct RemindersView: View {
                 Text("Budget Alerts")
                     .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Text("Get notified when any budget reaches 75% or goes over.")
+                Text("Get notified when any budget reaches \(BudgetAttention.percentText) or goes over. Change this in Budgets.")
                     .font(.tula(.footnote))
             }
 
@@ -168,7 +171,7 @@ struct RemindersView: View {
                 Text("Bank Alerts")
                     .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Text("When a bank alert is logged without a category, Tula asks what it was. Press and hold the notification to pick one; Tula remembers the payee next time.")
+                Text("Bank alerts without a category ask what they were. Press and hold the notification to pick one; Tula remembers the payee.")
                     .font(.tula(.footnote))
             }
         }
@@ -189,6 +192,45 @@ struct RemindersView: View {
             Button("Not Now", role: .cancel) { }
         } message: {
             Text("Tula can't send reminders until notifications are allowed in iOS Settings.")
+        }
+    }
+
+    private var nudgesSection: some View {
+        Section {
+            Picker("Style", selection: $nudgeTone) {
+                ForEach(NudgeTone.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .disabled(permissionDenied)
+            .onChange(of: nudgeTone) { _, _ in
+                Haptics.selection()
+                updateNudges()
+            }
+        } header: {
+            Text("Nudges")
+                .font(.tula(.subheadline, weight: .medium))
+        } footer: {
+            Text(nudgeFooter)
+                .font(.tula(.footnote))
+        }
+    }
+
+    private var nudgeFooter: String {
+        let limit = "At most one a day and three a week. They pause while notification details or numbers are hidden."
+        return switch nudgeTone {
+        case .playful: "\u{201C}Swiggy, 4 times in 7 days. Your kitchen is asking about you.\u{201D} \(limit)"
+        case .simple: "\u{201C}Swiggy: 4 times in 7 days. That\u{2019}s more than your usual week.\u{201D} \(limit)"
+        case .essentials: "No nudges. Bills, budgets and your other alerts still arrive."
+        }
+    }
+
+    private func updateNudges() {
+        Task {
+            if nudgeTone != .essentials, authStatus == .notDetermined {
+                _ = await NotificationManager.requestAuthorization()
+                await refreshAuthStatus()
+            }
+            await NudgeCenter.updateAllowed()
+            NudgeCenter.refresh(using: context)
         }
     }
 

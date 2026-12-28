@@ -16,11 +16,11 @@ enum DebtReminders {
         let content = UNMutableNotificationContent()
         switch debt.direction {
         case .lent:
-            content.title = "Follow up with \(debt.person)"
-            content.body = "\(debt.person) still owes you \(amount)."
+            content.title = "Follow up with \(PersonName(debt.person).shown)"
+            content.body = "\(PersonName(debt.person).shown) still owes you \(amount)."
         case .borrowed:
-            content.title = "Pay back \(debt.person)"
-            content.body = "You still owe \(debt.person) \(amount)."
+            content.title = "Pay back \(PersonName(debt.person).shown)"
+            content.body = "You still owe \(PersonName(debt.person).shown) \(amount)."
         }
         content.sound = .default
         NotificationPrivacy.apply(to: content, kind: .expense, containsPrivate: debt.touchesVault)

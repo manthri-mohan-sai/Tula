@@ -106,7 +106,7 @@ final class WatchSyncManager: NSObject {
         let expenses = ((try? context.fetch(expenseFetch)) ?? []).filter { !scope.isPrivate($0) }
 
         let monthTotal = expenses
-            .filter { $0.date >= monthStart }
+            .filter { calendar.isDate($0.date, equalTo: now, toGranularity: .month) }
             .reduce(0) { $0 + $1.spendAmount }
 
         var dailyTotals = Array(repeating: 0.0, count: 7)
@@ -117,7 +117,7 @@ final class WatchSyncManager: NSObject {
             dailyTotals[6 - daysAgo] += expense.spendAmount
         }
 
-        let todayExpenses = expenses.filter { $0.date >= dayStart }
+        let todayExpenses = expenses.filter { calendar.isDate($0.date, inSameDayAs: now) }
         let todayTotal = todayExpenses.reduce(0) { $0 + $1.spendAmount }
         let todaySplit = PrivacyFilter.split(todayExpenses, revealed: false) { scope.isPrivate($0) }
         let todayEntries = todaySplit.visible

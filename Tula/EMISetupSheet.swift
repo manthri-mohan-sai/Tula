@@ -18,6 +18,9 @@ struct EMISetupSheet: View {
     var initialCategory: Category? = nil
     var initialAccount: Account? = nil
     var currencyCode: String = "INR"
+    /// True when pushed onto Add expense's stack instead of a sheet on its sheet.
+    var pushed = false
+    var title = "Split into EMI"
     var onCreated: () -> Void = {}
 
     @Environment(\.modelContext) private var context
@@ -33,6 +36,7 @@ struct EMISetupSheet: View {
     @State private var category: Category?
     @State private var account: Account?
     @State private var didHydrate = false
+    @State private var didCreate = false
 
     private var interest: Double { hasInterest ? interestAmount : 0 }
     private var perMonth: Double {
@@ -45,6 +49,16 @@ struct EMISetupSheet: View {
         if total <= 0 { return "Enter the total amount to continue." }
         if account == nil { return "Choose an account to continue." }
         return nil
+    }
+
+    /// An EMI that began earlier logs its past payments straight away: say so before it happens.
+    private var dueNote: String {
+        let due = EMIPlanner.dueDates(from: firstDate, months: months).count
+        guard due > 1 else {
+            return "Each payment is logged automatically on its due date, so your balance updates month by month."
+        }
+        if due == months { return "All \(due) payments are already due and will be logged now, on their own dates." }
+        return "\(due) payments are already due and will be logged now, on their own dates. The rest are logged as they come due."
     }
 
     private func moneyRow(_ label: String, value: Binding<Double>) -> some View {
@@ -74,7 +88,7 @@ struct EMISetupSheet: View {
     }
 
     private var editor: some View {
-        NavigationStack {
+        SheetOrPushed(pushed: pushed) {
             Form {
                 Section("Purchase") {
                     TextField("Description (e.g. Car Insurance)", text: $descriptionText)
@@ -128,7 +142,7 @@ struct EMISetupSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     } footer: {
-                        Text("Each payment is logged automatically on its due date, so your balance updates month by month.")
+                        Text(dueNote)
                             .font(.tula(.footnote))
                     }
                 } else if let disabledReason {
@@ -140,7 +154,7 @@ struct EMISetupSheet: View {
                     }
                 }
             }
-            .navigationTitle("Split into EMI")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -163,6 +177,9 @@ struct EMISetupSheet: View {
     }
 
     private func create() {
+        // A second tap while the form closes would create the plan twice.
+        guard !didCreate else { return }
+        didCreate = true
         EMIPlanner.createPlan(
             EMIPlanner.Input(
                 description: descriptionText,
@@ -178,6 +195,15 @@ struct EMISetupSheet: View {
         )
         Haptics.success()
         onCreated()
+        // Home's recent list and totals update on a save; autosave takes seconds to get there.
+        context.safeSave()
         dismiss()
+        RecurringEngine.generateMissingInBackground(context.container)
+        Task { @MainActor in
+            // After the form has closed, so they don't make it stutter.
+            try? await Task.sleep(for: .milliseconds(500))
+            WidgetRefresh.refresh(using: context)
+            NotificationManager.refreshDailyReminder(using: context)
+        }
     }
 }

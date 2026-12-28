@@ -6,7 +6,8 @@ import SwiftData
 /// the row clipping, swipe animation, and corner radius natively, so swipes
 /// never break the card shape.
 ///
-/// Search matches across merchant, note, category, account, and amount.
+/// Search matches across merchant, note, category, account, amount, and each item's
+/// name, category and subcategory.
 /// Opened from Home → "See all".
 struct AllExpensesView: View {
     @Environment(\.modelContext) private var context
@@ -77,6 +78,10 @@ struct AllExpensesView: View {
         let filtered: [Expense]
         let sections: [DaySection]
         let grandTotal: Double
+        /// Some results were found only through an item on the bill. The total is of whole
+        /// bills, so next to a search for "milk" it would read as what the milk cost.
+        let matchedByItem: Bool
+        let itemMatches: [PersistentIdentifier: ItemMatch]
         /// Listed expenses by model ID: selection resolves through this, never by walking the list.
         var list = ActivityListData()
         var isEmpty: Bool { filtered.isEmpty }
@@ -97,6 +102,10 @@ struct AllExpensesView: View {
         var key: SnapshotKey?
         var value: Snapshot?
         var generation = 0
+        /// Every bill's items, kept while the data is the same, so typing doesn't sort them
+        /// all again on each letter.
+        var searchable: [PersistentIdentifier: [SearchableItem]] = [:]
+        var searchableVersion: Int?
     }
 
     @State private var snapshotCache = SnapshotCache()
@@ -120,34 +129,89 @@ struct AllExpensesView: View {
                 .init(id: section.id, label: section.label, total: section.total, ids: section.expenses.map(\.persistentModelID))
             },
             byID: Dictionary(snapshot.filtered.map { ($0.persistentModelID, $0) }, uniquingKeysWith: { first, _ in first }),
-            hidden: hidden.isEmpty ? nil : hidden
+            hidden: hidden.isEmpty ? nil : hidden,
+            itemMatches: snapshot.itemMatches
         )
         snapshotCache.key = key
         snapshotCache.value = snapshot
         return snapshot
     }
 
+    /// One item on a bill, ready to search.
+    fileprivate struct SearchableItem {
+        let name: String
+        let quantity: Int
+        let price: Double?
+        /// Its name, own category and subcategory, lowercased.
+        let terms: [String]
+    }
+
+    private struct SearchResult {
+        var expenses: [Expense]
+        /// At least one bill was found only through its items.
+        var matchedByItem = false
+        var itemMatches: [PersistentIdentifier: ItemMatch] = [:]
+    }
+
     /// Combined search + filter pipeline. Filter clauses are ANDed; search
     /// is the final fuzzy pass over what filters left behind.
-    private func applyFilters() -> [Expense] {
+    private func applyFilters() -> SearchResult {
         let afterFilters = allExpenses.filter { filter.matches($0) }
         let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !trimmed.isEmpty else { return afterFilters }
+        guard !trimmed.isEmpty else { return SearchResult(expenses: afterFilters) }
         let queryAmount = Double(trimmed)
-        return afterFilters.filter { expense in
-            if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: trimmed) { return true }
-            if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: trimmed) { return true }
-            if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: trimmed) { return true }
-            if let a = expense.account?.name.lowercased(), FuzzyMatcher.searchContains(a, query: trimmed) { return true }
-            if let queryAmount, abs(expense.amount - queryAmount) < 0.01 {
-                return true
+        let searchable = searchableItems()
+        var result = SearchResult(expenses: [])
+        for expense in afterFilters {
+            let items = (searchable[expense.persistentModelID] ?? []).filter { item in
+                item.terms.contains { FuzzyMatcher.searchContains($0, query: trimmed) }
             }
-            return false
+            let matchesBill = matches(expense, query: trimmed, amount: queryAmount)
+            guard matchesBill || !items.isEmpty else { continue }
+            result.expenses.append(expense)
+            if !matchesBill { result.matchedByItem = true }
+            if !items.isEmpty {
+                let found = items.map { item in (name: item.name, quantity: item.quantity, price: item.price) }
+                result.itemMatches[expense.persistentModelID] = ItemMatch(items: found)
+            }
         }
+        return result
+    }
+
+    /// The bill itself, leaving its items aside.
+    private func matches(_ expense: Expense, query: String, amount: Double?) -> Bool {
+        if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: query) { return true }
+        if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: query) { return true }
+        if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: query) { return true }
+        if let a = expense.account?.name.lowercased(), FuzzyMatcher.searchContains(a, query: query) { return true }
+        if let amount, abs(expense.amount - amount) < 0.01 { return true }
+        return false
+    }
+
+    /// An item without a saved subcategory is searched under the one Stats counts it in.
+    private func searchableItems() -> [PersistentIdentifier: [SearchableItem]] {
+        let version = SpendingIndex.shared.version
+        if snapshotCache.searchableVersion == version { return snapshotCache.searchable }
+        let categoryNames = Dictionary(queriedCategories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        var searchable: [PersistentIdentifier: [SearchableItem]] = [:]
+        for expense in queriedExpenses where !expense.items.isEmpty {
+            searchable[expense.persistentModelID] = expense.orderedItems.map { item in
+                let category = item.categoryID.flatMap { categoryNames[$0] }
+                let subcategory = item.subcategory ?? (item.categoryID == nil
+                    ? ItemTaxonomy.classify(item.name, billCategory: expense.category?.name, available: [])?.subcategory
+                    : nil)
+                return SearchableItem(name: item.name.capitalized, quantity: item.quantity, price: item.price,
+                                      terms: [item.name, category, subcategory].compactMap { $0?.lowercased() })
+            }
+        }
+        snapshotCache.searchable = searchable
+        snapshotCache.searchableVersion = version
+        return searchable
     }
 
     private func makeSnapshot() -> Snapshot {
-        let filtered = applyFilters()
+        let result = applyFilters()
+        let filtered = result.expenses
         // With a subcategory filter a bill counts only its matching items' share.
         let grandTotal = filtered.reduce(0) { $0 + filter.amount(of: $1) }
         let cal = Calendar.current
@@ -184,7 +248,8 @@ struct AllExpensesView: View {
                 )
             }
         }
-        return Snapshot(filtered: filtered, sections: sections, grandTotal: grandTotal)
+        return Snapshot(filtered: filtered, sections: sections, grandTotal: grandTotal,
+                        matchedByItem: result.matchedByItem, itemMatches: result.itemMatches)
     }
 
     // MARK: - Body
@@ -263,7 +328,7 @@ struct AllExpensesView: View {
             text: $searchText,
             isPresented: $isSearchPresented,
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Search by merchant, category, amount"
+            prompt: "Search merchant, item, category, amount"
         )
         .task {
             guard startSearchFocused else { return }
@@ -421,6 +486,12 @@ struct AllExpensesView: View {
         if let sub = filter.subcategory {
             return "\(countText) · \(Currency.format(snapshot.grandTotal, code: currencyCode)) in \(sub.name ?? "everything else")"
         }
+        if snapshot.matchedByItem {
+            // Only when every bill listed has a priced match, so the figure is never part of the cost.
+            let amounts = snapshot.filtered.compactMap { snapshot.itemMatches[$0.persistentModelID]?.amount }
+            guard amounts.count == snapshot.filtered.count else { return countText }
+            return "\(countText) · \(Currency.format(amounts.reduce(0, +), code: currencyCode)) on these items"
+        }
         return "\(countText) · \(Currency.format(snapshot.grandTotal, code: currencyCode))"
     }
 
@@ -486,7 +557,7 @@ struct AllExpensesView: View {
                     .font(.tula(.subheadline, weight: .semibold))
                 Text(searchText.isEmpty
                      ? "Logged expenses will appear here"
-                     : "Try a different merchant, category, or amount")
+                     : "Try a different merchant, item, category, or amount")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

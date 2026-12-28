@@ -22,11 +22,11 @@ nonisolated enum ItemTaxonomy {
     /// Default category name → its subcategories, in display order.
     static let table: [(category: String, subcategories: [Subcategory])] = [
         ("Groceries", [
-            Subcategory(name: "Dairy & Eggs", keywords: ["milk", "curd", "dahi", "paneer", "butter", "cheese", "yogurt", "yoghurt", "buttermilk", "chaas", "fresh cream", "khoa", "egg", "eggs", "milk powder"]),
-            Subcategory(name: "Fruits & Vegetables", keywords: ["apple", "apples", "banana", "bananas", "mango", "mangoes", "orange", "oranges", "grapes", "papaya", "watermelon", "pomegranate", "guava", "pineapple", "onion", "onions", "potato", "potatoes", "tomato", "tomatoes", "carrot", "carrots", "cabbage", "cauliflower", "spinach", "palak", "coriander", "dhaniya", "chilli", "chillies", "green chilli", "capsicum", "cucumber", "brinjal", "bhindi", "okra", "ginger", "garlic", "lemon", "lemons", "beans", "peas", "methi", "pudina", "mint", "beetroot", "radish", "pumpkin", "gourd", "lauki", "vegetables", "veggies", "fruits", "sabzi", "subzi"]),
-            Subcategory(name: "Staples", keywords: ["atta", "rice", "basmati", "dal", "daal", "toor", "moong", "masoor", "urad", "chana", "rajma", "besan", "maida", "sooji", "suji", "rava", "poha", "sugar", "salt", "jaggery", "gud", "wheat", "flour", "oats", "sabudana"]),
-            Subcategory(name: "Oils & Ghee", keywords: ["oil", "ghee", "mustard oil", "sunflower oil", "groundnut oil", "coconut oil", "olive oil", "vanaspati", "refined oil"]),
-            Subcategory(name: "Spices & Masalas", keywords: ["masala", "haldi", "turmeric", "jeera", "cumin", "mirchi", "chilli powder", "pepper", "hing", "elaichi", "cardamom", "clove", "cloves", "cinnamon", "spices", "garam masala", "ajwain", "mustard seeds", "rai"]),
+            Subcategory(name: "Dairy & Eggs", keywords: ["milk", "curd", "dahi", "paneer", "butter", "cheese", "yogurt", "yoghurt", "buttermilk", "chaas", "fresh cream", "khoa", "egg", "eggs", "milk powder", "toned milk", "double toned", "full cream", "amul", "nandini", "heritage milk", "mother dairy"]),
+            Subcategory(name: "Fruits & Vegetables", keywords: ["apple", "apples", "banana", "bananas", "mango", "mangoes", "orange", "oranges", "grapes", "papaya", "watermelon", "pomegranate", "guava", "pineapple", "onion", "onions", "potato", "potatoes", "tomato", "tomatoes", "carrot", "carrots", "cabbage", "cauliflower", "spinach", "palak", "coriander", "dhaniya", "chilli", "chillies", "green chilli", "capsicum", "cucumber", "brinjal", "bhindi", "okra", "ginger", "garlic", "lemon", "lemons", "beans", "peas", "methi", "pudina", "mint", "beetroot", "radish", "pumpkin", "gourd", "lauki", "vegetables", "veggies", "fruits", "sabzi", "subzi", "lady finger", "ladies finger", "drumstick", "sweet potato", "corn", "mushroom", "kiwi", "pear", "strawberry", "avocado", "lettuce", "spring onion", "curry leaves"]),
+            Subcategory(name: "Staples", keywords: ["atta", "rice", "basmati", "dal", "daal", "toor", "moong", "masoor", "urad", "chana", "rajma", "besan", "maida", "sooji", "suji", "rava", "poha", "sugar", "salt", "jaggery", "gud", "wheat", "flour", "oats", "sabudana", "toor dal", "moong dal", "chana dal", "urad dal", "brown rice", "sona masoori", "idli rava", "bajra", "jowar", "ragi", "millet"]),
+            Subcategory(name: "Oils & Ghee", keywords: ["oil", "ghee", "mustard oil", "sunflower oil", "groundnut oil", "coconut oil", "olive oil", "vanaspati", "refined oil", "sesame oil", "rice bran oil"]),
+            Subcategory(name: "Spices & Masalas", keywords: ["masala", "haldi", "turmeric", "jeera", "cumin", "mirchi", "chilli powder", "pepper", "hing", "elaichi", "cardamom", "clove", "cloves", "cinnamon", "spices", "garam masala", "ajwain", "mustard seeds", "rai", "coriander powder", "dhania powder", "kasuri methi", "sambar masala", "chicken masala", "pav bhaji masala", "kitchen king", "black pepper", "saunf", "fennel", "bay leaf", "tej patta"]),
             Subcategory(name: "Dry Fruits & Nuts", keywords: ["almond", "almonds", "badam", "cashew", "cashews", "kaju", "raisins", "kishmish", "walnut", "walnuts", "pista", "pistachio", "dates", "dry fruits", "peanuts", "makhana"]),
             Subcategory(name: "Snacks & Beverages", keywords: ["chips", "namkeen", "biscuit", "biscuits", "cookies", "chocolate", "chocolates", "kurkure", "bhujia", "wafers", "tea", "chai patti", "tea powder", "coffee", "juice", "cold drink", "soft drink", "coke", "pepsi", "sprite", "thums up", "frooti", "maaza", "horlicks", "bournvita", "boost", "energy drink", "soda"]),
             Subcategory(name: "Packaged Food", keywords: ["noodles", "maggi", "pasta", "vermicelli", "ketchup", "sauce", "jam", "cornflakes", "cereal", "muesli", "pickle", "achar", "papad", "soup", "ready to eat", "frozen", "honey", "peanut butter", "mayonnaise"]),
@@ -35,10 +35,10 @@ nonisolated enum ItemTaxonomy {
             Subcategory(name: "Household & Cleaning", keywords: ["detergent", "surf", "ariel", "tide", "rin", "vim", "harpic", "lizol", "phenyl", "dishwash", "dish wash", "cleaner", "broom", "mop", "tissue", "tissues", "garbage bag", "garbage bags", "aluminium foil", "foil", "scrubber", "colin", "fabric conditioner", "comfort", "naphthalene", "mosquito", "agarbatti", "matchbox", "candle", "candles"]),
         ]),
         ("Food", [
-            Subcategory(name: "Meals", keywords: ["thali", "meal", "meals", "biryani", "dosa", "idli", "vada", "roti", "naan", "paratha", "curry", "dal", "rice", "pulao", "fried rice", "noodles", "khichdi", "chole", "rajma", "paneer", "chicken", "mutton", "fish", "combo"]),
-            Subcategory(name: "Snacks", keywords: ["samosa", "pakoda", "pakora", "chaat", "pani puri", "bhel", "fries", "sandwich", "burger", "pizza", "momos", "roll", "wrap", "vada pav", "puff", "nachos"]),
-            Subcategory(name: "Beverages", keywords: ["tea", "chai", "coffee", "juice", "lassi", "soda", "water", "shake", "milkshake", "cold drink", "smoothie", "mocktail", "lime", "buttermilk"]),
-            Subcategory(name: "Desserts", keywords: ["ice cream", "kulfi", "gulab jamun", "rasmalai", "rasgulla", "cake", "pastry", "brownie", "sweets", "mithai", "halwa", "kheer", "dessert"]),
+            Subcategory(name: "Meals", keywords: ["thali", "meal", "meals", "biryani", "dosa", "idli", "vada", "roti", "naan", "paratha", "curry", "dal", "rice", "pulao", "fried rice", "noodles", "khichdi", "chole", "rajma", "paneer", "chicken", "mutton", "fish", "combo", "pasta", "spaghetti", "penne", "fettuccine", "linguine", "risotto", "lasagna", "ravioli", "gnocchi", "aglio olio", "alfredo", "arrabbiata", "pesto", "carbonara", "steak", "salad", "soup", "sizzler", "gamberi", "gamberetti", "pollo", "prawns", "shrimp", "fish and chips", "quesadilla", "burrito", "taco", "ramen", "sushi", "dim sum", "bao", "shawarma", "kebab", "tikka"]),
+            Subcategory(name: "Snacks", keywords: ["samosa", "pakoda", "pakora", "chaat", "pani puri", "bhel", "fries", "sandwich", "burger", "pizza", "momos", "roll", "wrap", "vada pav", "puff", "nachos", "garlic bread", "bruschetta", "nuggets", "wings", "onion rings", "falafel", "hummus"]),
+            Subcategory(name: "Beverages", keywords: ["tea", "chai", "coffee", "juice", "lassi", "soda", "water", "shake", "milkshake", "cold drink", "smoothie", "mocktail", "lime", "buttermilk", "cooler", "mojito", "iced tea", "cold coffee", "latte", "cappuccino", "americano", "espresso", "frappe", "lemonade", "mocha", "hot chocolate", "cold brew"]),
+            Subcategory(name: "Desserts", keywords: ["ice cream", "kulfi", "gulab jamun", "rasmalai", "rasgulla", "cake", "pastry", "brownie", "sweets", "mithai", "halwa", "kheer", "dessert", "tiramisu", "cheesecake", "panna cotta", "mousse", "waffle", "pancake", "sundae", "tartufo", "gelato", "affogato", "crepe", "churros", "donut", "doughnut", "muffin", "cookie"]),
         ]),
         ("Personal Care", [
             Subcategory(name: "Skin & Face", keywords: ["face wash", "facewash", "moisturiser", "moisturizer", "sunscreen", "lotion", "body lotion", "serum", "face pack", "kajal", "lipstick", "lip balm", "cold cream", "face cream", "makeup"]),
@@ -56,11 +56,11 @@ nonisolated enum ItemTaxonomy {
             Subcategory(name: "Medical Supplies", keywords: ["bandage", "band aid", "thermometer", "mask", "masks", "gloves", "cotton", "glucometer", "strips"]),
         ]),
         ("Shopping", [
-            Subcategory(name: "Clothing", keywords: ["shirt", "tshirt", "t shirt", "jeans", "kurta", "kurti", "saree", "dress", "trousers", "shorts", "top", "jacket", "innerwear", "socks", "leggings"]),
-            Subcategory(name: "Footwear", keywords: ["shoes", "shoe", "sandals", "slippers", "chappal", "sneakers", "flip flops"]),
-            Subcategory(name: "Electronics", keywords: ["charger", "cable", "earphones", "headphones", "earbuds", "mouse", "keyboard", "battery", "batteries", "power bank", "adapter", "bulb", "led"]),
-            Subcategory(name: "Home & Kitchen", keywords: ["bottle", "container", "bucket", "pan", "kadai", "cooker", "plate", "plates", "glass", "mug", "towel", "bedsheet", "pillow", "curtain", "hanger"]),
-            Subcategory(name: "Accessories", keywords: ["watch", "bag", "wallet", "belt", "sunglasses", "umbrella"]),
+            Subcategory(name: "Clothing", keywords: ["shirt", "tshirt", "t shirt", "jeans", "kurta", "kurti", "saree", "dress", "trousers", "shorts", "top", "jacket", "innerwear", "socks", "leggings", "sweater", "sweatshirt", "hoodie", "pullover", "cardigan", "pants", "pant", "bottom", "track pants", "trackpants", "joggers", "chinos", "lingerie", "brief", "briefs", "bra", "boxer", "boxers", "vest", "blazer", "skirt", "nightwear", "pyjama", "pajama", "night suit", "denim", "jeggings", "kurta set", "ethnic", "polo", "tee", "tank top", "capri", "dupatta", "salwar", "lehenga"]),
+            Subcategory(name: "Footwear", keywords: ["shoes", "shoe", "sandals", "slippers", "chappal", "sneakers", "flip flops", "crocs", "heels", "loafers", "boots", "floaters"]),
+            Subcategory(name: "Electronics", keywords: ["charger", "cable", "earphones", "headphones", "earbuds", "mouse", "keyboard", "battery", "batteries", "power bank", "adapter", "bulb", "led", "usb", "extension board", "trimmer", "speaker", "smartwatch", "phone case", "screen guard", "tempered glass", "memory card", "pendrive", "hdmi", "iron", "kettle", "mixer"]),
+            Subcategory(name: "Home & Kitchen", keywords: ["bottle", "container", "bucket", "pan", "kadai", "cooker", "plate", "plates", "glass", "mug", "towel", "bedsheet", "pillow", "curtain", "hanger", "tiffin", "lunch box", "water bottle", "jar", "tray", "spoon", "fork", "knife", "ladle", "doormat", "mat", "blanket", "quilt", "cushion", "basket", "storage box"]),
+            Subcategory(name: "Accessories", keywords: ["watch", "bag", "wallet", "belt", "sunglasses", "umbrella", "backpack", "purse", "handbag", "cap", "hat", "scarf", "travel bag", "luggage", "trolley"]),
             Subcategory(name: "Toys & Kids", keywords: ["toy", "toys", "kids"]),
         ]),
         ("Fuel", [
@@ -125,11 +125,30 @@ nonisolated enum ItemTaxonomy {
     /// The words joined back: what a remembered choice is keyed on.
     static func key(_ name: String) -> String { words(name).joined(separator: " ") }
 
-    /// Where the keywords file an item: the bill's own category first; then,
-    /// for bills from stores that sell across departments, another of those
-    /// departments the person has. The longest keyword found wins.
+    /// "bags" → "bag", "batteries" → "battery", "boxes" → "box"; other words as they are.
+    static func singular(_ word: String) -> String {
+        if word.count > 4, word.hasSuffix("ies") { return String(word.dropLast(3)) + "y" }
+        if word.count > 3, word.hasSuffix("es") {
+            let base = String(word.dropLast(2))
+            if ["s", "x", "ch", "sh", "o"].contains(where: { base.hasSuffix($0) }) { return base }
+        }
+        if word.count > 3, word.hasSuffix("s"), !word.hasSuffix("ss"), !word.hasSuffix("us") { return String(word.dropLast()) }
+        return word
+    }
+
+    /// The name's words padded with spaces, then again in the singular when that differs, so
+    /// "travel bags" matches "bag" and "travel bag" while "glasses" still matches as written.
+    static func matchText(_ name: String) -> String {
+        let plain = words(name)
+        let single = plain.map { singular($0) }
+        return " " + plain.joined(separator: " ") + " " + (single == plain ? "" : single.joined(separator: " ") + " ")
+    }
+
+    /// Where the keywords file an item: the bill's own category first; then a
+    /// department category the person has (milk on a Food bill goes to Dairy & Eggs).
+    /// The longest keyword found wins.
     static func classify(_ name: String, billCategory: String?, available: [String]) -> (category: String, subcategory: String)? {
-        let text = " " + words(name).joined(separator: " ") + " "
+        let text = matchText(name)
         guard text.count > 2 else { return nil }
         let have = Set(available.map { $0.lowercased() })
         let bill = billCategory?.lowercased()
@@ -149,7 +168,6 @@ nonisolated enum ItemTaxonomy {
         if let bill, let own = best(in: table.filter { $0.category.lowercased() == bill }) {
             return (own.0, own.1)
         }
-        if let bill, !multiDepartment.contains(bill) { return nil }
         let others = table.filter { have.contains($0.category.lowercased()) && multiDepartment.contains($0.category.lowercased()) }
         return best(in: others).map { ($0.0, $0.1) }
     }

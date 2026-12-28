@@ -350,7 +350,8 @@ final class ShareSession: ObservableObject {
 
             let amount = smart.flatMap { $0.amount > 0 ? $0.amount : nil } ?? rules.amount ?? 0
             let merchantName = (smart?.merchant).flatMap { $0.isEmpty ? nil : $0 } ?? rules.merchant ?? ""
-            let date = Self.parseISODate(smart?.date, time: smart?.time) ?? rules.date ?? .now
+            let date = ReceiptDateParser.merge(ai: ReceiptDateParser.fromFields(date: smart?.date, time: smart?.time),
+                                               ocr: rules.dateTime).map { ReceiptDateParser.expenseDate(for: $0) } ?? .now
             // Receipt lines save as the expense's items, not as note text.
             let smartItems = smart?.items ?? []
             let items = smartItems.isEmpty ? rules.items.map { ReceiptLineItem(name: $0.name, price: $0.price) } : smartItems
@@ -537,7 +538,8 @@ final class ShareSession: ObservableObject {
         if isDirectImageMode {
             mergedAmount = smartResult?.amount ?? 0
             mergedMerchant = smartResult?.merchant ?? ""
-            resolvedDate = Self.parseISODate(smartResult?.date, time: smartResult?.time) ?? .now
+            resolvedDate = ReceiptDateParser.fromFields(date: smartResult?.date, time: smartResult?.time)
+                .map { ReceiptDateParser.expenseDate(for: $0) } ?? .now
         } else {
             let isStructuredDoc = regexResult?.documentType == .upi
                 || regexResult?.documentType == .orderSummary
@@ -551,18 +553,10 @@ final class ShareSession: ObservableObject {
             } else {
                 mergedMerchant = smartResult?.merchant ?? regexResult?.merchant ?? ""
             }
-            if let regDate = regexResult?.date {
-                let cal = Calendar.current
-                let dayComps = cal.dateComponents([.year, .month, .day], from: regDate)
-                let nowTime = cal.dateComponents([.hour, .minute, .second], from: .now)
-                var merged = dayComps
-                merged.hour = nowTime.hour
-                merged.minute = nowTime.minute
-                merged.second = nowTime.second
-                resolvedDate = cal.date(from: merged) ?? regDate
-            } else {
-                resolvedDate = Self.parseISODate(smartResult?.date, time: smartResult?.time) ?? .now
-            }
+            resolvedDate = ReceiptDateParser.merge(
+                ai: ReceiptDateParser.fromFields(date: smartResult?.date, time: smartResult?.time),
+                ocr: regexResult?.dateTime
+            ).map { ReceiptDateParser.expenseDate(for: $0) } ?? .now
         }
 
         // Receipt lines save as the expense's items, not as note text.
@@ -893,34 +887,6 @@ final class ShareSession: ObservableObject {
     }
 
     // MARK: - Helpers
-
-    private static func parseISODate(_ dateString: String?, time timeString: String? = nil) -> Date? {
-        guard let dateString, !dateString.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard let dateOnly = formatter.date(from: dateString) else { return nil }
-
-        let cal = Calendar.current
-        let dayComps = cal.dateComponents([.year, .month, .day], from: dateOnly)
-
-        if let timeString, !timeString.isEmpty {
-            let parts = timeString.split(separator: ":").compactMap { Int($0) }
-            if parts.count >= 2 {
-                var merged = dayComps
-                merged.hour = parts[0]
-                merged.minute = parts[1]
-                return cal.date(from: merged)
-            }
-        }
-
-        let nowTime = cal.dateComponents([.hour, .minute, .second], from: .now)
-        var merged = dayComps
-        merged.hour = nowTime.hour
-        merged.minute = nowTime.minute
-        merged.second = nowTime.second
-        return cal.date(from: merged)
-    }
 
     /// Load the user's actual non-archived categories from the shared
     /// SwiftData store. The extension uses these (name + icon key) to

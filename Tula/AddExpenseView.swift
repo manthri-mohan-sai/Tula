@@ -127,6 +127,24 @@ struct AddExpenseView: View {
     /// True while Vision OCR is running. Drives a small inline spinner
     /// next to the thumbnail so the user sees "Tula is reading this."
     @State private var receiptOCRInFlight: Bool = false
+    /// When the current read began: drives the stage text and seconds. Nil when not reading.
+    @State private var receiptReadStartedAt: Date?
+    /// Bumped by each new read and by Cancel, so a cancelled or replaced read's late result is dropped.
+    @State private var receiptReadToken = 0
+    @State private var receiptReadTask: Task<Void, Never>?
+    /// The date when the read began: the reader only changes it if it's still this.
+    @State private var receiptReadBaseDate: Date?
+    @State private var readCardVisible = true
+    @State private var readFailureDismissed = false
+    @State private var readDonePill: ReceiptReadingPill.Mode?
+    /// What the reader put in each field, for the "from receipt" note while it's unchanged.
+    @State private var receiptFilled = ReceiptFilled()
+    @State private var formScrollRequest: String?
+    struct ReceiptFilled: Equatable {
+        var amount: Double?
+        var merchant: String?
+        var date: Date?
+    }
     /// Which OCR-extracted fields the user hasn't manually overridden.
     /// We use this to mark them with a tiny ✨ glyph in the form — so
     /// the user knows "Tula filled this from the receipt, verify it."
@@ -194,9 +212,12 @@ struct AddExpenseView: View {
     /// Set by the Add sheet: shows the Expense | Transfer switch in the
     /// title bar and hands the amount over when the user picks Transfer.
     let onSwitchToTransfer: ((Double) -> Void)?
+    /// True when pushed onto another sheet's stack instead of presented as its own sheet.
+    let pushed: Bool
 
     init(existingExpense: Expense? = nil, openCameraOnAppear: Bool = false, vaultAccount: Account? = nil,
-         presetAmount: Double = 0, onSwitchToTransfer: ((Double) -> Void)? = nil) {
+         presetAmount: Double = 0, onSwitchToTransfer: ((Double) -> Void)? = nil, pushed: Bool = false) {
+        self.pushed = pushed
         self.existingExpense = existingExpense
         self.openCameraOnAppear = openCameraOnAppear
         self.vaultAccount = vaultAccount
@@ -272,11 +293,21 @@ struct AddExpenseView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetOrPushed(pushed: pushed) {
             ScrollView {
+                ScrollViewReader { proxy in
                 VStack(spacing: Spacing.xl) {
+                    if showsReadingCard {
+                        readingCard
+                            .padding(.horizontal, Spacing.xl)
+                            .padding(.top, Spacing.lg)
+                            .id(Self.readingCardID)
+                            .onScrollVisibilityChange(threshold: 0.3) { readCardVisible = $0 }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
                     amountHero
-                        .padding(.top, Spacing.lg)
+                        .padding(.top, showsReadingCard ? 0 : Spacing.lg)
 
                     // Up top, where it's seen before saving, not under the receipt.
                     if let possibleDuplicateText {
@@ -322,11 +353,13 @@ struct AddExpenseView: View {
 
                     itemsSection
                         .padding(.horizontal, Spacing.xl)
+                        .id(Self.itemsSectionID)
 
                     // Receipt and money back: the optional extras, after the main
                     // fields so they don't disrupt the primary text-entry flow.
                     receiptSection
                         .padding(.horizontal, Spacing.xl)
+                        .id(Self.receiptSectionID)
 
                     // Progressive disclosure: only after an amount is entered,
                     // and only for new expenses. Keeps the common path clean.
@@ -348,21 +381,22 @@ struct AddExpenseView: View {
                     }
                 }
                 .padding(.bottom, Spacing.xxl)
+                .animation(.snappy(duration: 0.3), value: showsReadingCard)
+                .onChange(of: formScrollRequest) { _, id in
+                    guard let id else { return }
+                    withAnimation(.snappy(duration: 0.35)) { proxy.scrollTo(id, anchor: .top) }
+                    formScrollRequest = nil
+                }
+                }
             }
             .scrollDismissesKeyboard(.immediately)
-            .sheet(isPresented: $showingTransfer) {
-                TransferFormView(presetAmount: amount)
-            }
-            .sheet(isPresented: $showingEMISheet) {
-                EMISetupSheet(
-                    accounts: allAccounts.filter { !$0.isArchived },
-                    categories: activeCategories,
-                    initialAmount: amount,
-                    currencyCode: currencyCode
-                ) {
-                    RecurringEngine.generateMissing(in: context)
-                    dismiss()
-                }
+            // Once the reading card has scrolled away, the read stays visible here.
+            .safeAreaInset(edge: .top, spacing: 0) { pinnedReadingPill }
+            .animation(.snappy(duration: 0.25), value: pinnedPillShown)
+            .onChange(of: receiptOCRInFlight) { _, inFlight in receiptReadingChanged(inFlight) }
+            // One value-based destination: several boolean ones on a stack can hang the push.
+            .navigationDestination(item: pushedStep) { step in
+                pushedStepView(step)
             }
             .background(Color.tulaBackground)
             .navigationBarTitleDisplayMode(.inline)
@@ -405,12 +439,6 @@ struct AddExpenseView: View {
                     }
                     .disabled(!canSave || savingInProgress)
                     .accessibilityHint("Saves this expense")
-                }
-            }
-            .onDisappear {
-                if aiGuardHeld {
-                    PrivateAIGuard.end()
-                    aiGuardHeld = false
                 }
             }
             .task {
@@ -526,21 +554,6 @@ struct AddExpenseView: View {
                 guard open, EntitlementsStore.shared.access(.receiptItems).isGranted else { return }
                 lastItemPrices = PriceMemoryStore.lastUnits(in: context, excluding: existingExpense?.id)
             }
-            .sheet(isPresented: $showingItemsEditor) {
-                ItemsEditorSheet(initial: items, amount: amount, tax: tax, discount: discount, sortContext: sortContext,
-                                 onDone: { edited in
-                                     let before = ItemsTally.of(items, tax: tax, discount: discount, expense: amount)
-                                     items = edited
-                                     applyItemsTotal(previous: before)
-                                 },
-                                 onNewSubcategory: { categoryID, name in
-                                     queriedCategories.first { $0.id == categoryID }?.addSubcategory(name)
-                                     context.safeSave()
-                                 },
-                                 lastUnitPrices: lastItemPrices)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
         }
         // Receipt full-screen viewer — attached at NavigationStack level so
         // its dismiss animation is fully isolated from the toolbar buttons
@@ -550,7 +563,58 @@ struct AddExpenseView: View {
                 receiptFullScreenView(image: image)
             }
         }
-        .onDisappear(perform: finishPendingDelete)
+        // Outside the stack: pushing Items or a transfer must not end the guard or the pending delete.
+        .onDisappear {
+            if aiGuardHeld {
+                PrivateAIGuard.end()
+                aiGuardHeld = false
+            }
+            finishPendingDelete()
+        }
+    }
+
+    private enum PushedStep: Hashable { case items, transfer, emi }
+
+    /// The second steps of Add expense, pushed inside its sheet rather than stacked on it.
+    private var pushedStep: Binding<PushedStep?> {
+        Binding(
+            get: { showingItemsEditor ? .items : showingTransfer ? .transfer : showingEMISheet ? .emi : nil },
+            set: { step in
+                showingItemsEditor = step == .items
+                showingTransfer = step == .transfer
+                showingEMISheet = step == .emi
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func pushedStepView(_ step: PushedStep) -> some View {
+        switch step {
+        case .items:
+            ItemsEditorSheet(initial: items, amount: amount, tax: tax, discount: discount, sortContext: sortContext,
+                             onDone: { edited in
+                                 let before = ItemsTally.of(items, tax: tax, discount: discount, expense: amount)
+                                 items = edited
+                                 applyItemsTotal(previous: before)
+                             },
+                             onNewSubcategory: { categoryID, name in
+                                 queriedCategories.first { $0.id == categoryID }?.addSubcategory(name)
+                                 context.safeSave()
+                             },
+                             lastUnitPrices: lastItemPrices, pushed: true)
+        case .transfer:
+            TransferFormView(presetAmount: amount, pushed: true)
+        case .emi:
+            EMISetupSheet(
+                accounts: allAccounts.filter { !$0.isArchived },
+                categories: activeCategories,
+                initialAmount: amount,
+                currencyCode: currencyCode,
+                pushed: true
+            ) {
+                dismiss()
+            }
+        }
     }
 
     // MARK: - Predictive Suggestions
@@ -767,6 +831,7 @@ struct AddExpenseView: View {
             // The form dismisses the keyboard on scroll; swiping through
             // chips while typing a merchant must not.
             .scrollDismissesKeyboard(.never)
+            .keepsKeyboardOnTap()
         }
         .transition(.asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.95, anchor: .top)),
@@ -930,7 +995,7 @@ struct AddExpenseView: View {
             FormattedAmountField(
                 value: $amount,
                 currencyCode: currencyCode,
-                placeholder: "0",
+                placeholder: showsAmountPlaceholder ? "" : "0",
                 // Larger and lighter than the previous 56pt bold. At
                 // 64pt the number commands the screen the way Apple Cash
                 // does ("$0" on Cash is ~80pt). `.rounded` keeps the
@@ -946,6 +1011,22 @@ struct AddExpenseView: View {
             .foregroundStyle(amount > 0 ? .primary : .tertiary)
             .contentTransition(.numericText())
             .animation(.snappy(duration: 0.2), value: amount)
+            // The block stands where the number goes; taps still reach the field underneath.
+            .overlay {
+                if showsAmountPlaceholder {
+                    ReadingBar(width: 150, height: 34, cornerRadius: 12).allowsHitTesting(false)
+                }
+            }
+            .accessibilityHint(showsAmountPlaceholder ? "Reading receipt" : "")
+
+            if showsAmountPlaceholder {
+                Text("Reading amount…")
+                    .font(.tula(.caption))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            } else if let caption = sourceCaption(reading: amount > 0, filled: receiptFilled.amount == amount && amount > 0) {
+                FieldSourceCaption(text: caption)
+            }
         }
         .scaleEffect(AppAnimation.reduceMotion ? 1.0 : amountWeightScale)
         .animation(AppAnimation.snappy, value: amount)
@@ -1430,12 +1511,23 @@ struct AddExpenseView: View {
         Card(padding: 0, cornerRadius: CornerRadius.medium) {
             VStack(spacing: 0) {
                 detailRow(label: "Merchant", icon: "storefront.fill") {
-                    TextField("Store, app or person", text: $merchant)
-                        .limitText($merchant, to: TextLimits.merchant)
-                        .textInputAutocapitalization(.words)
-                        .autocorrectionDisabled()
-                        .multilineTextAlignment(.trailing)
-                        .focused($merchantFocused)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        TextField(isReadingReceipt && merchant.isEmpty ? "" : "Store, app or person", text: $merchant)
+                            .limitText($merchant, to: TextLimits.merchant)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .multilineTextAlignment(.trailing)
+                            .focused($merchantFocused)
+                            .overlay(alignment: .trailing) {
+                                if isReadingReceipt && merchant.isEmpty && !merchantFocused {
+                                    ReadingBar(width: 120, height: 12).allowsHitTesting(false)
+                                }
+                            }
+                        if let caption = sourceCaption(reading: !merchant.isEmpty,
+                                                       filled: !merchant.isEmpty && receiptFilled.merchant == merchant) {
+                            FieldSourceCaption(text: caption)
+                        }
+                    }
                 }
                 Divider().padding(.leading, 48)
                 detailRow(label: "Note", icon: "text.alignleft") {
@@ -1459,12 +1551,49 @@ struct AddExpenseView: View {
                 }
                 Divider().padding(.leading, 48)
                 detailRow(label: "Date", icon: "calendar") {
-                    DatePicker("", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                        .labelsHidden()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        datePickerField
+                        if !showsDatePlaceholder, let caption = sourceCaption(reading: date != receiptReadBaseDate,
+                                                              filled: receiptFilled.date == date) {
+                            FieldSourceCaption(text: caption)
+                        }
+                    }
                 }
             }
         }
     }
+
+    /// While reading, the picker's two buttons show loading bars in place of their labels. The real
+    /// picker stays on top, nearly transparent, so a tap still opens it (and picking counts as typed).
+    @ViewBuilder
+    private var datePickerField: some View {
+        if showsDatePlaceholder {
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 6) {
+                    datePlaceholderPill(barWidth: 74)
+                    datePlaceholderPill(barWidth: 44)
+                }
+                .allowsHitTesting(false)
+                DatePicker("", selection: $date, displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .opacity(0.02)
+                    .accessibilityHint("Reading receipt")
+            }
+        } else {
+            DatePicker("", selection: $date, displayedComponents: [.date, .hourAndMinute])
+                .labelsHidden()
+        }
+    }
+
+    private func datePlaceholderPill(barWidth: CGFloat) -> some View {
+        ReadingBar(width: barWidth, height: 12)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Capsule().fill(Color(.tertiarySystemFill)))
+    }
+
+    private var showsAmountPlaceholder: Bool { isReadingReceipt && amount == 0 && !amountFocused }
+    private var showsDatePlaceholder: Bool { isReadingReceipt && date == receiptReadBaseDate }
 
     // MARK: - Items
 
@@ -1475,7 +1604,21 @@ struct AddExpenseView: View {
     /// opens the editor.
     @ViewBuilder
     private var itemsSection: some View {
-        if items.isEmpty {
+        if items.isEmpty && isReadingReceipt {
+            Card(padding: Spacing.lg, cornerRadius: CornerRadius.medium) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Items · reading…")
+                        .font(.tula(.caption))
+                        .foregroundStyle(.secondary)
+                    ForEach([170.0, 130.0, 150.0], id: \.self) { width in
+                        ReadingBar(width: width, height: 12)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Reading items from receipt")
+            }
+        } else if items.isEmpty {
             Button { showingItemsEditor = true } label: {
                 Label("Add items", systemImage: "plus")
                     .font(.tula(.subheadline, weight: .semibold))
@@ -1851,14 +1994,10 @@ struct AddExpenseView: View {
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                     }
+                    // While reading and on failure, the card at the top speaks; here only once it's dismissed.
                     if receiptOCRInFlight {
-                        HStack(spacing: 4) {
-                            ProgressView().scaleEffect(0.7)
-                            Text("Reading…")
-                                .font(.tula(.caption))
-                                .foregroundStyle(.secondary)
-                        }
-                    } else if let errorMsg = scanErrorMessage {
+                        EmptyView()
+                    } else if let errorMsg = scanErrorMessage, readFailureDismissed {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(errorMsg)
                                 .font(.tula(.caption))
@@ -2066,6 +2205,7 @@ struct AddExpenseView: View {
         }
         receiptOCRInFlight = true
         let checked = Array(pages.prefix(ReceiptPages.maxPages))
+        let precheckToken = receiptReadToken
         Task {
             // A PDF is one document whose text is already known: no
             // several-receipts check on its rendered page, and no OCR.
@@ -2080,8 +2220,8 @@ struct AddExpenseView: View {
                 await ReceiptStorage.parse(combined)
             }
             let isSeveral = await several
-            // A newer photo replaced this one while the checks ran.
-            guard receiptImage === combined else { return }
+            // A newer photo replaced this one while the checks ran, or the read was cancelled.
+            guard receiptImage === combined, precheckToken == receiptReadToken else { return }
             if isSeveral {
                 receiptOCRInFlight = false
                 severalReceiptsWarning = true
@@ -2291,6 +2431,12 @@ struct AddExpenseView: View {
         receiptOCRInFlight = true
         canRetryAIGate = false
         scanErrorMessage = nil
+        receiptReadToken += 1
+        let token = receiptReadToken
+        receiptReadBaseDate = date
+        readFailureDismissed = false
+        readDonePill = nil
+        receiptFilled = ReceiptFilled()
         let beforeAmount = amount
         let beforeMerchant = merchant
         let beforeDate = date
@@ -2312,7 +2458,7 @@ struct AddExpenseView: View {
         debugLog(SmartExpenseParser.routingDiagnostics(for: .receipt) + " directImage=\(isDirectImageMode)")
         #endif
 
-        Task.detached(priority: .userInitiated) {
+        receiptReadTask = Task.detached(priority: .userInitiated) {
             let gateResult: ReceiptStorage.ReceiptLikelihoodResult?
             if isDirectImageMode && !forceCloudAI {
                 gateResult = await ReceiptStorage.likelyExpenseDocument(from: image)
@@ -2404,6 +2550,8 @@ struct AddExpenseView: View {
             let fillRegex = smartResult == nil ? nil : regexResult
 
             await MainActor.run {
+                // Cancelled, or a newer read started: this result is no longer wanted.
+                guard token == receiptReadToken else { return }
                 receiptOCRInFlight = false
                 if let count = smartResult?.receiptCount, count > 1 {
                     receiptNotice = "Found \(count) receipts in this photo, but only one was read. Scan each receipt on its own so amounts don't get mixed up."
@@ -2442,6 +2590,7 @@ struct AddExpenseView: View {
                     withAnimation(.snappy(duration: 0.25)) {
                         amount = parsedAmount
                         ocrExtractedFields.insert(.amount)
+                        receiptFilled.amount = parsedAmount
                     }
                 }
 
@@ -2462,47 +2611,27 @@ struct AddExpenseView: View {
                     withAnimation(.snappy(duration: 0.25)) {
                         merchant = m
                         ocrExtractedFields.insert(.merchant)
+                        receiptFilled.merchant = m
                     }
                 }
 
-                let resolvedDate: Date?
-                if directMode {
-                    resolvedDate = parseFMDate(smartResult?.date, time: smartResult?.time)
-                } else {
-                    resolvedDate = fillRegex?.date ?? parseFMDate(smartResult?.date, time: smartResult?.time)
-                }
-                if let parsedDate = resolvedDate, date == beforeDate,
-                   Calendar.current.isDateInToday(date) {
-                    // Only override if the form date is still "today"
-                    // (the default) — respects any manual date the user
-                    // already set before OCR completed.
-                    //
-                    // **Time preservation**: we use the receipt's
-                    // calendar day BUT keep the current time-of-day.
-                    // Why: a receipt printed at 8am photographed at
-                    // 6pm should still sort above other 6pm expenses
-                    // in the recent list ("just added rises to top"
-                    // matches user mental model). Setting the date
-                    // to 8am sorted it BELOW today's earlier entries
-                    // — the exact "added expense goes to last in
-                    // today's section" bug. Using the day from the
-                    // receipt but the time from now fixes the sort
-                    // order without losing the receipt's true date
-                    // when it's from a previous day.
-                    let cal = Calendar.current
-                    let dayComponents = cal.dateComponents([.year, .month, .day], from: parsedDate)
-                    let timeComponents = cal.dateComponents([.hour, .minute, .second], from: .now)
-                    var merged = DateComponents()
-                    merged.year = dayComponents.year
-                    merged.month = dayComponents.month
-                    merged.day = dayComponents.day
-                    merged.hour = timeComponents.hour
-                    merged.minute = timeComponents.minute
-                    merged.second = timeComponents.second
-                    let finalDate = cal.date(from: merged) ?? parsedDate
+                // The AI's date and time, unless only the on-device read found the time for that day.
+                // The on-device date counts even when the cloud read failed: dates are checked
+                // (day first, not in the future, not years old), unlike its amounts and merchants.
+                let foundDate = ReceiptDateParser.merge(
+                    ai: ReceiptDateParser.fromFields(date: smartResult?.date, time: smartResult?.time),
+                    ocr: directMode ? nil : regexResult?.dateTime
+                )
+                // Only while the form date is still the untouched default, so a date the user
+                // picked during the read is kept.
+                if let foundDate, date == beforeDate, Calendar.current.isDateInToday(date) {
+                    // With a printed time, the receipt's time; without one, its day at the current
+                    // time of day, so it sorts at the top of that day.
+                    let finalDate = ReceiptDateParser.expenseDate(for: foundDate)
                     withAnimation(.snappy(duration: 0.25)) {
                         date = finalDate
                     }
+                    receiptFilled.date = finalDate
                 }
 
                 // Receipt lines go to Items, not the note. Only while the user
@@ -2595,8 +2724,105 @@ struct AddExpenseView: View {
                     amount: amount > 0 ? amount : nil,
                     merchant: merchant.isEmpty ? nil : merchant
                 )
+                finishReceiptRead()
             }
         }
+    }
+
+    // MARK: Receipt reading status
+
+    private static let readingCardID = "receiptReading"
+    private static let itemsSectionID = "itemsSection"
+    private static let receiptSectionID = "receiptSection"
+
+    private var isReadingReceipt: Bool { receiptOCRInFlight && receiptImage != nil }
+
+    private var showsReadingFailure: Bool {
+        !receiptOCRInFlight && receiptImage != nil && scanErrorMessage != nil && !readFailureDismissed && !scanLockedForPlan
+    }
+
+    private var showsReadingCard: Bool {
+        (isReadingReceipt && receiptReadStartedAt != nil) || showsReadingFailure
+    }
+
+    @ViewBuilder
+    private var readingCard: some View {
+        if let image = receiptImage {
+            ReceiptReadingCard(
+                image: image,
+                startedAt: receiptReadStartedAt ?? .now,
+                failure: receiptOCRInFlight ? nil : scanErrorMessage,
+                onCancel: cancelReceiptRead,
+                onRetry: { runReceiptOCR(on: image, forceCloudAI: canRetryAIGate) },
+                onDismiss: { withAnimation(.snappy(duration: 0.25)) { readFailureDismissed = true } }
+            )
+        }
+    }
+
+    private var pinnedPillShown: Bool {
+        (isReadingReceipt && !readCardVisible && receiptReadStartedAt != nil) || readDonePill != nil
+    }
+
+    @ViewBuilder
+    private var pinnedReadingPill: some View {
+        if isReadingReceipt, !readCardVisible, let startedAt = receiptReadStartedAt {
+            ReceiptReadingPill(mode: .reading(startedAt: startedAt)) { formScrollRequest = Self.readingCardID }
+                .transition(.move(edge: .top).combined(with: .opacity))
+        } else if let mode = readDonePill {
+            ReceiptReadingPill(mode: mode) {
+                readDonePill = nil
+                formScrollRequest = items.isEmpty ? Self.receiptSectionID : Self.itemsSectionID
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// "typed by you" while reading for a field the person filled; "from receipt" after, while the
+    /// reader's value is still there.
+    private func sourceCaption(reading typed: Bool, filled: Bool) -> String? {
+        if isReadingReceipt { return typed ? "typed by you" : nil }
+        return filled ? "from receipt" : nil
+    }
+
+    private func receiptReadingChanged(_ inFlight: Bool) {
+        guard inFlight else {
+            receiptReadStartedAt = nil
+            return
+        }
+        guard receiptReadStartedAt == nil else { return }
+        receiptReadStartedAt = .now
+        receiptReadBaseDate = date
+        // The photo is usually picked from the receipt section at the bottom: bring the card into view.
+        readCardVisible = true
+        formScrollRequest = Self.readingCardID
+        AccessibilityNotification.Announcement("Reading receipt").post()
+    }
+
+    private func finishReceiptRead() {
+        receiptReadTask = nil
+        guard scanErrorMessage == nil else {
+            AccessibilityNotification.Announcement("Couldn't read the receipt").post()
+            return
+        }
+        Haptics.success()
+        let count = items.count
+        AccessibilityNotification.Announcement(count > 0 ? "Receipt read, \(count) items" : "Receipt read").post()
+        guard !readCardVisible else { return }
+        let mode = ReceiptReadingPill.Mode.done(items: count, total: amount > 0 ? Currency.format(amount, code: currencyCode) : nil)
+        readDonePill = mode
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            if readDonePill == mode { readDonePill = nil }
+        }
+    }
+
+    /// Stops a slow read. The photo stays attached; nothing it would have filled changes.
+    private func cancelReceiptRead() {
+        receiptReadToken += 1
+        receiptReadTask?.cancel()
+        receiptReadTask = nil
+        scanErrorMessage = nil
+        withAnimation(.snappy(duration: 0.25)) { receiptOCRInFlight = false }
     }
 
     /// Resolve a category name (e.g. from FM output) to one of the
@@ -2701,26 +2927,6 @@ struct AddExpenseView: View {
             }
         }
         return bestAccount
-    }
-
-    private func parseFMDate(_ string: String?, time timeString: String? = nil) -> Date? {
-        guard let string, !string.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard let dateOnly = formatter.date(from: string) else { return nil }
-
-        if let timeString, !timeString.isEmpty {
-            let parts = timeString.split(separator: ":").compactMap { Int($0) }
-            if parts.count >= 2 {
-                let cal = Calendar.current
-                var comps = cal.dateComponents([.year, .month, .day], from: dateOnly)
-                comps.hour = parts[0]
-                comps.minute = parts[1]
-                return cal.date(from: comps)
-            }
-        }
-        return dateOnly
     }
 
     /// The editor's rows as line items, in their order.
@@ -3067,7 +3273,7 @@ struct AddExpenseView: View {
             WidgetRefresh.refresh(using: context)
             NotificationManager.refreshDailyReminder(using: context)
             // Fires a notification if this save pushed an active budget past
-            // 75% or 100%. No-op when budget alerts are off.
+            // the attention threshold or 100%. No-op when budget alerts are off.
             guard alertsEnabled else { return }
             let budgets = (try? context.fetch(FetchDescriptor<Budget>(
                 predicate: #Predicate<Budget> { $0.isActive == true }

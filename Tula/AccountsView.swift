@@ -172,8 +172,6 @@ private struct AccountListRow: View {
 
     private var color: Color { Color(hex: account.colorHex) }
 
-    private var balanceLabel: String { account.displayLabel }
-
     var body: some View {
         // A row redraws from its model's deletion before the list drops it; never read a deleted model.
         if account.isGone {
@@ -197,7 +195,7 @@ private struct AccountListRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name)
                     .font(.tula(.subheadline, weight: .semibold))
-                Text(balanceLabel)
+                Text(account.standing?.sentence(code: currencyCode) ?? account.type.title)
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                 if isPausedByPlan {
@@ -205,12 +203,8 @@ private struct AccountListRow: View {
                 }
             }
 
-            Spacer()
-
             // No chevron: the row opens an edit sheet, not a push.
-            Text(Currency.format(account.displayAmount, code: currencyCode))
-                .font(.tula(.subheadline, weight: .semibold))
-                .monospacedDigit()
+            Spacer()
         }
         .padding(.vertical, Spacing.md)
         .accessibilityElement(children: .combine)
@@ -302,7 +296,9 @@ struct AccountFormView: View {
     let existingAccount: Account?
 
     @State private var name: String
-    @State private var kind: AccountKind
+    @State private var type: AccountType
+    /// What's owed or held right now, asked when the type changes: the old figure meant something else.
+    @State private var currentAmount: Double
     @State private var iconKey: String
     @State private var colorHex: String
     @State private var openingBalance: Double
@@ -328,7 +324,8 @@ struct AccountFormView: View {
         self.onDelete = onDelete
         if let account {
             _name = State(initialValue: account.name)
-            _kind = State(initialValue: account.kind)
+            _type = State(initialValue: account.type)
+            _currentAmount = State(initialValue: Self.carriedAmount(from: account))
             _iconKey = State(initialValue: account.iconKey)
             _colorHex = State(initialValue: account.colorHex)
             _openingBalance = State(initialValue: account.openingBalance)
@@ -337,7 +334,8 @@ struct AccountFormView: View {
             _last4Digits = State(initialValue: account.last4Digits ?? "")
         } else {
             _name = State(initialValue: "")
-            _kind = State(initialValue: .bank)
+            _type = State(initialValue: .bank)
+            _currentAmount = State(initialValue: 0)
             _iconKey = State(initialValue: AccountKind.bank.defaultIcon)
             _colorHex = State(initialValue: "#4A90E2")
             _openingBalance = State(initialValue: 0)
@@ -348,6 +346,21 @@ struct AccountFormView: View {
     }
 
     private var isEditing: Bool { existingAccount != nil }
+
+    private var kind: AccountKind { type.kind }
+
+    /// True when the amount changes meaning: money held becomes money owed, and so on. A credit
+    /// card turning into Pay Later keeps its figure.
+    private var kindChanged: Bool {
+        existingAccount.map { $0.kind != kind } ?? false
+    }
+
+    private var asksForAmount: Bool { kindChanged || (!isEditing && type.owes) }
+
+    /// A wallet that was really a tab already holds the right figure; a bank's is only an old balance.
+    private static func carriedAmount(from account: Account) -> Double {
+        account.kind == .wallet || account.kind == .cash ? account.standing?.amount ?? 0 : 0
+    }
 
     /// The account that already holds the digits typed here, if any.
     private var typedCardHolder: Account? {
@@ -390,7 +403,7 @@ struct AccountFormView: View {
                             .listRowBackground(Color.clear)
                     }
                 }
-                if kind == .bank || kind == .creditCard {
+                if type == .bank || type == .creditCard {
                     Section {
                         Button {
                             Haptics.tap()
@@ -411,7 +424,7 @@ struct AccountFormView: View {
                         .autocorrectionDisabled()
                 }
 
-                if kind == .bank || kind == .creditCard {
+                if type == .bank || type == .creditCard {
                     Section {
                         TextField("e.g. 1234", text: $last4Digits)
                             .keyboardType(.numberPad)
@@ -438,21 +451,16 @@ struct AccountFormView: View {
                     }
                 }
 
-                if !isEditing {
-                    Section("Type") {
-                        Picker("Type", selection: $kind) {
-                            ForEach(AccountKind.allCases, id: \.self) { kind in
-                                Label(kind.displayName, systemImage: kind.defaultIcon)
-                                    .tag(kind)
-                            }
+                typeSection
+
+                if asksForAmount {
+                    Section {
+                        LabeledContent(type.owes ? "Left to pay now" : "In it now") {
+                            FormattedAmountField(value: $currentAmount, currencyCode: currencyCode, placeholder: "0")
                         }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                        .onChange(of: kind) { _, newKind in
-                            // Default icon updates with kind unless the user
-                            // has explicitly customized it.
-                            iconKey = newKind.defaultIcon
-                        }
+                    } footer: {
+                        Text(type.owes ? "What you still have to pay today." : "What this account holds today.")
+                            .font(.tula(.footnote))
                     }
                 }
 
@@ -464,7 +472,7 @@ struct AccountFormView: View {
                     iconPicker
                 }
 
-                if kind == .creditCard {
+                if type == .creditCard {
                     Section {
                         Toggle("Set a credit limit", isOn: $hasCreditLimit)
                         if hasCreditLimit {
@@ -482,10 +490,10 @@ struct AccountFormView: View {
                         Text("Credit Limit")
                             .font(.tula(.subheadline, weight: .medium))
                     } footer: {
-                        Text("Optional. When set, the home screen shows what % of the limit is used.")
+                        Text("Home then shows how much of the limit is used.")
                             .font(.tula(.footnote))
                     }
-                } else if kind == .cash {
+                } else if type == .cash, !kindChanged {
                     Section {
                         HStack {
                             Text("Cash on hand")
@@ -500,7 +508,7 @@ struct AccountFormView: View {
                         Text("Opening Balance")
                             .font(.tula(.subheadline, weight: .medium))
                     } footer: {
-                        Text("How much cash is in your wallet right now? Subsequent withdrawals and expenses will adjust this.")
+                        Text("Cash in your wallet now. Withdrawals and expenses adjust it.")
                             .font(.tula(.footnote))
                     }
                 }
@@ -579,6 +587,48 @@ struct AccountFormView: View {
     ]
 
     // MARK: - Pickers
+
+    private var typeSection: some View {
+        Section("Type") {
+            ForEach(AccountType.allCases) { option in
+                Button {
+                    Haptics.selection()
+                    choose(option)
+                } label: {
+                    HStack(spacing: Spacing.md) {
+                        Image(systemName: option.icon)
+                            .font(.tula(.body))
+                            .foregroundStyle(Color.tulaBrandFallback)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.title)
+                                .font(.tula(.body, weight: .semibold))
+                                .foregroundStyle(Color.primary)
+                            Text(option.explanation)
+                                .font(.tula(.footnote))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: Spacing.sm)
+                        if option == type {
+                            Image(systemName: "checkmark")
+                                .font(.tula(.body, weight: .semibold))
+                                .foregroundStyle(Color.tulaBrandFallback)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(option == type ? [.isButton, .isSelected] : [.isButton])
+            }
+        }
+    }
+
+    /// The icon follows the type unless the user picked their own.
+    private func choose(_ option: AccountType) {
+        if iconKey == type.icon { iconKey = option.icon }
+        type = option
+    }
 
     private var colorPicker: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -716,7 +766,7 @@ struct AccountFormView: View {
             return
         }
         if let last4 = reading.last4 { last4Digits = last4 }
-        if !isEditing, let isCredit = reading.isCredit { kind = isCredit ? .creditCard : .bank }
+        if !isEditing, let isCredit = reading.isCredit { choose(isCredit ? .creditCard : .bank) }
         if name.trimmingCharacters(in: .whitespaces).isEmpty,
            let suggested = reading.suggestedName(isCreditAccount: kind == .creditCard) {
             name = String(suggested.prefix(TextLimits.name))
@@ -744,8 +794,14 @@ struct AccountFormView: View {
             existingAccount.iconKey = iconKey
             existingAccount.colorHex = colorHex
             existingAccount.openingBalance = openingBalance
-            existingAccount.creditLimit = hasCreditLimit && creditLimit > 0 ? creditLimit : nil
+            existingAccount.creditLimit = type == .creditCard && hasCreditLimit && creditLimit > 0 ? creditLimit : nil
             existingAccount.last4Digits = finalLast4
+            let anchors = kindChanged
+            existingAccount.type = type
+            if anchors {
+                BalanceReconciler.reconcile(account: existingAccount, to: currentAmount, source: .manual,
+                                            confirming: true, in: context)
+            }
         } else {
             let account = Account(
                 name: name,
@@ -753,13 +809,19 @@ struct AccountFormView: View {
                 iconKey: iconKey,
                 colorHex: colorHex,
                 openingBalance: openingBalance,
-                creditLimit: hasCreditLimit && creditLimit > 0 ? creditLimit : nil,
+                creditLimit: type == .creditCard && hasCreditLimit && creditLimit > 0 ? creditLimit : nil,
                 sortOrder: nextSortOrder()
             )
             account.last4Digits = finalLast4
+            account.type = type
             context.insert(account)
+            if type.owes, currentAmount > 0 {
+                BalanceReconciler.reconcile(account: account, to: currentAmount, source: .manual,
+                                            confirming: true, in: context)
+            }
         }
         context.safeSave()
+        WidgetRefresh.refresh(using: context)
         dismiss()
     }
 

@@ -169,8 +169,9 @@ struct ShowTodaySpendIntent: AppIntent {
 
         let cal = Calendar.current
         let todayStart = cal.startOfDay(for: .now)
+        let todayEnd = cal.date(byAdding: .day, value: 1, to: todayStart) ?? .now
         let descriptor = FetchDescriptor<Expense>(
-            predicate: #Predicate { $0.date >= todayStart }
+            predicate: #Predicate { $0.date >= todayStart && $0.date < todayEnd }
         )
         let expenses = (try? context.fetch(descriptor)) ?? []
         let total = expenses.reduce(0) { $0 + $1.amount }
@@ -207,12 +208,14 @@ struct ShowMonthlySpendIntent: AppIntent {
         let context = try sharedModelContext()
 
         let calendar = Calendar.current
-        guard let monthStart = calendar.dateInterval(of: .month, for: .now)?.start else {
+        guard let interval = calendar.dateInterval(of: .month, for: .now) else {
             return .result(dialog: IntentDialog("Couldn't calculate this month."))
         }
+        let monthStart = interval.start
+        let monthEnd = interval.end
 
         let descriptor = FetchDescriptor<Expense>(
-            predicate: #Predicate { $0.date >= monthStart }
+            predicate: #Predicate { $0.date >= monthStart && $0.date < monthEnd }
         )
         let expenses = (try? context.fetch(descriptor)) ?? []
         let total = expenses.reduce(0) { $0 + $1.amount }

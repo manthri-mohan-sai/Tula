@@ -495,11 +495,8 @@ struct FilterSheet: View {
                 .disabled(!paidFiltersUnlocked)
         } header: {
             Group {
-                HStack {
-                    Text("More filters")
-                    Spacer()
-                    if !paidFiltersUnlocked { LockedPlanPill(plan: .plus) }
-                }
+                // The footer's "See plans" says it's on Plus; no extra pill.
+                Text("More filters")
             }
             .font(.tula(.subheadline, weight: .medium))
         } footer: {

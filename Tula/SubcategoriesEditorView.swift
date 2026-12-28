@@ -171,7 +171,7 @@ struct SubcategoriesEditorView: View {
     private var color: Color { Color(hex: category.colorHex) }
     private var fixed: [String] { ItemTaxonomy.subcategories(of: category.name) }
     private var hidden: [String] {
-        fixed.filter { name in category.removedSubcategories.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }
+        Subcategories.sortedForDisplay(fixed).filter { name in category.removedSubcategories.contains { $0.caseInsensitiveCompare(name) == .orderedSame } }
     }
     private func isOwn(_ name: String) -> Bool {
         category.customSubcategories.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
@@ -232,7 +232,9 @@ struct SubcategoriesEditorView: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Currency.format(spend?.amount(category.id) ?? 0, code: currencyCode))
-                    .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
+                    .font(.tulaHeroAmount)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .monospacedDigit()
                     .redacted(reason: spend == nil ? .placeholder : [])
                 Text("this month")

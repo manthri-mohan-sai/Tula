@@ -249,7 +249,9 @@ struct PriceItemView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .lastTextBaseline, spacing: 10) {
                     Text(paise(s.last.unit, currencyCode))
-                        .font(.tulaSystem(size: 34, weight: .bold, design: .rounded))
+                        .font(.tulaHeroAmount)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                         .monospacedDigit()
                     if s.change != 0 {
                         Text("\(s.change > 0 ? "+" : "−")\(paise(abs(s.change), currencyCode)) · \(abs(s.changePercent))% since \(s.baseline.date.formatted(.dateTime.month(.wide)))")
@@ -303,7 +305,7 @@ struct PriceItemView: View {
                                 Text(shop.merchant).font(.tula(.subheadline, weight: .medium))
                                 let usual = shop.merchant.lowercased() == s.usualShop?.lowercased() && shop.purchases > 1
                                 Text(shop.lastDate.formatted(.dateTime.day().month(.abbreviated)) + (usual ? " · you buy it here most" : ""))
-                                    .font(.tula(.caption))
+                                    .font(.tula(.footnote))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()

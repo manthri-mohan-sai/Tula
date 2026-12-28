@@ -1,16 +1,16 @@
+import Combine
 import SwiftUI
 import SwiftData
 
-/// Drill-in view for a single account. For credit cards, surfaces "Pay Bill"
-/// as the headline action. For all accounts, shows the transaction history
-/// (expenses + transfers, merged and sorted by date).
+/// One account: what was spent in each period, what it holds or owes today, and its history
+/// (expenses and transfers together). Everything less used is in the "…" menu.
 struct AccountDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Bindable var account: Account
     @PrimaryCurrency private var currencyCode
 
-    @State private var showingPayBill = false
+    @State private var showingPayment = false
     @State private var showingTransfer = false
     @State private var showingTopUp = false
     @State private var showingEditAccount = false
@@ -22,6 +22,17 @@ struct AccountDetailView: View {
     @State private var timelineScope: TimelineScope = .thisMonth
     @State private var timelineSort: TimelineSort = .dateNewest
     @State private var searchText: String = ""
+    @State private var history: [Entry] = []
+    @State private var hasLoaded = false
+    @State private var searchTerms = AccountSearch.TermCache()
+    @State private var isSelecting = false
+    /// Ticked entries, any kind. One hidden by another period or a search is left alone.
+    @State private var picked: Set<UUID> = []
+    @State private var confirmingDelete = false
+    @State private var dragSelector = DragSelector()
+    /// The drag in progress: its first row, what was ticked before it, and whether it ticks or unticks.
+    @State private var drag: SelectionDrag?
+    @State private var figures = Figures()
     /// Deleted from the edit sheet: leave this screen first, then delete, so nothing renders the
     /// account after it's gone.
     @State private var deleteOnLeave = false
@@ -55,58 +66,95 @@ struct AccountDetailView: View {
         }
     }
 
-    /// Combined timeline of activity on this account, filtered by scope and search.
-    private var timeline: [TimelineItem] {
-        var items: [TimelineItem] = []
-        let window = scopeWindow
-        // Private expenses aren't itemised outside the vault until revealed;
-        // a vault account is only reachable from the unlocked vault.
-        let privacy = PrivacySession.shared
-        for expense in account.expenses where account.isVault || !privacy.isHiddenFromMainViews(expense) {
-            if let w = window, expense.date < w.start || expense.date >= w.end { continue }
-            items.append(.expense(expense))
-        }
-        for transfer in account.outgoingTransfers {
-            if let w = window, transfer.date < w.start || transfer.date >= w.end { continue }
-            items.append(.transferOut(transfer))
-        }
-        for transfer in account.incomingTransfers {
-            if let w = window, transfer.date < w.start || transfer.date >= w.end { continue }
-            items.append(.transferIn(transfer))
-        }
-        for adjustment in account.adjustments {
-            if let w = window, adjustment.date < w.start || adjustment.date >= w.end { continue }
-            items.append(.adjustment(adjustment))
-        }
-        for entry in account.debtEntries where entry.debt != nil {
-            if let w = window, entry.date < w.start || entry.date >= w.end { continue }
-            items.append(.debt(entry))
-        }
-        // Apply search filter
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
-            items = items.filter { $0.matchesSearch(query) }
-        }
-        switch timelineSort {
-        case .dateNewest:    return items.sorted { $0.date > $1.date }
-        case .dateOldest:    return items.sorted { $0.date < $1.date }
-        case .amountHighest: return items.sorted { $0.amount > $1.amount }
-        case .amountLowest:  return items.sorted { $0.amount < $1.amount }
+    /// One line of the account's history. The sort values are copied out, so filtering never goes
+    /// back to the store and a row deleted a moment ago is still safe to compare.
+    private struct Entry: Identifiable {
+        let id: UUID
+        let item: TimelineItem
+        let date: Date
+        let amount: Double
+        /// What it counts as spending; nil unless it's an expense.
+        let spent: Double?
+
+        init(_ item: TimelineItem) {
+            id = item.id
+            self.item = item
+            date = item.date
+            amount = item.amount
+            if case .expense(let expense) = item { spent = expense.spendAmount } else { spent = nil }
         }
     }
 
-    /// Timeline items grouped by date for sectioned display.
-    private var groupedTimeline: [(label: String, items: [TimelineItem])] {
-        var groups: [(label: String, items: [TimelineItem])] = []
-        for item in timeline {
-            let label = dateSectionLabel(for: item.date)
-            if let lastIndex = groups.indices.last, groups[lastIndex].label == label {
-                groups[lastIndex].items.append(item)
+    private struct EntryGroup: Identifiable {
+        let label: String
+        var entries: [Entry]
+        var id: UUID? { entries.first?.id }
+    }
+
+    /// What the list shows for the picked period, sort and search.
+    private struct Shown {
+        var groups: [EntryGroup] = []
+        var expenseCount = 0
+        var spent: Double = 0
+
+        var entries: [Entry] { groups.flatMap(\.entries) }
+    }
+
+    /// Reads the account once. Switching period, sorting and searching work from this copy.
+    private func loadHistory() {
+        // Private expenses aren't itemised outside the vault until revealed;
+        // a vault account is only reachable from the unlocked vault.
+        let privacy = PrivacySession.shared
+        var items: [TimelineItem] = account.expenses
+            .filter { account.isVault || !privacy.isHiddenFromMainViews($0) }
+            .map(TimelineItem.expense)
+        items += account.outgoingTransfers.map(TimelineItem.transferOut)
+        items += account.incomingTransfers.map(TimelineItem.transferIn)
+        items += account.adjustments.map(TimelineItem.adjustment)
+        items += account.debtEntries.filter { $0.debt != nil }.map(TimelineItem.debt)
+        history = items.map(Entry.init).sorted { $0.date > $1.date }
+        searchTerms.clear()
+        figures = makeFigures()
+        hasLoaded = true
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func makeShown() -> Shown {
+        var entries = history
+        if let window = scopeWindow {
+            entries = entries.filter { $0.date >= window.start && $0.date < window.end }
+        }
+        if isSearching {
+            let search = AccountSearch(searchText)
+            entries = entries.filter { !$0.item.isGone && search.matches($0.item, terms: searchTerms) }
+        }
+        switch timelineSort {
+        case .dateNewest: break // as loaded
+        case .dateOldest: entries.reverse()
+        case .amountHighest: entries.sort { $0.amount > $1.amount }
+        case .amountLowest: entries.sort { $0.amount < $1.amount }
+        }
+
+        var shown = Shown()
+        let calendar = Calendar.current
+        var lastDay: Date?
+        for entry in entries {
+            if let spent = entry.spent {
+                shown.expenseCount += 1
+                shown.spent += spent
+            }
+            let day = calendar.startOfDay(for: entry.date)
+            if day == lastDay {
+                shown.groups[shown.groups.count - 1].entries.append(entry)
             } else {
-                groups.append((label: label, items: [item]))
+                shown.groups.append(EntryGroup(label: dateSectionLabel(for: entry.date), entries: [entry]))
+                lastDay = day
             }
         }
-        return groups
+        return shown
     }
 
     private func dateSectionLabel(for date: Date) -> String {
@@ -116,160 +164,267 @@ struct AccountDetailView: View {
         return date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
     }
 
-    /// Total spending for displayed expenses.
-    private var timelineSpent: Double {
-        timeline.compactMap {
-            if case .expense(let e) = $0 { return e.amount }
-            return nil
-        }.reduce(0, +)
+    /// The period's total is at the top of the page, so it's repeated only for a search's own matches.
+    private func timelineSummary(_ shown: Shown) -> String {
+        guard hasLoaded else { return "" }
+        guard shown.expenseCount > 0 else { return "No spending" }
+        let expenses = "\(shown.expenseCount) expense\(shown.expenseCount == 1 ? "" : "s")"
+        return isSearching ? "\(Currency.whole(shown.spent, code: currencyCode)) · \(expenses)" : expenses
     }
 
-    private var balanceLabel: String { account.displayLabel }
-
-    /// This month's spending on this account (independent of timeline scope).
-    private var thisMonthStats: (spent: Double, count: Int) {
-        let cal = Calendar.current
-        guard let interval = cal.dateInterval(of: .month, for: .now) else { return (0, 0) }
-        let monthExpenses = account.expenses.filter {
-            $0.date >= interval.start && $0.date < interval.end
+    /// "December", "November", "Since Feb 2024".
+    private var timelineTitle: String {
+        if timelineScope == .all {
+            return figures.since.map { "Since \($0.formatted(.dateTime.month(.abbreviated).year()))" } ?? "All time"
         }
-        let total = monthExpenses.reduce(0) { $0 + $1.amount }
-        return (total, monthExpenses.count)
+        return (scopeWindow?.start ?? .now).formatted(.dateTime.month(.wide))
     }
 
+    private struct Figures {
+        var month: Double = 0
+        var lastMonth: Double = 0
+        var overall: Double = 0
+        var since: Date?
+    }
+
+    /// What was spent from this account in each period, search aside. Transfers and card
+    /// payments aren't spending.
+    private func makeFigures() -> Figures {
+        let cal = Calendar.current
+        let month = cal.dateInterval(of: .month, for: .now)
+        let lastMonth = month.flatMap { cal.dateInterval(of: .month, for: $0.start.addingTimeInterval(-1)) }
+        var figures = Figures()
+        for expense in account.expenses {
+            let amount = expense.spendAmount
+            figures.overall += amount
+            figures.since = min(figures.since ?? expense.date, expense.date)
+            if let month, expense.date >= month.start, expense.date < month.end {
+                figures.month += amount
+            } else if let lastMonth, expense.date >= lastMonth.start, expense.date < lastMonth.end {
+                figures.lastMonth += amount
+            }
+        }
+        return figures
+    }
+
+    private func spent(in scope: TimelineScope) -> Double {
+        switch scope {
+        case .thisMonth: figures.month
+        case .lastMonth: figures.lastMonth
+        case .all: figures.overall
+        }
+    }
+
+    // In three parts: one long chain is slow for the compiler to type-check.
     var body: some View {
+        titled(makeShown())
+            .sheet(isPresented: $showingEditAccount, onDismiss: {
+                if deleteOnLeave { dismiss() }
+            }) {
+                AccountFormView(account: account, onDelete: { deleteOnLeave = true })
+            }
+            .onDisappear {
+                guard deleteOnLeave else { return }
+                deleteOnLeave = false
+                ModelDeletion.delete(account, in: context)
+                context.safeSave()
+                WidgetRefresh.refresh(using: context)
+            }
+            .sheet(isPresented: $showingTopUp) {
+                TransferFormView(
+                    presetKind: .topUp,
+                    presetToAccount: account
+                )
+            }
+            .sheet(isPresented: $showingPayment) {
+                CardPaymentSheet(account: account)
+            }
+            .sheet(isPresented: $showingTransfer) {
+                TransferFormView(presetFromAccount: account)
+            }
+            .sheet(item: $editingExpense) { expense in
+                AddExpenseView(existingExpense: expense)
+            }
+            .sheet(item: $openingLedger) { sheet in
+                NavigationStack {
+                    PersonLedgerView(personKey: sheet.personKey)
+                }
+            }
+            .sheet(item: $editingTransfer) { transfer in
+                TransferFormView(existingTransfer: transfer)
+            }
+            .sheet(isPresented: $showingUpdateBalance) {
+                UpdateBalanceView(account: account)
+            }
+    }
+
+    private func title(_ shown: Shown) -> String {
+        guard isSelecting else { return account.name }
+        return picked.isEmpty ? "Select" : "\(selected(in: shown).count) selected"
+    }
+
+    private func deleteTitle(_ shown: Shown) -> String {
+        let count = selected(in: shown).count
+        return count == 1 ? "Delete 1 entry?" : "Delete \(count) entries?"
+    }
+
+    /// The page with its title, search, toolbar and delete question.
+    private func titled(_ shown: Shown) -> some View {
+        page(shown)
+            .navigationTitle(title(shown))
+            .tulaNavigationSubtitle(isSelecting ? "" : account.type.title)
+            .navigationBarBackButtonHidden(isSelecting)
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Name, item, amount or day")
+            .toolbar {
+                if isSelecting {
+                    selectionToolbar(shown)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        actionsMenu
+                    }
+                }
+            }
+            .confirmationDialog(
+                deleteTitle(shown),
+                isPresented: $confirmingDelete,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    let doomed = selected(in: shown)
+                    endSelecting()
+                    delete(doomed)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Balances are recalculated without them. This can't be undone.")
+            }
+    }
+
+    private func page(_ shown: Shown) -> some View {
         ScrollView {
-            VStack(spacing: 0) {
-                heroSection
-                    .padding(.top, Spacing.lg)
-                    .padding(.bottom, Spacing.xxl)
-                actionButtons
-                    .padding(.bottom, Spacing.xxxl)
-                timelineSection
+            // Lazy: "All Time" can be hundreds of rows.
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text("Spent")
+                    .font(.tula(.footnote, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, Spacing.sm)
+                    .padding(.bottom, Spacing.sm)
+                FigureTabs(
+                    items: TimelineScope.allCases.map { scope in
+                        .init(id: scope, title: scope.rawValue,
+                              value: Currency.whole(spent(in: scope), code: currencyCode))
+                    },
+                    selection: $timelineScope
+                )
+                standingCard
+                timelineHeader(shown)
+                    .padding(.top, Spacing.xxl)
+                if hasLoaded, shown.groups.isEmpty {
+                    emptyTimeline
+                }
+                ForEach(shown.groups) { group in
+                    timelineGroup(group)
+                        .padding(.bottom, Spacing.xl)
+                }
             }
             .padding(.horizontal, Spacing.xl)
             .padding(.bottom, Spacing.xl)
+            .coordinateSpace(.named("timeline"))
+            .background(ScrollViewFinder { scrollView in
+                dragSelector.attach(to: scrollView, isSelecting: { isSelecting }, onBegan: beginDrag, onMoved: extendDrag)
+            })
         }
-        .background {
-            ZStack {
-                Color.tulaBackground
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [
-                            color.opacity(0.25),
-                            color.opacity(0.08),
-                            Color.clear
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 420)
-                    Spacer(minLength: 0)
+        .onDisappear { dragSelector.detach() }
+        .background { TopTint(color: color) }
+        .onAppear(perform: loadHistory)
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: DispatchQueue.main)) { _ in
+            if !account.isGone { loadHistory() }
+        }
+        .onChange(of: PrivacySession.shared.privateRevealed) { loadHistory() }
+    }
+
+    // MARK: - Left to pay, balance
+
+    /// What the account holds or owes today, whichever period is picked above.
+    @ViewBuilder
+    private var standingCard: some View {
+        if let standing = account.standing {
+            VStack(spacing: Spacing.md) {
+                HStack(spacing: Spacing.md) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(standing.label)
+                            .font(.tula(.footnote))
+                            .foregroundStyle(.secondary)
+                        Text(standing.amountText(code: currencyCode))
+                            .font(.tula(.title3, weight: .bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .accessibilityElement(children: .combine)
+                    Spacer(minLength: Spacing.sm)
+                    standingAction(standing)
+                }
+                if account.type == .creditCard, let limit = account.creditLimit, limit > 0 {
+                    creditLimitBar(used: standing.kind == .leftToPay ? standing.amount : 0, limit: limit)
                 }
             }
-            .ignoresSafeArea()
-        }
-        .navigationTitle(account.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search transactions")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Haptics.tap()
-                    showingEditAccount = true
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.tula(.body, weight: .medium))
+            .padding(.horizontal, Spacing.lg)
+            .padding(.vertical, Spacing.md)
+            .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+            .padding(.top, Spacing.sm + 2)
+        } else if account.type.owes {
+            Button {
+                Haptics.tap()
+                showingUpdateBalance = true
+            } label: {
+                HStack {
+                    Text("Add what's left to pay")
+                    Spacer(minLength: Spacing.sm)
+                    Image(systemName: "chevron.right")
+                        .font(.tula(.caption, weight: .semibold))
                 }
-                .tint(.primary)
-                .accessibilityLabel("Edit account")
+                .font(.tula(.subheadline, weight: .semibold))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .padding(.horizontal, Spacing.lg)
+                .frame(minHeight: 52)
+                .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                .contentShape(Rectangle())
             }
-        }
-        .sheet(isPresented: $showingEditAccount, onDismiss: {
-            if deleteOnLeave { dismiss() }
-        }) {
-            AccountFormView(account: account, onDelete: { deleteOnLeave = true })
-        }
-        .onDisappear {
-            guard deleteOnLeave else { return }
-            deleteOnLeave = false
-            ModelDeletion.delete(account, in: context)
-            context.safeSave()
-            WidgetRefresh.refresh(using: context)
-        }
-        .sheet(isPresented: $showingTopUp) {
-            TransferFormView(
-                presetKind: .topUp,
-                presetToAccount: account
-            )
-        }
-        .sheet(isPresented: $showingPayBill) {
-            TransferFormView(
-                presetKind: .cardBillPayment,
-                presetToAccount: account,
-                presetAmount: max(0, account.derivedBalance)
-            )
-        }
-        .sheet(isPresented: $showingTransfer) {
-            TransferFormView(presetFromAccount: account)
-        }
-        .sheet(item: $editingExpense) { expense in
-            AddExpenseView(existingExpense: expense)
-        }
-        .sheet(item: $openingLedger) { sheet in
-            NavigationStack {
-                PersonLedgerView(personKey: sheet.personKey)
-            }
-        }
-        .sheet(item: $editingTransfer) { transfer in
-            TransferFormView(existingTransfer: transfer)
-        }
-        .sheet(isPresented: $showingUpdateBalance) {
-            UpdateBalanceView(account: account)
+            .buttonStyle(.plain)
+            .padding(.top, Spacing.sm + 2)
         }
     }
 
-    // MARK: - Hero
-
-    private var heroSection: some View {
-        VStack(spacing: Spacing.lg) {
-            // Account identity — icon + kind label
-            VStack(spacing: Spacing.xs) {
-                ZStack {
-                    Circle()
-                        .fill(color.opacity(0.15))
-                        .frame(width: 52, height: 52)
-                    Image(systemName: account.iconKey)
-                        .font(.tula(.title3, weight: .medium))
-                        .foregroundStyle(color)
-                }
-
-                Text(account.kind.displayName.uppercased())
-                    .font(.tula(.caption2, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(.secondary)
-            }
-
-            // Balance — the star, clearly separated from identity
-            VStack(spacing: Spacing.xs) {
-                Text(Currency.format(account.displayAmount, code: currencyCode))
-                    .font(.tulaSystem(size: 38, weight: .bold, design: .rounded))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-                    .contentTransition(.numericText(value: account.displayAmount))
-                    .animation(.snappy(duration: 0.35), value: account.displayAmount)
-
-                Text(balanceLabel)
-                    .font(.tula(.footnote, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            if account.kind == .creditCard, let limit = account.creditLimit, limit > 0 {
-                creditLimitBar(used: account.derivedBalance, limit: limit)
-                    .padding(.horizontal, Spacing.xl)
-            }
+    @ViewBuilder
+    private func standingAction(_ standing: AccountStanding) -> some View {
+        switch standing.kind {
+        case .leftToPay where standing.amount > 0:
+            standingButton("I Paid") { showingPayment = true }
+        case .leftToPay, .paidExtra:
+            EmptyView()
+        case .left, .moreThanNoted:
+            standingButton("Top Up") { showingTopUp = true }
+        case .had:
+            standingButton("Update") { showingUpdateBalance = true }
         }
-        .frame(maxWidth: .infinity)
+    }
+
+    private func standingButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Text(title)
+                .font(.tula(.subheadline, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, Spacing.xl)
+                .frame(minHeight: 38)
+                .background(color.cardified(), in: Capsule())
+                .contentShape(Capsule().inset(by: -4))
+        }
+        .buttonStyle(PressableScaleStyle(scale: 0.95))
     }
 
     private func creditLimitBar(used: Double, limit: Double) -> some View {
@@ -300,136 +455,215 @@ struct AccountDetailView: View {
 
     // MARK: - Actions
 
-    private var actionButtons: some View {
-        HStack(spacing: Spacing.xxl) {
-            if account.kind == .creditCard && account.derivedBalance > 0.01 {
-                circularActionButton(
-                    title: "Pay Bill",
-                    icon: "indianrupeesign"
-                ) {
-                    Haptics.tap()
-                    showingPayBill = true
+    private var actionsMenu: some View {
+        Menu {
+            if account.type.owes {
+                Button { showingPayment = true } label: { Label("I Paid", systemImage: "checkmark.circle") }
+            } else {
+                Button { showingTopUp = true } label: {
+                    Label(account.kind == .bank ? "Money In" : "Top Up", systemImage: "plus.circle")
                 }
             }
-            if account.kind == .wallet || account.kind == .cash || account.kind == .bank {
-                circularActionButton(
-                    title: account.kind == .bank ? "Money In" : "Top Up",
-                    icon: "plus"
-                ) {
-                    Haptics.tap()
-                    showingTopUp = true
+            Button { showingTransfer = true } label: { Label("Transfer", systemImage: "arrow.left.arrow.right") }
+            Button { showingUpdateBalance = true } label: {
+                Label(account.type.owes ? "Update Left to Pay" : "Update Balance", systemImage: "slider.horizontal.3")
+            }
+            Divider()
+            Button { startSelecting() } label: { Label("Select", systemImage: "checkmark.circle") }
+            Picker(selection: $timelineSort) {
+                ForEach(TimelineSort.allCases, id: \.self) { sort in
+                    Text(sort.rawValue).tag(sort)
                 }
+            } label: {
+                Label("Sort By", systemImage: "arrow.up.arrow.down")
             }
-            circularActionButton(
-                title: "Transfer",
-                icon: "arrow.left.arrow.right"
-            ) {
+            .pickerStyle(.menu)
+            Divider()
+            Button { showingEditAccount = true } label: { Label("Edit Account", systemImage: "pencil") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.tula(.body, weight: .medium))
+        }
+        .tint(.primary)
+        .accessibilityLabel("Actions for \(account.name)")
+    }
+
+    // MARK: - Selecting
+
+    private func startSelecting(with id: UUID? = nil) {
+        Haptics.tap()
+        picked = id.map { [$0] } ?? []
+        isSelecting = true
+    }
+
+    private func endSelecting() {
+        isSelecting = false
+        picked = []
+    }
+
+    private struct SelectionDrag {
+        let first: UUID
+        /// The list's order when the drag began.
+        let order: [UUID]
+        let before: Set<UUID>
+        let ticks: Bool
+    }
+
+    /// Starting on a ticked row unticks, as in Activity.
+    private func beginDrag(at id: UUID) {
+        Haptics.impact()
+        let before = isSelecting ? picked : []
+        drag = SelectionDrag(first: id, order: makeShown().entries.map(\.id), before: before, ticks: !before.contains(id))
+        isSelecting = true
+        applyDrag(through: id)
+    }
+
+    private func extendDrag(to id: UUID) {
+        Haptics.selection()
+        applyDrag(through: id)
+    }
+
+    /// Every row from the first to this one; dragging back lets go of the rows in between.
+    private func applyDrag(through id: UUID) {
+        guard let drag, let start = drag.order.firstIndex(of: drag.first), let end = drag.order.firstIndex(of: id) else { return }
+        let range = Set(drag.order[min(start, end)...max(start, end)])
+        picked = drag.ticks ? drag.before.union(range) : drag.before.subtracting(range)
+    }
+
+    private func selected(in shown: Shown) -> [Entry] { shown.entries.filter { picked.contains($0.id) } }
+
+    @ToolbarContentBuilder
+    private func selectionToolbar(_ shown: Shown) -> some ToolbarContent {
+        let listed = Set(shown.entries.map(\.id))
+        let allPicked = !listed.isEmpty && listed.isSubset(of: picked)
+        let chosen = selected(in: shown)
+        ToolbarItem(placement: .topBarLeading) {
+            Button(allPicked ? "Deselect All" : "Select All") {
                 Haptics.tap()
-                showingTransfer = true
+                picked = allPicked ? [] : listed
             }
-            circularActionButton(
-                title: "Adjust",
-                icon: "slider.horizontal.3"
-            ) {
-                Haptics.tap()
-                showingUpdateBalance = true
+            .tint(Color.tulaBrandFallback)
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if chosen.count == 1, case .expense(let expense) = chosen[0].item {
+                Button {
+                    endSelecting()
+                    duplicate(expense)
+                } label: {
+                    Image(systemName: "plus.square.on.square")
+                }
+                .tint(.primary)
+                .accessibilityLabel("Duplicate")
+            }
+            Button(role: .destructive) { confirmingDelete = true } label: { Image(systemName: "trash") }
+                .tint(.red)
+                .disabled(chosen.isEmpty)
+                .accessibilityLabel("Delete \(chosen.count)")
+            Button("Done") { endSelecting() }
+                .fontWeight(.semibold)
+                .tint(Color.tulaBrandFallback)
+        }
+    }
+
+    /// The row with a check beside it while selecting; hold it, or drag two fingers over it, to start.
+    private func selectableRow(_ entry: Entry) -> some View {
+        let isPicked = picked.contains(entry.id)
+        return HStack(spacing: 0) {
+            if isSelecting {
+                Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
+                    .font(.tula(.title3))
+                    .foregroundStyle(isPicked ? Color.tulaBrandFallback : Color(.tertiaryLabel))
+                    .padding(.leading, Spacing.md)
+                    .accessibilityHidden(true)
+            }
+            timelineRow(entry.item)
+                .allowsHitTesting(!isSelecting)
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("timeline")) } action: { dragSelector.frames[entry.id] = $0 }
+        .onDisappear { dragSelector.frames[entry.id] = nil }
+        .overlay {
+            if isSelecting {
+                Button {
+                    Haptics.selection()
+                    if isPicked { picked.remove(entry.id) } else { picked.insert(entry.id) }
+                } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPicked ? "Deselect" : "Select")
+            }
+        }
+        .contextMenu {
+            if !isSelecting {
+                Button { startSelecting(with: entry.id) } label: { Label("Select", systemImage: "checkmark.circle") }
+                if case .expense(let expense) = entry.item {
+                    Button { duplicate(expense) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                }
             }
         }
     }
 
-    private func circularActionButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(
-                        Circle()
-                            .fill(color.opacity(0.85))
-                    )
-                Text(title)
-                    .font(.tula(.caption, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+    private func duplicate(_ expense: Expense) {
+        let copy = Expense(amount: expense.amount, merchant: expense.merchant, note: expense.note, source: .manual,
+                           category: expense.category, account: expense.account)
+        context.insert(copy)
+        saveAndRefresh()
+        Haptics.success()
+    }
+
+    private func delete(_ entries: [Entry]) {
+        guard !entries.isEmpty else { return }
+        Haptics.warning()
+        // Off the screen first, so no row reads a model that's gone.
+        let doomed = Set(entries.map(\.id))
+        history.removeAll { doomed.contains($0.id) }
+        var debts: [DebtEntry] = []
+        for entry in entries where !entry.item.isGone {
+            switch entry.item {
+            case .expense(let expense): context.delete(expense)
+            case .transferIn(let transfer), .transferOut(let transfer): context.delete(transfer)
+            case .adjustment(let adjustment): context.delete(adjustment)
+            case .debt(let entry): debts.append(entry)
             }
         }
-        .buttonStyle(PressableScaleStyle(scale: 0.92))
-        .accessibilityLabel(title)
+        // These settle or reopen the person's ledger, and save as they go.
+        for entry in debts { DebtLedger.delete(entry, in: context) }
+        saveAndRefresh()
+    }
+
+    private func saveAndRefresh() {
+        context.safeSave()
+        WidgetRefresh.refresh(using: context)
+        NotificationManager.refreshDailyReminder(using: context)
     }
 
     // MARK: - Timeline
 
-    private var timelineSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Segmented scope picker
-            Picker("Period", selection: $timelineScope.animation(AppAnimation.snappy)) {
-                ForEach(TimelineScope.allCases, id: \.self) { scope in
-                    Text(scope.rawValue).tag(scope)
-                }
-            }
-            .pickerStyle(.segmented)
+    private func timelineHeader(_ shown: Shown) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(timelineTitle)
+                .font(.tula(.title3, weight: .bold))
+            Spacer(minLength: Spacing.sm)
+            Text(timelineSummary(shown))
+                .font(.tula(.subheadline))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .padding(.bottom, Spacing.md)
+    }
 
-            // Compact period context — tightly coupled to picker
-            HStack(alignment: .firstTextBaseline) {
-                Text(timeline.isEmpty
-                     ? "No spending"
-                     : "\(Currency.format(timelineSpent, code: currencyCode)) spent · \(timeline.count) transaction\(timeline.count == 1 ? "" : "s")")
-                    .font(.tula(.caption))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: timelineSpent))
-                    .animation(.snappy(duration: 0.35), value: timelineSpent)
+    private func timelineGroup(_ group: EntryGroup) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text(group.label)
+                .font(.tula(.footnote))
+                .foregroundStyle(.secondary)
 
-                Spacer()
-
-                if !timeline.isEmpty {
-                    Menu {
-                        ForEach(TimelineSort.allCases, id: \.self) { sort in
-                            Button {
-                                withAnimation(AppAnimation.snappy) {
-                                    timelineSort = sort
-                                }
-                            } label: {
-                                if sort == timelineSort {
-                                    Label(sort.rawValue, systemImage: "checkmark")
-                                } else {
-                                    Text(sort.rawValue)
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.tula(.caption, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                }
-            }
-            .padding(.top, Spacing.sm)
-            .padding(.bottom, Spacing.xl)
-
-            if timeline.isEmpty {
-                emptyTimeline
-            } else {
-                VStack(spacing: Spacing.xl) {
-                    ForEach(Array(groupedTimeline.enumerated()), id: \.offset) { _, group in
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            Text(group.label)
-                                .font(.tula(.footnote, weight: .semibold))
-                                .foregroundStyle(.secondary)
-
-                            Card(padding: 0, cornerRadius: CornerRadius.medium) {
-                                VStack(spacing: 0) {
-                                    ForEach(group.items) { item in
-                                        timelineRow(item)
-                                        if item.id != group.items.last?.id {
-                                            Divider().padding(.leading, 64)
-                                        }
-                                    }
-                                }
-                            }
+            Card(padding: 0, cornerRadius: CornerRadius.medium) {
+                VStack(spacing: 0) {
+                    ForEach(group.entries) { entry in
+                        selectableRow(entry)
+                        if entry.id != group.entries.last?.id {
+                            Divider().padding(.leading, 64)
                         }
                     }
                 }
@@ -515,7 +749,7 @@ struct AccountDetailView: View {
             Image(systemName: "tray")
                 .font(.tula(.title))
                 .foregroundStyle(.tertiary)
-            Text(timelineScope == .all ? "No activity yet" : "No activity \(timelineScope.rawValue.lowercased())")
+            Text(timelineScope == .all || history.isEmpty ? "No activity yet" : "No activity \(timelineScope.rawValue.lowercased())")
                 .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
         }
@@ -574,27 +808,13 @@ enum TimelineItem: Identifiable {
         }
     }
 
-    /// Searchable text fragments for this timeline item.
-    func matchesSearch(_ query: String) -> Bool {
-        let q = query.lowercased()
+    /// Its model has been deleted; don't read anything else from it.
+    var isGone: Bool {
         switch self {
-        case .expense(let e):
-            if let m = e.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: q) { return true }
-            if let n = e.note?.lowercased(), FuzzyMatcher.searchContains(n, query: q) { return true }
-            if let c = e.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: q) { return true }
-            return false
-        case .transferIn(let t), .transferOut(let t):
-            if let n = t.note?.lowercased(), FuzzyMatcher.searchContains(n, query: q) { return true }
-            if let f = t.fromAccount?.name.lowercased(), FuzzyMatcher.searchContains(f, query: q) { return true }
-            if let to = t.toAccount?.name.lowercased(), FuzzyMatcher.searchContains(to, query: q) { return true }
-            return false
-        case .adjustment(let a):
-            if let n = a.note?.lowercased(), FuzzyMatcher.searchContains(n, query: q) { return true }
-            return false
-        case .debt(let d):
-            if let p = d.debt?.person.lowercased(), FuzzyMatcher.searchContains(p, query: q) { return true }
-            if let n = d.note?.lowercased(), FuzzyMatcher.searchContains(n, query: q) { return true }
-            return false
+        case .expense(let e): return e.isGone
+        case .transferIn(let t), .transferOut(let t): return t.isGone
+        case .adjustment(let a): return a.isGone
+        case .debt(let d): return d.isGone
         }
     }
 }
@@ -618,10 +838,12 @@ struct TransferRow: View {
         }
     }
 
-    private var label: String {
+    private var label: String { Self.label(transfer, perspective) }
+
+    static func label(_ transfer: Transfer, _ perspective: TransferPerspective) -> String {
         switch transfer.kind {
         case .cardBillPayment:
-            return perspective == .incoming ? "Bill payment received" : "Card bill paid"
+            return perspective == .incoming ? "You paid" : "Paid \(transfer.toAccount?.name ?? "card")"
         case .withdrawal:
             return perspective == .incoming ? "Cash withdrawn" : "Withdrew cash"
         case .deposit:
@@ -716,8 +938,10 @@ struct AdjustmentRow: View {
     let adjustment: BalanceAdjustment
     @PrimaryCurrency private var currencyCode
 
-    private var deltaPrefix: String { adjustment.delta >= 0 ? "+" : "−" }
-    private var deltaColor: Color { adjustment.delta >= 0 ? .green : .orange }
+    private var title: String {
+        let amount = Currency.whole(adjustment.resultingBalance, code: currencyCode)
+        return adjustment.account?.kind == .creditCard ? "\(amount) left to pay" : "Balance was \(amount)"
+    }
 
     var body: some View {
         // A row redraws from its model's deletion before the list drops it; never read a deleted model.
@@ -740,10 +964,10 @@ struct AdjustmentRow: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Balance updated to \(Currency.format(adjustment.resultingBalance, code: currencyCode))")
+                Text(title)
                     .font(.tula(.subheadline, weight: .semibold))
                     .lineLimit(1)
-                Text(adjustment.source == .billPayment ? "After bill payment" : "Manual adjustment")
+                Text(adjustment.source == .billPayment ? "Updated after a bill payment" : "Updated by you")
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -751,15 +975,10 @@ struct AdjustmentRow: View {
 
             Spacer(minLength: Spacing.xs)
 
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("\(deltaPrefix)\(Currency.format(abs(adjustment.delta), code: currencyCode))")
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(deltaColor)
-                Text(relativeDateString(for: adjustment.date))
-                    .font(.tula(.caption2))
-                    .foregroundStyle(.secondary)
-            }
+            // No amount: the change is Tula's own correction, not money that moved.
+            Text(relativeDateString(for: adjustment.date))
+                .font(.tula(.caption2))
+                .foregroundStyle(.secondary)
         }
         .padding(.vertical, Spacing.sm)
     }

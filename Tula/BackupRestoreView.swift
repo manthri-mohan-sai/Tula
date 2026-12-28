@@ -58,7 +58,7 @@ struct BackupRestoreView: View {
                 autoBackupSection
 
                 Section {} footer: {
-                    Text("Backup files are encrypted with AES-256 and your passphrase. Forget it and the file can't be opened, not even by Tula.")
+                    Text("Encrypted with your passphrase. Lose it and the file can't be opened.")
                         .font(.tula(.footnote))
                 }
             }

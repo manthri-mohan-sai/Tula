@@ -129,7 +129,7 @@ struct CategoriesView: View {
     /// picker order while editing. Categories added since go last.
     private var rows: [Category] {
         guard !isEditing, !order.isEmpty else { return activeCategories }
-        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
+        let rank = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
         return activeCategories.enumerated().sorted { a, b in
             let x = rank[a.element.id] ?? Int.max, y = rank[b.element.id] ?? Int.max
             return x != y ? x < y : a.offset < b.offset
@@ -420,7 +420,9 @@ private struct MonthSummary: View {
                 .font(.tula(.subheadline, weight: .medium))
                 .foregroundStyle(.secondary)
             Text(Currency.format(s?.total ?? 0, code: currencyCode))
-                .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
+                .font(.tulaHeroAmount)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .monospacedDigit()
                 .contentTransition(.numericText())
                 .redacted(reason: spend == nil ? .placeholder : [])
@@ -521,7 +523,7 @@ private struct CategorySplitPanel: View {
             SpendBlocks(amounts: split.barAmounts(), colors: split.barColors(colors))
             if split.restDominates {
                 Text("\(Currency.format(split.itemised, code: currencyCode)) of \(Currency.format(split.total, code: currencyCode)) from bill items")
-                    .font(.tula(.caption))
+                    .font(.tula(.footnote))
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { i, part in
@@ -866,9 +868,8 @@ struct CategoryFormView: View {
             ForEach(Self.iconSections, id: \.title) { section in
                 VStack(alignment: .leading, spacing: 8) {
                     Text(section.title)
-                        .font(.tula(.caption2, weight: .semibold))
+                        .font(.tula(.footnote, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(section.icons, id: \.self) { icon in
                             iconCell(icon: icon, color: color)
@@ -879,10 +880,9 @@ struct CategoryFormView: View {
 
             // Custom SF Symbol search
             VStack(alignment: .leading, spacing: 8) {
-                Text("Custom Icon")
-                    .font(.tula(.caption2, weight: .semibold))
+                Text("Custom icon")
+                    .font(.tula(.footnote, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
                 HStack(spacing: 10) {
                     TextField("SF Symbol name, e.g. globe", text: $customIconSearch)
                         .font(.tula(.subheadline))

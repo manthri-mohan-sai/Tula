@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 
 /// Generates missed transactions for active RecurringRules at app launch.
@@ -12,7 +13,46 @@ import SwiftData
 /// creates a transaction for each missed occurrence up to today.
 enum RecurringEngine {
 
+    /// One generation pass at a time in this process. The launch pass (a background context), the
+    /// background refresh, notification actions and several screens each call in with their own
+    /// context, and one context can't see another's unsaved inserts: two passes both found no
+    /// occurrence for the day and both inserted it, giving two expenses with the same stable id.
+    private struct GenerationState: Sendable { var running = false; var rerun = false }
+    nonisolated private static let generation = OSAllocatedUnfairLock(initialState: GenerationState())
+
+    /// The same pass off the main thread: it goes through every rule and its notifications, which froze
+    /// the screen for a second. Save first, so the pass sees what changed.
+    nonisolated static func generateMissingInBackground(_ container: ModelContainer) {
+        Task.detached(priority: .userInitiated) {
+            generateMissing(in: ModelContext(container))
+        }
+    }
+
+    /// Logs every occurrence that's due. A call made while another pass is running doesn't wait
+    /// (it may be on the main thread): it saves its own context, so its changes (a new rule) are in
+    /// the store, and the running pass goes round once more to pick them up.
     nonisolated static func generateMissing(in context: ModelContext) {
+        let first = generation.withLock { state -> Bool in
+            if state.running { state.rerun = true; return false }
+            state.running = true
+            return true
+        }
+        guard first else {
+            context.safeSave()
+            return
+        }
+        while true {
+            generateMissingPass(in: context)
+            let again = generation.withLock { state -> Bool in
+                if state.rerun { state.rerun = false; return true }
+                state.running = false
+                return false
+            }
+            if !again { break }
+        }
+    }
+
+    nonisolated private static func generateMissingPass(in context: ModelContext) {
         let descriptor = FetchDescriptor<RecurringRule>()
         guard let rules = try? context.fetch(descriptor) else { return }
         applyNotifyDefaultsOnce(rules, in: context)
@@ -78,7 +118,7 @@ enum RecurringEngine {
                 NotificationManager.cancelConfirmations(for: rule.id)
             }
 
-            let startFrom = rule.lastGeneratedDate ?? rule.startDate
+            let startFrom = handledUpTo(rule, calendar: calendar)
             var currentTarget = nextOccurrence(
                 strictlyAfter: startFrom,
                 rule: rule,
@@ -155,7 +195,10 @@ enum RecurringEngine {
         // notifications firing at 2:43 AM just because the user happened
         // to create the rule at that hour.
 
-        let anchor = calendar.startOfDay(for: now)
+        // Never ask about a day that's already handled (paid early, or before the first due date).
+        let anchor = rule.lastGeneratedDate == nil
+            ? calendar.startOfDay(for: now)
+            : max(calendar.startOfDay(for: now), handledUpTo(rule, calendar: calendar))
         var nextDate = nextOccurrence(strictlyAfter: anchor, rule: rule, calendar: calendar)
 
         // Override time-of-day for rules without a specific time.
@@ -247,7 +290,7 @@ enum RecurringEngine {
         case .monthly:
             return nextMonthly(
                 strictlyAfter: date,
-                dayOfMonth: rule.dayOfMonth,
+                dayOfMonth: rule.isBill && rule.dueDayOfMonth > 0 ? rule.dueDayOfMonth : rule.dayOfMonth,
                 anchoredTo: rule.startDate,
                 calendar: calendar
             )
@@ -440,10 +483,14 @@ enum RecurringEngine {
     /// keys its id: two phones generating it before they sync make one record.
     /// Automatic generation skips an occurrence that exists or was deleted; a
     /// `manual` log skips one already logged and re-logs a deleted one under a new id.
+    /// The record is never dated in the future: `scheduled` says which occurrence it
+    /// covers, `date` when the money moved. Returns its id, or nil when skipped.
+    @discardableResult
     nonisolated static func createTransaction(rule: RecurringRule, date: Date, in context: ModelContext, fallbackName: String? = nil,
-                                              customAmount: Double? = nil, scheduled: Date? = nil, manual: Bool = false) {
+                                              customAmount: Double? = nil, scheduled: Date? = nil, manual: Bool = false) -> UUID? {
         let isTransfer = rule.kind != .expense
-        guard let id = occurrenceID(rule: rule, scheduled: scheduled ?? date, transfer: isTransfer, manual: manual, in: context) else { return }
+        guard let id = occurrenceID(rule: rule, scheduled: scheduled ?? date, transfer: isTransfer, manual: manual, in: context) else { return nil }
+        let date = min(date, .now)
         let effectiveAmount = customAmount ?? rule.amount
         switch rule.kind {
         case .expense:
@@ -481,6 +528,52 @@ enum RecurringEngine {
             transfer.recurringRule = rule
             context.insert(transfer)
         }
+        return id
+    }
+
+    /// The one way to log an occurrence by hand: records the payment on `paidOn`,
+    /// marks `due` handled, and leaves the caller to save. Returns the record's id,
+    /// or nil when that occurrence was already logged.
+    @discardableResult
+    nonisolated static func logOccurrence(rule: RecurringRule, due: Date, paidOn: Date, in context: ModelContext,
+                                          fallbackName: String? = nil, customAmount: Double? = nil) -> UUID? {
+        let id = createTransaction(rule: rule, date: paidOn, in: context, fallbackName: fallbackName,
+                                   customAmount: customAmount, scheduled: due, manual: true)
+        if rule.lastGeneratedDate.map({ $0 < due }) ?? true { rule.lastGeneratedDate = due }
+        if rule.isBill { rule.lastPaidDate = .now }
+        return id
+    }
+
+    /// Payments a new rule already has behind it, oldest first, today's included: every one
+    /// since its start date. A monthly rule started today whose day passed in the last two
+    /// weeks counts that one too, since the start date was probably just left at today.
+    nonisolated static func passedDueDates(forNew rule: RecurringRule, now: Date = .now, calendar: Calendar = .current) -> [Date] {
+        func due(since day: Date) -> [Date] {
+            var dates: [Date] = []
+            var next = nextOccurrence(strictlyAfter: boundaryIncludingStart(day, calendar: calendar), rule: rule, calendar: calendar)
+            while next <= endOfDay(now, calendar: calendar), dates.count < 366 {
+                if let endDate = rule.endDate, next > endDate { break }
+                dates.append(next)
+                next = occurrence(after: next, for: rule, calendar: calendar)
+            }
+            return dates
+        }
+        let sinceStart = due(since: rule.startDate)
+        guard sinceStart.isEmpty, rule.frequency == .monthly, calendar.isDate(rule.startDate, inSameDayAs: now),
+              let recently = calendar.date(byAdding: .day, value: -14, to: now) else { return sinceStart }
+        return due(since: recently)
+    }
+
+    /// A late payment could have been made on its due day or any day since, so the user is
+    /// asked. Daily items (milk, lunch) happened on their day.
+    nonisolated static func asksPaidDate(for rule: RecurringRule, due: Date, now: Date = .now, calendar: Calendar = .current) -> Bool {
+        due < calendar.startOfDay(for: now) && !rule.isDaily
+    }
+
+    /// When a payment most likely happened: a bill is marked paid as it's paid, anything
+    /// else (lunch, milk) happened on its day. Never in the future.
+    nonisolated static func defaultPaidDate(for rule: RecurringRule, due: Date, now: Date = .now) -> Date {
+        rule.isBill ? now : min(due, now)
     }
 
     /// The occurrence's stable id, a fresh one for a deliberate re-log of a
@@ -507,6 +600,56 @@ enum RecurringEngine {
 
     // MARK: - Public helpers
 
+    /// Everything up to here is handled. Whole days: a rule fires at most once a day, and
+    /// the log paths store different times of day (9 AM alerts, midnight, the rule's own time).
+    nonisolated static func handledUpTo(_ rule: RecurringRule, calendar: Calendar = .current) -> Date {
+        if let last = rule.lastGeneratedDate { return endOfDay(last, calendar: calendar) }
+        if rule.isBill, let paid = rule.lastPaidDate { return max(rule.startDate, endOfDay(paid, calendar: calendar)) }
+        return rule.startDate
+    }
+
+    /// The `lastGeneratedDate` for a new rule whose start date is itself a due date. Without
+    /// it the walk begins strictly after the start date and the first payment never exists.
+    nonisolated static func boundaryIncludingStart(_ startDate: Date, calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: startDate).addingTimeInterval(-1)
+    }
+
+    /// False for a new rule that only has its starting boundary.
+    nonisolated static func hasHandledOccurrence(_ rule: RecurringRule, calendar: Calendar = .current) -> Bool {
+        guard let last = rule.lastGeneratedDate else { return false }
+        return last >= calendar.startOfDay(for: rule.startDate)
+    }
+
+    /// The occurrence waiting to be paid: the oldest overdue one, today's, or the next.
+    /// The list, badge, reminders and "Paid" all use this, so they can't disagree.
+    nonisolated static func pendingDate(for rule: RecurringRule, now: Date = .now, calendar: Calendar = .current) -> Date? {
+        if rule.isPaused { return nil }
+        if let endDate = rule.endDate, endDate < now { return nil }
+        let next = nextOccurrence(strictlyAfter: handledUpTo(rule, calendar: calendar), rule: rule, calendar: calendar)
+        if let endDate = rule.endDate, next > endDate { return nil }
+        return next
+    }
+
+    /// The next unhandled occurrence from today on. Reminders use this rather than
+    /// `pendingDate`, so one old unpaid month doesn't silence every later one.
+    nonisolated static func reminderDate(for rule: RecurringRule, now: Date = .now, calendar: Calendar = .current) -> Date? {
+        if rule.isPaused { return nil }
+        let from = max(handledUpTo(rule, calendar: calendar), calendar.startOfDay(for: now).addingTimeInterval(-1))
+        let next = nextOccurrence(strictlyAfter: from, rule: rule, calendar: calendar)
+        if let endDate = rule.endDate, next > endDate { return nil }
+        return next
+    }
+
+    /// The occurrence that follows `due`.
+    nonisolated static func occurrence(after due: Date, for rule: RecurringRule, calendar: Calendar = .current) -> Date {
+        nextOccurrence(strictlyAfter: endOfDay(due, calendar: calendar), rule: rule, calendar: calendar)
+    }
+
+    nonisolated private static func endOfDay(_ date: Date, calendar: Calendar) -> Date {
+        let start = calendar.startOfDay(for: date)
+        return (calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)).addingTimeInterval(-1)
+    }
+
     /// Returns all past-due, unhandled occurrence dates for a rule.
     /// These are dates between lastGeneratedDate and now where the rule
     /// should have fired but wasn't logged or skipped.
@@ -515,7 +658,7 @@ enum RecurringEngine {
         if let endDate = rule.endDate, endDate < .now { return [] }
         let calendar = Calendar.current
         let now = Date.now
-        var from = rule.lastGeneratedDate ?? rule.startDate
+        var from = handledUpTo(rule, calendar: calendar)
         var overdue: [Date] = []
         var iterations = 0
         while iterations < 366 {
@@ -546,7 +689,7 @@ enum RecurringEngine {
         if let endDate = rule.endDate, endDate < .now { return nil }
         let calendar = Calendar.current
         let now = Date.now
-        var from = rule.lastGeneratedDate ?? rule.startDate
+        var from = handledUpTo(rule, calendar: calendar)
         var iterations = 0
         while iterations < 366 {
             let next = nextOccurrence(strictlyAfter: from, rule: rule, calendar: calendar)

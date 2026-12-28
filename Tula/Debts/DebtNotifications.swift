@@ -52,7 +52,7 @@ enum DebtNotifications {
         let code = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
         let shown = min(amount, debt.outstanding)
         let content = UNMutableNotificationContent()
-        content.title = "\(Currency.format(amount, code: code)) from \(debt.person)"
+        content.title = "\(Currency.format(amount, code: code)) from \(PersonName(debt.person).shown)"
         content.body = amount > debt.outstanding + DebtMath.epsilon
             ? "They owe you \(Currency.format(debt.outstanding, code: code)). Record \(Currency.format(shown, code: code)) as paid back?"
             : "Paid back? They owe you \(Currency.format(debt.outstanding, code: code))."
@@ -75,7 +75,7 @@ enum DebtNotifications {
             ?? UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
         let amount = Currency.format(expense.amount, code: code)
         let content = UNMutableNotificationContent()
-        content.title = "\(amount) to \(debt.person)"
+        content.title = "\(amount) to \(PersonName(debt.person).shown)"
         switch kind {
         case .repayment:
             content.body = "Paying back what you borrowed? You owe \(Currency.format(debt.outstanding, code: code))."

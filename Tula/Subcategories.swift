@@ -21,14 +21,30 @@ nonisolated enum Subcategories {
         var removed: [String]
     }
 
-    /// Fixed ones first, then the person's own, without the removed ones.
+    /// The fixed ones and the person's own together, in alphabetical order, without the
+    /// removed ones. Sorted here, the one place every list reads from, so pickers, groups and
+    /// editors all agree; matching doesn't depend on this order.
     static func effective(categoryName: String?, custom: [String], removed: [String]) -> [String] {
         let gone = Set(removed.map { $0.lowercased() })
         var seen = Set<String>()
-        return (ItemTaxonomy.subcategories(of: categoryName) + custom).filter {
+        return sortedForDisplay((ItemTaxonomy.subcategories(of: categoryName) + custom).filter {
             let key = $0.lowercased()
             return !gone.contains(key) && seen.insert(key).inserted
+        })
+    }
+
+    /// Alphabetical, ignoring case and accents, with "Other…" names last.
+    static func sortedForDisplay(_ names: [String]) -> [String] {
+        names.sorted { a, b in
+            let (oa, ob) = (isOther(a), isOther(b))
+            if oa != ob { return ob }
+            return a.localizedStandardCompare(b) == .orderedAscending
         }
+    }
+
+    private static func isOther(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return n == "other" || n == "others" || n.hasPrefix("other ")
     }
 
     /// A typed name tidied: trimmed, single spaces, at most `maxLength`; nil when empty.

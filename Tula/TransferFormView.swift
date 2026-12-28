@@ -28,8 +28,6 @@ struct TransferFormView: View {
     @State private var date: Date = .now
     @State private var showingDate = false
     @State private var showingDeleteConfirmation = false
-    @State private var reconcileAfterPayment = false
-    @State private var cardBalanceAfter: Double = 0
     @State private var selectedReason: MoneyInReason?
 
     @FocusState private var amountFocused: Bool
@@ -41,13 +39,17 @@ struct TransferFormView: View {
     /// Set by the Add sheet: shows the Expense | Transfer switch and hands
     /// the amount back when the user picks Expense.
     var onSwitchToExpense: ((Double) -> Void)? = nil
+    /// True when pushed onto Add expense's stack instead of a sheet on its sheet.
+    var pushed = false
 
     init(presetKind: TransferKind? = nil,
          presetFromAccount: Account? = nil,
          presetToAccount: Account? = nil,
          presetAmount: Double = 0,
-         onSwitchToExpense: ((Double) -> Void)? = nil) {
+         onSwitchToExpense: ((Double) -> Void)? = nil,
+         pushed: Bool = false) {
         self.onSwitchToExpense = onSwitchToExpense
+        self.pushed = pushed
         self.presetKind = presetKind
         self.presetFromAccount = presetFromAccount
         self.presetToAccount = presetToAccount
@@ -116,13 +118,12 @@ struct TransferFormView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetOrPushed(pushed: pushed) {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
                     amountSection
                     routingSection
                     optionalSection
-                    cardReconcileSection
                 }
                 .padding()
             }
@@ -219,8 +220,8 @@ struct TransferFormView: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: presetKind == .topUp ? "Source (optional)" : "From")
                 Spacer()
-                if let from = fromAccount {
-                    Text(Currency.format(from.derivedBalance, code: currencyCode))
+                if let standing = fromAccount?.standing {
+                    Text(standing.sentence(code: currencyCode))
                         .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -272,8 +273,8 @@ struct TransferFormView: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: "To")
                 Spacer()
-                if let to = toAccount {
-                    Text(Currency.format(to.derivedBalance, code: currencyCode))
+                if let standing = toAccount?.standing {
+                    Text(standing.sentence(code: currencyCode))
                         .font(.tula(.caption, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -325,7 +326,7 @@ struct TransferFormView: View {
                         .id(account.id)
                         .opacity(isDisabled ? 0.4 : 1)
                         .accessibilityLabel(account.name)
-                        .accessibilityValue(Currency.format(account.derivedBalance, code: currencyCode))
+                        .accessibilityValue(account.standing?.sentence(code: currencyCode) ?? "")
                         .accessibilityHint(isLocked ? "Fixed for this transfer" : "")
                         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                         .transition(.asymmetric(
@@ -431,49 +432,6 @@ struct TransferFormView: View {
 
     // MARK: - Save
 
-    // MARK: - Optional post-payment reconcile (pay-bill mode only)
-
-    @ViewBuilder
-    private var cardReconcileSection: some View {
-        // Only when paying a card bill for a brand-new transfer — lets the
-        // user snap the card's outstanding to whatever their bank app shows
-        // after the payment, instead of trusting Tula's derived figure.
-        if presetKind == .cardBillPayment, !isEditing {
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                Toggle(isOn: $reconcileAfterPayment.animation(AppAnimation.snappy)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Update card balance")
-                            .font(.tula(.subheadline, weight: .semibold))
-                        Text("Match what your card shows after this payment")
-                            .font(.tula(.caption))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .tint(Color.tulaBrandFallback)
-
-                if reconcileAfterPayment {
-                    HStack {
-                        SectionHeader(title: "Card now shows")
-                        Spacer()
-                        FormattedAmountField(
-                            value: $cardBalanceAfter,
-                            currencyCode: currencyCode,
-                            placeholder: "0",
-                            font: .title3.weight(.semibold),
-                            alignment: .trailing
-                        )
-                        .frame(maxWidth: 160)
-                    }
-                }
-            }
-            .padding(Spacing.md)
-            .background(
-                RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
-                    .fill(Color.tulaCardSurface)
-            )
-        }
-    }
-
     private func save() {
         guard let to = toAccount, amount > 0 else { return }
 
@@ -505,19 +463,6 @@ struct TransferFormView: View {
                 note: note.isEmpty ? nil : note
             )
             context.insert(transfer)
-
-            // Optional re-anchor: if the user told us what the card shows
-            // after this payment, record an adjustment on the destination
-            // card so its outstanding matches reality. Runs after insert so
-            // `derivedBalance` already reflects this payment.
-            if presetKind == .cardBillPayment, reconcileAfterPayment {
-                BalanceReconciler.reconcile(
-                    account: to,
-                    to: cardBalanceAfter,
-                    source: .billPayment,
-                    in: context
-                )
-            }
         }
         context.safeSave(); WidgetRefresh.refresh(using: context)
         Haptics.success()

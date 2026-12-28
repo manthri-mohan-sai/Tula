@@ -105,6 +105,16 @@ extension Font {
         return Font(TulaType.scaledSans(size: m.size, weight: weight ?? m.weight, relativeTo: style))
     }
 
+    /// The one size for a screen's main amount (balance, month total, budget spent).
+    static var tulaHeroAmount: Font {
+        Font(TulaType.scaledSans(size: 40, weight: .bold, relativeTo: .largeTitle))
+    }
+
+    /// The one size for an amount or figure inside a card.
+    static var tulaCardAmount: Font {
+        Font(TulaType.scaledSans(size: 28, weight: .bold, relativeTo: .title))
+    }
+
     /// Manrope at a design size, scaling like `style`.
     static func tulaSans(size: CGFloat, weight: Weight = .regular, relativeTo style: TextStyle = .body) -> Font {
         Font(TulaType.scaledSans(size: size, weight: weight, relativeTo: style))

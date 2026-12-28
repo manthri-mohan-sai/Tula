@@ -1290,3 +1290,168 @@ enum ReceiptMeta {
         "dozen", "pair", "set", "pack"
     ]
 }
+
+// MARK: - Receipt date and time
+
+/// A receipt's date, with its time of day when the receipt printed one.
+struct ReceiptDateTime: Equatable, Sendable {
+    let date: Date
+    let hasTime: Bool
+}
+
+/// Reads the date and time off a receipt: from the AI's `date`/`time` fields, whatever shape they
+/// came back in, or from OCR'd lines. Indian receipts are day first, so 03/10/2026 is 3 October;
+/// a date is read month first only when that's the only valid reading (10/23/2026). Dates more
+/// than two years old or after tomorrow are treated as misreads (a GSTIN, an invoice number).
+enum ReceiptDateParser {
+    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let monthWord = "(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?"
+
+    private static let isoRegex = try! NSRegularExpression(pattern: #"(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)"#)
+    private static let numericRegex = try! NSRegularExpression(pattern: #"(?<![\d/.\-])(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})(?![\d/])"#)
+    private static let dayMonthRegex = try! NSRegularExpression(
+        pattern: "(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-/.,]*" + monthWord + "[\\s\\-/.,']*(\\d{4}|\\d{2})(?!\\d)",
+        options: .caseInsensitive)
+    private static let monthDayRegex = try! NSRegularExpression(
+        pattern: "(?<![a-z])" + monthWord + "\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:,\\s*|\\s+)(\\d{4}|\\d{2})(?!\\d)",
+        options: .caseInsensitive)
+    /// 20:38, 20:38:12, 8:38 PM, 8.38pm. A dot only counts with AM/PM or in a time field, so a price isn't a time.
+    private static let timeRegex = try! NSRegularExpression(
+        pattern: #"(?<![\d.:])(\d{1,2})([:.])(\d{2})(?::\d{2})?(?:\s*([ap])\.?\s?m\b\.?)?(?!\d|\.\d)"#,
+        options: .caseInsensitive)
+
+    /// From the AI's fields. A date-time in the date field ("2026-10-03T20:38") gives the time too.
+    static func fromFields(date: String?, time: String?, now: Date = .now, calendar: Calendar = .current) -> ReceiptDateTime? {
+        guard let date = clean(date), let day = day(in: date, now: now, calendar: calendar) else { return nil }
+        let clock = clean(time).flatMap { self.time(in: $0, dotAllowed: true) }
+            ?? self.time(in: textAfterDate(date), dotAllowed: false)
+        return make(day, clock, calendar: calendar)
+    }
+
+    /// From OCR lines: a labelled date line first ("Date", "Bill Dt", "Inv Date", "Txn Date"), never a
+    /// due or expiry date when another is there; its time from the same line, a "Time" line, or the next line.
+    static func fromLines(_ lines: [String], now: Date = .now, calendar: Calendar = .current) -> ReceiptDateTime? {
+        let indexed = Array(lines.enumerated())
+        func isLabelled(_ s: String) -> Bool {
+            let l = s.lowercased()
+            return l.contains("date") || l.range(of: #"\b(dt|dated|txn|inv|bill)\b"#, options: .regularExpression) != nil
+        }
+        func isAvoided(_ s: String) -> Bool {
+            let l = s.lowercased()
+            return ["due", "expir", "valid", "exp.", "exp:", "mfg", "best before"].contains { l.contains($0) }
+        }
+        let ordered = indexed.filter { isLabelled($0.element) && !isAvoided($0.element) }
+            + indexed.filter { !isLabelled($0.element) && !isAvoided($0.element) }
+            + indexed.filter { isAvoided($0.element) }
+        for (index, line) in ordered {
+            guard let day = day(in: line, now: now, calendar: calendar) else { continue }
+            var clock = time(in: line, dotAllowed: false)
+            if clock == nil {
+                let timeLine = lines.first { $0.lowercased().range(of: #"\b(time|tm)\b"#, options: .regularExpression) != nil }
+                clock = timeLine.flatMap { time(in: $0, dotAllowed: true) }
+            }
+            if clock == nil, index + 1 < lines.count { clock = time(in: lines[index + 1], dotAllowed: false) }
+            return make(day, clock, calendar: calendar)
+        }
+        return nil
+    }
+
+    /// The more complete reading: the AI's, unless only OCR found the time for the same day.
+    static func merge(ai: ReceiptDateTime?, ocr: ReceiptDateTime?, calendar: Calendar = .current) -> ReceiptDateTime? {
+        guard let ai else { return ocr }
+        guard let ocr, !ai.hasTime, ocr.hasTime, calendar.isDate(ai.date, inSameDayAs: ocr.date) else { return ai }
+        return ocr
+    }
+
+    /// The date to put on the expense. With a time, the receipt's own, but never later than now.
+    /// Without one, the receipt's day at the current time of day, so a just-added receipt still sorts
+    /// at the top of that day instead of at midnight.
+    static func expenseDate(for found: ReceiptDateTime, now: Date = .now, calendar: Calendar = .current) -> Date {
+        if found.hasTime { return min(found.date, now) }
+        var parts = calendar.dateComponents([.year, .month, .day], from: found.date)
+        let clock = calendar.dateComponents([.hour, .minute, .second], from: now)
+        parts.hour = clock.hour; parts.minute = clock.minute; parts.second = clock.second
+        return calendar.date(from: parts) ?? found.date
+    }
+
+    // MARK: Pieces
+
+    struct Day: Equatable { let year: Int, month: Int, day: Int }
+    struct Clock: Equatable { let hour: Int, minute: Int }
+
+    /// The first plausible date in `text`.
+    static func day(in text: String, now: Date = .now, calendar: Calendar = .current) -> Day? {
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        func num(_ m: NSTextCheckingResult, _ i: Int) -> Int? { Int(ns.substring(with: m.range(at: i))) }
+        func monthIndex(_ m: NSTextCheckingResult, _ i: Int) -> Int? {
+            let word = ns.substring(with: m.range(at: i)).lowercased().prefix(3)
+            return months.firstIndex(of: String(word)).map { $0 + 1 }
+        }
+        var candidates: [Day] = []
+        for m in isoRegex.matches(in: text, range: range) {
+            if let y = num(m, 1), let mo = num(m, 2), let d = num(m, 3) { candidates.append(Day(year: y, month: mo, day: d)) }
+        }
+        for m in numericRegex.matches(in: text, range: range) {
+            guard let a = num(m, 1), let b = num(m, 2), let y = num(m, 3) else { continue }
+            let year = fullYear(y)
+            candidates.append(Day(year: year, month: b, day: a))
+            if a <= 12, b > 12 { candidates.append(Day(year: year, month: a, day: b)) }
+        }
+        for m in dayMonthRegex.matches(in: text, range: range) {
+            if let d = num(m, 1), let mo = monthIndex(m, 2), let y = num(m, 3) { candidates.append(Day(year: fullYear(y), month: mo, day: d)) }
+        }
+        for m in monthDayRegex.matches(in: text, range: range) {
+            if let mo = monthIndex(m, 1), let d = num(m, 2), let y = num(m, 3) { candidates.append(Day(year: fullYear(y), month: mo, day: d)) }
+        }
+        let lower = calendar.date(byAdding: .year, value: -2, to: now) ?? .distantPast
+        let upper = calendar.date(byAdding: .day, value: 1, to: now) ?? .distantFuture
+        return candidates.first { day in
+            guard (1...12).contains(day.month), (1...31).contains(day.day),
+                  let date = calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day)),
+                  calendar.component(.day, from: date) == day.day else { return false }
+            return date >= lower && date <= upper
+        }
+    }
+
+    /// The first valid time in `text`. `dotAllowed` lets "20.38" count without AM/PM, for a field
+    /// or line that's known to hold a time.
+    static func time(in text: String, dotAllowed: Bool) -> Clock? {
+        let ns = text as NSString
+        for m in timeRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard var hour = Int(ns.substring(with: m.range(at: 1))),
+                  let minute = Int(ns.substring(with: m.range(at: 3))), minute < 60 else { continue }
+            let meridiem = m.range(at: 4).location == NSNotFound ? nil : ns.substring(with: m.range(at: 4)).lowercased()
+            if ns.substring(with: m.range(at: 2)) == ".", meridiem == nil, !dotAllowed { continue }
+            if let meridiem {
+                guard (1...12).contains(hour) else { continue }
+                if meridiem == "p", hour < 12 { hour += 12 }
+                if meridiem == "a", hour == 12 { hour = 0 }
+            }
+            guard hour < 24 else { continue }
+            return Clock(hour: hour, minute: minute)
+        }
+        return nil
+    }
+
+    private static func make(_ day: Day, _ clock: Clock?, calendar: Calendar) -> ReceiptDateTime? {
+        var parts = DateComponents(year: day.year, month: day.month, day: day.day)
+        parts.hour = clock?.hour ?? 0
+        parts.minute = clock?.minute ?? 0
+        return calendar.date(from: parts).map { ReceiptDateTime(date: $0, hasTime: clock != nil) }
+    }
+
+    private static func fullYear(_ y: Int) -> Int { y < 100 ? 2000 + y : y }
+
+    private static func clean(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty,
+              !["null", "nil", "none", "n/a"].contains(t.lowercased()) else { return nil }
+        return t
+    }
+
+    /// "2026-10-03T20:38" → "T20:38": what follows the date in a combined field, where a time may sit.
+    private static func textAfterDate(_ s: String) -> String {
+        guard let r = s.range(of: #"[\sT]"#, options: .regularExpression) else { return "" }
+        return String(s[r.lowerBound...])
+    }
+}

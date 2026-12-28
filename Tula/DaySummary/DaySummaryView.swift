@@ -192,7 +192,7 @@ struct DaySummaryView: View {
     private var header: some View {
         VStack(spacing: Spacing.xs) {
             Text(Currency.format(total, code: currencyCode))
-                .font(.tulaSystem(size: 40, weight: .bold, design: .rounded))
+                .font(.tulaHeroAmount)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Text(String(inflecting: "^[\(dayExpenses.count) expense](inflect: true)"))

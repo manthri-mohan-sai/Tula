@@ -1,9 +1,11 @@
+import Combine
 import SwiftUI
 import SwiftData
 
 /// One person across both of their ledgers.
 struct PersonBalance: Identifiable {
     let key: String
+    /// As stored, nickname included: "Ravi Kumar (Chintu)".
     let name: String
     let owedToYou: Double
     let youOwe: Double
@@ -26,6 +28,19 @@ struct PersonBalance: Identifiable {
         }
         .sorted { $0.lastActivity > $1.lastActivity }
     }
+
+    /// "Owes you ₹500", "You owe ₹200", "Settled".
+    func status(code: String) -> String {
+        var parts: [String] = []
+        if owedToYou >= DebtMath.epsilon { parts.append("Owes you \(Currency.format(owedToYou, code: code))") }
+        if youOwe >= DebtMath.epsilon { parts.append("You owe \(Currency.format(youOwe, code: code))") }
+        return parts.isEmpty ? "Settled" : parts.joined(separator: " · ")
+    }
+
+    func matches(_ query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || name.localizedStandardContains(query)
+    }
 }
 
 /// Everyone the user has lent to or borrowed from.
@@ -37,14 +52,69 @@ struct PeopleView: View {
     @Query(sort: \Debt.createdAt) private var allDebts: [Debt]
     @PrimaryCurrency private var currencyCode
 
+    /// Everything on screen for both sides, worked out when the data changes so that switching
+    /// sides only picks one.
+    private struct Book {
+        struct Row: Identifiable {
+            let debt: Debt
+            let id: UUID
+            let key: String
+            let person: String
+            let name: PersonName
+            let outstanding: Double
+            let since: Date
+        }
+
+        struct Side {
+            var rows: [Row] = []
+            var total: Double = 0
+            var people = 0
+        }
+
+        var lent = Side()
+        var borrowed = Side()
+        var settledCount = 0
+        var isEmpty = true
+
+        init() {}
+
+        init(_ ledgers: [Debt]) {
+            isEmpty = ledgers.isEmpty
+            lent = Self.side(.lent, in: ledgers)
+            borrowed = Self.side(.borrowed, in: ledgers)
+            settledCount = PersonBalance.group(ledgers).filter(\.isSettled).count
+        }
+
+        subscript(_ direction: DebtDirection) -> Side { direction == .lent ? lent : borrowed }
+
+        private static func side(_ direction: DebtDirection, in ledgers: [Debt]) -> Side {
+            let rows = ledgers
+                .filter { $0.direction == direction && !$0.isSettled }
+                .map { debt in
+                    Row(debt: debt, id: debt.id, key: debt.personKey, person: debt.person,
+                        name: PersonName(debt.person), outstanding: debt.outstanding, since: debt.openSince)
+                }
+                // Longest-standing first: those are the ones to chase.
+                .sorted { $0.since < $1.since }
+            return Side(rows: rows, total: rows.reduce(0) { $0 + $1.outstanding }, people: Set(rows.map(\.key)).count)
+        }
+    }
+
+    /// Nil until first read.
+    @State private var book: Book?
+    @State private var side: DebtDirection = .lent
+    @State private var didOpen = false
+    @State private var search = ""
+    @State private var isSearching = false
     @State private var newDebt: DebtFormView.Mode?
-    @State private var showsSettled = false
+    @State private var repaying: Debt?
     @State private var showingPaywall = false
 
     private var unlocked: Bool { DebtLedger.canAddPrincipal }
 
     /// New lending or borrowing, or the Plus paywall when it's locked.
     private func startNew(_ direction: DebtDirection) {
+        Haptics.tap()
         if unlocked {
             newDebt = .new(direction: direction, person: nil)
         } else {
@@ -52,167 +122,244 @@ struct PeopleView: View {
         }
     }
 
-    /// Ledgers with money through the vault stay with the vault.
-    private var people: [PersonBalance] {
-        PersonBalance.group(allDebts.filter { !$0.touchesVault })
+    private func loadBook() {
+        // Ledgers with money through the vault stay with the vault.
+        book = Book(allDebts.filter { !$0.isGone && !$0.touchesVault })
     }
 
     var body: some View {
-        let everyone = people
-        let open = everyone.filter { !$0.isSettled }
-        let settled = everyone.filter(\.isSettled)
         Group {
-            if everyone.isEmpty {
+            if let book, book.isEmpty {
                 emptyState
+            } else if let book {
+                ScrollView { content(book) }
+                    .safeAreaInset(edge: .bottom) { addButton }
+                    .searchable(text: $search, isPresented: $isSearching,
+                                placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search people")
             } else {
-                List {
-                    Section {
-                        totals(open)
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
-                    } footer: {
-                        Group {
-                            if !unlocked {
-                                Text("Recording new lending or borrowing is part of Plus. Repayments still work on every plan.")
-                            }
-                        }
-                        .font(.tula(.footnote))
-                    }
-                    if !open.isEmpty {
-                        Section("Open") {
-                            ForEach(open) { person in row(person) }
-                        }
-                    }
-                    if !settled.isEmpty {
-                        Section {
-                            if showsSettled {
-                                ForEach(settled) { person in row(person) }
-                            }
-                        } header: {
-                            Group {
-                                Button {
-                                    withAnimation(.snappy) { showsSettled.toggle() }
-                                } label: {
-                                    HStack {
-                                        Text("Settled · \(settled.count)")
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .rotationEffect(.degrees(showsSettled ? 90 : 0))
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .font(.tula(.subheadline, weight: .medium))
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
+                Color.clear
             }
         }
-        .background(Color.tulaBackground)
+        .background { TopTint(color: Color.tulaBrandFallback) }
         .navigationTitle("Lend & Borrow")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+            if book?.isEmpty == false {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        startNew(.lent)
+                        isSearching = true
                     } label: {
-                        Label("I lent money", systemImage: unlocked ? "arrow.up.right" : "lock.fill")
+                        Image(systemName: "magnifyingglass")
+                            .font(.tula(.body, weight: .medium))
                     }
-                    Button {
-                        startNew(.borrowed)
-                    } label: {
-                        Label("I borrowed money", systemImage: unlocked ? "arrow.down.left" : "lock.fill")
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.tula(.body, weight: .semibold))
+                    .tint(.primary)
+                    .accessibilityLabel("Search people")
                 }
-                .accessibilityLabel("Add")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: DispatchQueue.main)) { _ in
+            loadBook()
+        }
+        .onChange(of: allDebts.count) { loadBook() }
+        .onAppear {
+            loadBook()
+            guard !didOpen, let book else { return }
+            didOpen = true
+            // Open on the side that has something in it.
+            if book.lent.rows.isEmpty, !book.borrowed.rows.isEmpty {
+                side = .borrowed
             }
         }
         .sheet(item: $newDebt) { mode in
             DebtFormView(mode: mode)
+        }
+        .sheet(item: $repaying) { debt in
+            DebtRepaymentSheet(debt: debt)
         }
         .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
     }
 
     // MARK: - Pieces
 
-    private func totals(_ open: [PersonBalance]) -> some View {
-        let owedToYou = open.reduce(0) { $0 + $1.owedToYou }
-        let youOwe = open.reduce(0) { $0 + $1.youOwe }
-        return HStack(spacing: Spacing.md) {
-            totalTile("Owed to you", amount: owedToYou, color: .green)
-            totalTile("You owe", amount: youOwe, color: .orange)
-        }
-        .padding(.vertical, Spacing.xs)
-    }
+    private func content(_ book: Book) -> some View {
+        let current = book[side]
+        let shown = current.rows.filter { search.isEmpty || $0.person.localizedStandardContains(search) }
 
-    private func totalTile(_ title: String, amount: Double, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.tula(.caption, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(Currency.format(amount, code: currencyCode))
-                .font(.tula(.title3, weight: .bold))
-                .foregroundStyle(amount < DebtMath.epsilon ? Color.secondary : color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Spacing.lg)
-        .background(Color.tulaCardSurface,
-                    in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
+        return VStack(alignment: .leading, spacing: 0) {
+            FigureTabs(
+                items: [
+                    .init(id: DebtDirection.lent, title: "They Owe You",
+                          value: Currency.format(book.lent.total, code: currencyCode)),
+                    .init(id: DebtDirection.borrowed, title: "You Owe",
+                          value: Currency.format(book.borrowed.total, code: currencyCode)),
+                ],
+                selection: $side
+            )
+            .padding(.top, Spacing.sm)
 
-    private func row(_ person: PersonBalance) -> some View {
-        NavigationLink {
-            PersonLedgerView(personKey: person.key)
-        } label: {
-            HStack(spacing: Spacing.md) {
-                PersonAvatar(name: person.name)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(person.name)
-                        .font(.tula(.body, weight: .medium))
-                        .lineLimit(1)
-                    Text(summary(person))
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            heading(people: current.people)
+                .padding(.top, Spacing.xl)
+                .padding(.bottom, Spacing.md)
+
+            if !shown.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(shown) { entry in
+                        row(entry)
+                        if entry.id != shown.last?.id {
+                            Divider().padding(.leading, 66)
+                        }
+                    }
                 }
-                Spacer(minLength: Spacing.sm)
-                net(person)
+                .background(Color.tulaCardSurface,
+                            in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                .padding(.bottom, Spacing.md)
+            } else if !search.isEmpty {
+                Text("No one called \u{201C}\(search)\u{201D} here")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, Spacing.lg)
+            }
+
+            if book.settledCount > 0 {
+                settledLink(count: book.settledCount)
+            }
+
+            if !unlocked {
+                Text("Recording new lending or borrowing is part of Plus. Repayments still work on every plan.")
+                    .font(.tula(.footnote))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, Spacing.lg)
             }
         }
+        .padding(.bottom, Spacing.xxxl)
+        .adaptiveContentWidth()
     }
 
-    private func summary(_ person: PersonBalance) -> String {
-        if person.isSettled {
-            return "Settled · \(person.lastActivity.formatted(.dateTime.day().month(.abbreviated)))"
+    private func heading(people count: Int) -> some View {
+        let people = count == 1 ? "1 person" : "\(count) people"
+        let text = switch (side, count) {
+        case (.lent, 0): "Nobody owes you"
+        case (.lent, 1): "1 person owes you"
+        case (.lent, _): "\(people) owe you"
+        case (.borrowed, 0): "You owe nobody"
+        case (.borrowed, _): "You owe \(people)"
         }
-        var parts: [String] = []
-        if person.owedToYou >= DebtMath.epsilon {
-            parts.append("Owes you \(Currency.format(person.owedToYou, code: currencyCode))")
-        }
-        if person.youOwe >= DebtMath.epsilon {
-            parts.append("You owe \(Currency.format(person.youOwe, code: currencyCode))")
-        }
-        return parts.joined(separator: " · ")
+        return Text(text)
+            .font(.tula(.title3, weight: .bold))
+            .lineLimit(2)
     }
 
-    @ViewBuilder
-    private func net(_ person: PersonBalance) -> some View {
-        let net = person.owedToYou - person.youOwe
-        if !person.isSettled {
-            Text((net >= 0 ? "+" : "−") + Currency.format(abs(net), code: currencyCode))
-                .font(.tula(.body, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(net >= 0 ? Color.green : Color.orange)
+    /// Floats above the tab bar, in reach of a thumb, and always adds to the side on screen.
+    private var addButton: some View {
+        Button {
+            startNew(side)
+        } label: {
+            // Both labels take up room, so the capsule keeps one size as the side changes.
+            ZStack {
+                addLabel(.lent)
+                addLabel(.borrowed)
+            }
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, Spacing.xxl)
+            .frame(minHeight: 50)
+            .modifier(FloatingCapsule())
         }
+        .buttonStyle(PressableScaleStyle(scale: 0.95))
+        .padding(.bottom, Spacing.md)
+    }
+
+    private func addLabel(_ direction: DebtDirection) -> some View {
+        HStack(spacing: Spacing.sm) {
+            Image(systemName: unlocked ? (direction == .lent ? "arrow.up.right" : "arrow.down.left") : "lock.fill")
+                .font(.tula(.subheadline, weight: .bold))
+            Text(direction == .lent ? "I Lent" : "I Borrowed")
+                .font(.tula(.body, weight: .bold))
+        }
+        .opacity(direction == side ? 1 : 0)
+        .accessibilityHidden(direction != side)
+    }
+
+    private func row(_ entry: Book.Row) -> some View {
+        let name = entry.name
+        let isLent = side == .lent
+        return HStack(spacing: Spacing.sm) {
+            NavigationLink {
+                PersonLedgerView(personKey: entry.key, side: side)
+            } label: {
+                HStack(spacing: Spacing.md) {
+                    PersonAvatar(name: entry.person, size: 40)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(name.shown)
+                                .font(.tula(.subheadline, weight: .semibold))
+                                .layoutPriority(1)
+                            if let realName = name.realName {
+                                Text(realName)
+                                    .font(.tula(.footnote))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(Currency.format(entry.outstanding, code: currencyCode))
+                                .font(.tula(.subheadline, weight: .bold))
+                                .monospacedDigit()
+                                .layoutPriority(1)
+                            Text("since \(entry.since.formatted(.dateTime.day().month(.abbreviated)))")
+                                .font(.tula(.footnote))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+
+            Button {
+                Haptics.tap()
+                if !entry.debt.isGone { repaying = entry.debt }
+            } label: {
+                Text(isLent ? "Got Back" : "I Paid")
+                    .font(.tula(.footnote, weight: .bold))
+                    .foregroundStyle(Color.tulaBrandFallback)
+                    .fixedSize()
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 34)
+                    .background(Color.tulaBrandFallback.opacity(0.13), in: Capsule())
+                    .contentShape(Capsule().inset(by: -6))
+            }
+            .buttonStyle(PressableScaleStyle(scale: 0.95))
+            .accessibilityLabel(isLent ? "Got money back from \(name.shown)" : "I paid \(name.shown)")
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 68)
+    }
+
+    private func settledLink(count: Int) -> some View {
+        NavigationLink {
+            SettledPeopleView()
+        } label: {
+            HStack(spacing: Spacing.sm) {
+                Text("Settled")
+                    .font(.tula(.subheadline, weight: .semibold))
+                Spacer()
+                Text("\(count)")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.tula(.caption, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, Spacing.lg)
+            .frame(minHeight: 50)
+            .background(Color.tulaCardSurface,
+                        in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var emptyState: some View {
@@ -222,25 +369,83 @@ struct PeopleView: View {
                 .foregroundStyle(.secondary)
             Text("Nothing lent or borrowed")
                 .font(.tula(.title3, weight: .semibold))
-            Text("Money you lend still belongs to you, so Tula keeps it out of your spending. Balances stay right, and you'll see who owes what.")
+            Text("Keep track of who owes whom. It never counts as your spending.")
                 .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            if !unlocked {
-                LockedPlanPill(plan: .plus)
-            }
-            Button {
-                startNew(.lent)
-            } label: {
-                Text(unlocked ? "Record money lent" : "See Plus")
+            if unlocked {
+                HStack(spacing: Spacing.sm) {
+                    Button("I Lent") { startNew(.lent) }
+                        .buttonStyle(.borderedProminent)
+                    Button("I Borrowed") { startNew(.borrowed) }
+                        .buttonStyle(.bordered)
+                }
+                .font(.tula(.body, weight: .semibold))
+                .padding(.top, Spacing.sm)
+            } else {
+                Button("See Plus") { showingPaywall = true }
                     .font(.tula(.body, weight: .semibold))
-                    .padding(.horizontal, Spacing.lg)
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, Spacing.sm)
             }
-            .buttonStyle(.borderedProminent)
-            .padding(.top, Spacing.sm)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, Spacing.xxxl)
+    }
+}
+
+/// People with nothing open either way.
+private struct SettledPeopleView: View {
+    @Query(sort: \Debt.createdAt) private var allDebts: [Debt]
+
+    var body: some View {
+        let people = PersonBalance.group(allDebts.filter { !$0.touchesVault }).filter(\.isSettled)
+        List(people) { person in
+            NavigationLink {
+                PersonLedgerView(personKey: person.key)
+            } label: {
+                PersonRow(name: person.name,
+                          detail: "Last entry \(person.lastActivity.formatted(.dateTime.day().month(.abbreviated).year()))")
+            }
+        }
+        .navigationTitle("Settled")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Tinted Liquid Glass where there is any, else a plain capsule with a shadow.
+private struct FloatingCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.tint(Color.tulaBrandFallback).interactive(), in: Capsule())
+        } else {
+            content
+                .background(Color.tulaBrandFallback, in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        }
+    }
+}
+
+/// Face, nickname or name, and a line about them.
+struct PersonRow: View {
+    let name: String
+    let detail: String
+
+    var body: some View {
+        let person = PersonName(name)
+        HStack(spacing: Spacing.md) {
+            PersonAvatar(name: name, size: 38)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(person.shown)
+                    .font(.tula(.body, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                Text([person.realName, detail].compactMap { $0 }.joined(separator: " · "))
+                    .font(.tula(.footnote))
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -252,14 +457,16 @@ struct PersonAvatar: View {
     private static let palette: [Color] = [.blue, .green, .orange, .pink, .purple, .teal, .indigo, .brown]
 
     private var initials: String {
-        let parts = name.split(separator: " ").prefix(2)
+        let parts = PersonName(name).shown.split(separator: " ").prefix(2)
         return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
     }
 
-    private var tint: Color {
+    static func tint(for name: String) -> Color {
         let sum = DebtMath.personKey(name).unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        return Self.palette[sum % Self.palette.count]
+        return palette[sum % palette.count]
     }
+
+    private var tint: Color { Self.tint(for: name) }
 
     var body: some View {
         Text(initials.isEmpty ? "?" : initials)
@@ -271,10 +478,9 @@ struct PersonAvatar: View {
     }
 }
 
-/// "Owed to you ₹2,500 · You owe ₹500" under the account cards. Shows only
-/// while something is outstanding, so it costs nothing until it's used.
-struct PeopleSummaryRow: View {
-    let onTap: () -> Void
+/// The Accounts toolbar's way into lend and borrow, with a dot while anything is outstanding.
+struct LendBorrowButton: View {
+    let action: () -> Void
 
     @Query private var debts: [Debt]
     @PrimaryCurrency private var currencyCode
@@ -283,50 +489,27 @@ struct PeopleSummaryRow: View {
         let visible = debts.filter { !$0.touchesVault }
         let owedToYou = visible.filter { $0.direction == .lent }.reduce(0) { $0 + $1.outstanding }
         let youOwe = visible.filter { $0.direction == .borrowed }.reduce(0) { $0 + $1.outstanding }
-        if owedToYou >= DebtMath.epsilon || youOwe >= DebtMath.epsilon {
-            Button {
-                Haptics.tap()
-                onTap()
-            } label: {
-                HStack(spacing: Spacing.md) {
-                    Image(systemName: "person.2.fill")
-                        .font(.tula(.subheadline, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(Color.secondary.opacity(0.12), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Lend & Borrow")
-                            .font(.tula(.subheadline, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        HStack(spacing: Spacing.xs) {
-                            if owedToYou >= DebtMath.epsilon {
-                                Text("Owed to you \(Currency.format(owedToYou, code: currencyCode))")
-                                    .foregroundStyle(.green)
-                            }
-                            if owedToYou >= DebtMath.epsilon && youOwe >= DebtMath.epsilon {
-                                Text("·").foregroundStyle(.secondary)
-                            }
-                            if youOwe >= DebtMath.epsilon {
-                                Text("You owe \(Currency.format(youOwe, code: currencyCode))")
-                                    .foregroundStyle(.orange)
-                            }
-                        }
-                        .font(.tula(.caption, weight: .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+        let summary = [
+            owedToYou >= DebtMath.epsilon ? "Owed to you \(Currency.format(owedToYou, code: currencyCode))" : nil,
+            youOwe >= DebtMath.epsilon ? "You owe \(Currency.format(youOwe, code: currencyCode))" : nil,
+        ].compactMap { $0 }
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Image(systemName: "person.2")
+                .font(.tula(.body, weight: .medium))
+                .overlay(alignment: .topTrailing) {
+                    if !summary.isEmpty {
+                        Circle()
+                            .fill(Color.tulaBrandFallback)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 3, y: -3)
                     }
-                    Spacer(minLength: Spacing.sm)
-                    Image(systemName: "chevron.right")
-                        .font(.tula(.caption, weight: .semibold))
-                        .foregroundStyle(.tertiary)
                 }
-                .padding(Spacing.md)
-                .background(Color.tulaCardSurface,
-                            in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
         }
+        .tint(.primary)
+        .accessibilityLabel("Lend and borrow")
+        .accessibilityValue(summary.joined(separator: ", "))
     }
 }

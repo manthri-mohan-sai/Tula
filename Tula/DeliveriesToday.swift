@@ -2,10 +2,9 @@
 //  DeliveriesToday.swift
 //  Tula
 //
-//  Today's deliveries at a glance: one ring per delivery (tap for came or
-//  didn't, hold for a count), and the single glyph that stands for all of
-//  them in Home's header. Home and the Deliveries screen share the rings,
-//  so a tick means the same thing in both places.
+//  Today's deliveries at a glance: the glyph that stands for all of them in
+//  Home's header, and the popover behind it. The popover shows the same
+//  timeline as the Deliveries screen, so a tap means the same in both.
 //
 
 import SwiftUI
@@ -17,26 +16,20 @@ nonisolated enum DeliveryDayState: Equatable, Sendable {
     /// Not a scheduled day and nothing logged.
     case notToday
     case skipped
+    /// Due, but nobody has said whether it came. Only where each day is logged; elsewhere it counts as came.
+    case unanswered
     case came(Int)
 
     var cameCount: Int {
         if case .came(let count) = self { return count }
         return 0
     }
-
-    var note: String {
-        switch self {
-        case .notToday: "not today"
-        case .skipped: "skipped"
-        case .came(let count): count == 1 ? "came" : "came ×\(count)"
-        }
-    }
 }
 
 extension DeliveryDayState {
     var color: Color {
         switch self {
-        case .notToday: Color(.systemGray3)
+        case .notToday, .unanswered: Color(.systemGray3)
         case .skipped: .red
         case .came: .green
         }
@@ -47,6 +40,7 @@ extension Supplier {
     func state(on day: Date) -> DeliveryDayState {
         let count = quantity(on: day)
         if count > 0 { return .came(count) }
+        if isLogged(day), !isMarked(day), isScheduled(day) { return .unanswered }
         return usualQuantity(on: day) > 0 ? .skipped : .notToday
     }
 
@@ -80,148 +74,6 @@ extension Supplier {
         let what = item.split(whereSeparator: { ",·(".contains($0) }).first
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
         return what.isEmpty ? name : what
-    }
-}
-
-// MARK: - One ring
-
-struct DeliveryRing: View {
-    @Environment(\.modelContext) private var context
-    let supplier: Supplier
-    let category: Category?
-    var day: Date = .now
-    @State private var taps = 0
-    /// Squeezed for a moment on each tap, then let go on a bouncy spring.
-    @State private var squeezed = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var tint: Color { supplier.tint(category: category) }
-
-    var body: some View {
-        let state = supplier.state(on: day)
-        let came = state.cameCount > 0
-        Button {
-            set(came ? 0 : 1)
-        } label: {
-            VStack(spacing: 5) {
-                // Filled in its colour once it came; a quiet outline until then.
-                Image(systemName: supplier.symbol(category: category))
-                    .symbolVariant(.fill)
-                    .symbolEffect(.bounce, value: taps)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(came ? Color.white : (state == .notToday ? Color.secondary : tint))
-                    .frame(width: 48, height: 48)
-                    .background(Circle().fill(came ? tint : tint.opacity(state == .notToday ? 0.08 : 0.22)))
-                    .overlay(Circle().strokeBorder(tint.opacity(came || state == .notToday ? 0 : 0.7), lineWidth: 1.5))
-                    .overlay(alignment: .bottomTrailing) { badge(state).offset(x: 4, y: 3) }
-                    .scaleEffect(squeezed ? 0.88 : 1)
-                    .padding(.bottom, 2)
-                Text(supplier.shortTitle)
-                    .font(.tula(.footnote, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(state.note)
-                    .font(.tula(.caption2))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableScaleStyle(scale: 0.94))
-        .contextMenu {
-            Button("Came once") { set(1) }
-            Button("Came twice") { set(2) }
-            Button("Came 3 times") { set(3) }
-            Button("Came 4 times") { set(4) }
-            Divider()
-            Button("Didn't come", role: .destructive) { set(0) }
-        }
-        .animation(AppAnimation.adaptive(AppAnimation.snappy), value: state)
-        .accessibilityLabel("\(supplier.shortTitle), \(state.note)")
-        .accessibilityHint("Double-tap to change. Hold for a count.")
-    }
-
-    private func bounce() {
-        guard !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 0.06)) { squeezed = true }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(70))
-            withAnimation(.spring(duration: 0.28, bounce: 0.35)) { squeezed = false }
-        }
-    }
-
-    /// A tick once it came (or the count, past one); nothing otherwise.
-    @ViewBuilder
-    private func badge(_ state: DeliveryDayState) -> some View {
-        if case .came(let count) = state {
-            Group {
-                if count > 1 {
-                    Text("×\(count)").font(.tula(.caption2, weight: .bold))
-                } else {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy))
-                }
-            }
-            .foregroundStyle(tint)
-            .padding(.horizontal, 4)
-            .frame(minWidth: 18, minHeight: 18)
-            .background(Capsule().fill(.white))
-            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-            .transition(.scale.combined(with: .opacity))
-            .accessibilityHidden(true)
-        }
-    }
-
-    private func set(_ count: Int) {
-        Haptics.impact()
-        taps += 1
-        bounce()
-        supplier.setQuantity(count, on: day)
-        context.safeSave()
-    }
-}
-
-// MARK: - The row of rings
-
-/// Rings for the deliveries ticked day by day. Up to four share the width;
-/// more scroll sideways.
-struct DeliveryRingsRow: View {
-    let suppliers: [Supplier]
-    /// False while Home's card is closed: the rings wait small and clear,
-    /// and pop in one after another as it opens.
-    var revealed = true
-    @Query private var categories: [Category]
-
-    /// Rings sit in this many columns, so two rings don't stretch across the row.
-    private static let columns = 4
-
-    var body: some View {
-        if suppliers.count <= Self.columns {
-            HStack(alignment: .top, spacing: Spacing.xs) {
-                rings
-                ForEach(0..<(Self.columns - suppliers.count), id: \.self) { _ in
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                }
-            }
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: Spacing.xs) { rings }
-            }
-        }
-    }
-
-    private var rings: some View {
-        ForEach(Array(suppliers.enumerated()), id: \.element.id) { index, supplier in
-            DeliveryRing(supplier: supplier, category: categories.first { $0.id == supplier.categoryID })
-                .frame(minWidth: 64)
-                .scaleEffect(revealed ? 1 : 0.4)
-                .opacity(revealed ? 1 : 0)
-                .animation(revealed
-                           ? AppAnimation.adaptive(.spring(duration: 0.28, bounce: 0.2)).delay(0.02 + Double(index) * 0.03)
-                           : AppAnimation.adaptive(.easeOut(duration: 0.1)),
-                           value: revealed)
-        }
     }
 }
 
@@ -295,47 +147,34 @@ struct DeliveriesToolbarButton: View {
 
 // MARK: - Home's card
 
-/// What the card from Home's glyph holds: today's rings, what's on the tab,
-/// and the way into the full screen. The surface comes from whoever shows it.
+/// What the card from Home's glyph holds: today's timeline with the month's
+/// total and Settle up, and the way into the full screen. The surface comes
+/// from whoever shows it.
 struct DeliveriesTodayContent: View {
     let suppliers: [Supplier]
-    /// The rings pop in when this turns true.
+    /// The timeline fades up when this turns true.
     let revealed: Bool
     let onManage: () -> Void
-    @PrimaryCurrency private var currencyCode
+    @Environment(\.modelContext) private var context
 
     var body: some View {
-        let daily = suppliers.filter(\.isTickedDaily)
-        let owed = suppliers.reduce(0) { $0 + $1.tally().due }
         VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
-                        .textCase(.uppercase)
-                        .font(.tula(.caption, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(.secondary)
-                    if !daily.isEmpty {
-                        Text("Tap to tick, hold for a count")
-                            .font(.tula(.caption2))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                Spacer()
-                Text("\(Currency.format(owed, code: currencyCode)) on the tab")
-                    .font(.tula(.footnote, weight: .bold))
-                    .foregroundStyle(Color.tulaBrandFallback)
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: owed))
-                    .animation(AppAnimation.adaptive(AppAnimation.snappy), value: owed)
-            }
-            if daily.isEmpty {
-                Text("Nothing to tick today.")
-                    .font(.tula(.subheadline))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
+                    .textCase(.uppercase)
+                    .font(.tula(.caption, weight: .bold))
+                    .tracking(0.8)
                     .foregroundStyle(.secondary)
-            } else {
-                DeliveryRingsRow(suppliers: daily, revealed: revealed)
+                Text("Tap when it comes, hold for a count")
+                    .font(.tula(.caption2))
+                    .foregroundStyle(.tertiary)
             }
+            DeliveriesTimelineCard(suppliers: suppliers, compact: true)
+                .onAppear { DeliveryBook.refresh(in: context) }
+                .opacity(revealed ? 1 : 0)
+                .offset(y: revealed ? 0 : 6)
+                .animation(AppAnimation.adaptive(AppAnimation.snappy), value: revealed)
+            ForEach(suppliers.filter(\.hasEarlierDue)) { EarlierDueCard(supplier: $0) }
             VStack(spacing: 0) {
                 Divider()
                 Button(action: onManage) {
@@ -362,8 +201,8 @@ struct DeliveriesTodayContent: View {
 }
 
 /// What the system popover for Home's deliveries button shows. The system
-/// owns the surface and how it opens and closes; this only lets the rings
-/// pop in.
+/// owns the surface and how it opens and closes; this only lets the
+/// timeline fade up.
 struct DeliveriesTodayPopover: View {
     let suppliers: [Supplier]
     let onManage: () -> Void

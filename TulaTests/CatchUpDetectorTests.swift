@@ -16,7 +16,7 @@ struct CatchUpDetectorTests {
         notBefore: Date? = nil
     ) -> CatchUpState {
         CatchUpDetector.state(
-            expenses: expenses,
+            entries: expenses.map { CatchUpDetector.Entry($0) },
             noSpendDays: noSpendDays,
             recurringRules: rules,
             overdueDates: overdue,

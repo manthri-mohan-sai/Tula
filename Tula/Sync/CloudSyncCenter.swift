@@ -44,7 +44,9 @@ nonisolated enum SyncPause: Equatable, Sendable {
 @Observable
 final class CloudSyncCenter {
     static let shared = CloudSyncCenter()
-    static let author = "sync"
+    /// Writes under this author aren't pushed (see ingestHistory). Nonisolated so background
+    /// contexts (duplicate clean-up) can use it.
+    nonisolated static let author = "sync"
 
     private(set) var isEnabled: Bool
     private(set) var isSyncing = false

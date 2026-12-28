@@ -87,6 +87,8 @@ struct ReimbursementSheet: View {
     /// Opens straight on Received (from the waiting list).
     var startReceived = false
     var bill: Bill?
+    /// True when pushed onto the host's stack (Add expense, the waiting list) instead of a sheet on its sheet.
+    var pushed = false
     let onDone: (ReimburseDraft) -> Void
 
     @State private var draft: ReimburseDraft
@@ -100,7 +102,8 @@ struct ReimbursementSheet: View {
     private let hadReceived: Bool
 
     init(draft: ReimburseDraft, amount: Double, paidFrom: UUID?, startReceived: Bool = false, bill: Bill? = nil,
-         onDone: @escaping (ReimburseDraft) -> Void) {
+         pushed: Bool = false, onDone: @escaping (ReimburseDraft) -> Void) {
+        self.pushed = pushed
         self.amount = amount
         self.paidFrom = paidFrom
         self.startReceived = startReceived
@@ -144,7 +147,7 @@ struct ReimbursementSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetOrPushed(pushed: pushed) {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
                     if let bill { billCard(bill) }
@@ -158,10 +161,10 @@ struct ReimbursementSheet: View {
                     VStack(spacing: Spacing.sm) {
                         TulaFormHint(text: canSave
                                      ? (receivedMode
-                                        ? "What came back isn't counted as spending, and it's added to that account."
-                                        : "Counts as spending until it is received. Tula reminds you in 2 weeks.")
+                                        ? "Not counted as spending. Added to that account."
+                                        : "Counts as spending until it arrives. Reminder in 2 weeks.")
                                      : "Enter an amount to save.")
-                        TulaFormHint(text: "A friend paying you back? Use Lend & borrow.", icon: "person.2")
+                        TulaFormHint(text: "Friend paying you back? Use Lend & borrow.", icon: "person.2")
                     }
                     if wasSet {
                         Button("Remove money back", role: .destructive) { confirmRemove = true }
@@ -227,7 +230,7 @@ struct ReimbursementSheet: View {
                     .accessibilityHidden(true)
                 FormattedAmountField(value: receivedMode ? $received : $expected, currencyCode: currencyCode,
                                      placeholder: "0",
-                                     font: .tulaSystem(size: 46, weight: .bold, design: .rounded),
+                                     font: .tulaHeroAmount,
                                      alignment: .center,
                                      accessibilityLabel: receivedMode ? "Amount received" : "Amount expected back")
                     .frame(minWidth: 60)
@@ -350,7 +353,7 @@ struct ReimbursementRows: View {
                                     .font(.tula(.subheadline, weight: .semibold))
                                     .foregroundStyle(.primary)
                                 Text(subtitle)
-                                    .font(.tula(.caption))
+                                    .font(.tula(.footnote))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -392,7 +395,7 @@ struct ReimbursementRows: View {
                                 .font(.tula(.subheadline, weight: .medium))
                                 .foregroundStyle(.primary)
                             Text("Work claim or refund")
-                                .font(.tula(.caption))
+                                .font(.tula(.footnote))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -409,9 +412,9 @@ struct ReimbursementRows: View {
                 .buttonStyle(.plain)
             }
         }
-        .sheet(isPresented: $editing) {
-            ReimbursementSheet(draft: draft, amount: amount, paidFrom: paidFrom) { draft = $0 }
-                .presentationDetents([.large])
+        // Pushed inside Add expense's sheet rather than stacked on it.
+        .navigationDestination(isPresented: $editing) {
+            ReimbursementSheet(draft: draft, amount: amount, paidFrom: paidFrom, pushed: true) { draft = $0 }
         }
     }
 
@@ -588,15 +591,16 @@ struct AwaitingReimbursementsView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
-        .sheet(isPresented: $showingMoneyBack) { MoneyBackSheet() }
-        .sheet(item: $receiving) { expense in
+        // Pushed inside this list's sheet rather than stacked on it.
+        .navigationDestination(isPresented: $showingMoneyBack) { MoneyBackSheet(pushed: true) }
+        .navigationDestination(item: $receiving) { expense in
             ReimbursementSheet(draft: ReimburseDraft(expense), amount: expense.amount,
                                paidFrom: expense.account?.id, startReceived: true,
-                               bill: ReimbursementSheet.Bill(title: title(expense), detail: detail(expense))) { draft in
+                               bill: ReimbursementSheet.Bill(title: title(expense), detail: detail(expense)),
+                               pushed: true) { draft in
                 draft.apply(to: expense)
                 context.safeSave()
             }
-            .presentationDetents([.large])
         }
         .confirmationDialog("Remove money back?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { expense in
@@ -886,6 +890,8 @@ nonisolated enum ReimbursementSplit {
 /// "Money came back" for several bills at once: a yearly car allowance for
 /// all fuel and service bills, or one office payment for a trip's claims.
 struct MoneyBackSheet: View {
+    /// True when pushed onto the waiting list's stack instead of a sheet on its sheet.
+    var pushed = false
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @PrimaryCurrency private var currencyCode
@@ -939,7 +945,7 @@ struct MoneyBackSheet: View {
     var body: some View {
         let bills = bills
         let total = bills.reduce(0) { $0 + remaining($1) }
-        NavigationStack {
+        SheetOrPushed(pushed: pushed) {
             Form {
                 Section {
                     TextField("From, e.g. Agridence", text: $payer)

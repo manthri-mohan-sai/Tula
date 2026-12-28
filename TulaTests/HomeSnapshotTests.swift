@@ -89,3 +89,26 @@ struct HomeSnapshotTests {
         #expect(snapshot.frequentMerchants == ["Swiggy", "Uber"])
     }
 }
+
+@Suite("Accounts snapshot")
+struct AccountsSnapshotTests {
+    @Test("the rows under a card are this month's only")
+    func rowsAreThisMonths() throws {
+        let cal = Calendar(identifier: .gregorian)
+        let today = try #require(cal.date(from: DateComponents(year: 2026, month: 12, day: 12)))
+        let month = try #require(cal.dateInterval(of: .month, for: today))
+        let previous = try #require(cal.dateInterval(of: .month, for: month.start.addingTimeInterval(-1)))
+        let used = UUID(), quiet = UUID()
+        func record(_ account: UUID, on date: Date) -> ExpenseRecord {
+            ExpenseRecord(id: UUID(), amount: 10, date: date, categoryID: nil, accountID: account,
+                          merchant: nil, isPrivate: false, inVault: false)
+        }
+        let recent = record(used, on: today)
+        let older = [record(used, on: previous.start), record(quiet, on: previous.start)]
+        let snapshot = AccountsSnapshot.make(records: [recent] + older, inputs: .init(
+            month: month, previousMonthToDate: previous, previousMonth: previous, revealed: false))
+        #expect(snapshot.recentIDs == [used: [recent.id]])
+        // Quiet this month, but not never used.
+        #expect(snapshot.lastExpenseDate[quiet] == previous.start)
+    }
+}

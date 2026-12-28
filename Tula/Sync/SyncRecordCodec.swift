@@ -87,6 +87,8 @@ enum SyncRecordCodec {
             m.openingBalance = d.openingBalance
             m.last4Digits = d.last4Digits
             m.isVault = d.isVault ?? false
+            // Absent from an app that doesn't know it yet: keep what this phone has.
+            if let isPayLater = d.isPayLater { m.isPayLater = isPayLater }
         case "category":
             let d = try decoder.decode(CategoryDTO.self, from: json)
             let m = try one(Category.self, d.id, context)

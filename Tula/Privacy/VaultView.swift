@@ -36,8 +36,8 @@ struct VaultView: View {
     private var canEdit: Bool { PrivacyActions.canEditVault }
 
     private var monthTotal: Double {
-        let start = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
-        return vaultExpenses.lazy.filter { $0.date >= start }.reduce(0) { $0 + $1.amount }
+        let calendar = Calendar.current
+        return vaultExpenses.lazy.filter { calendar.isDate($0.date, equalTo: .now, toGranularity: .month) }.reduce(0) { $0 + $1.amount }
     }
 
     var body: some View {
@@ -138,9 +138,11 @@ struct VaultView: View {
                     HStack {
                         Label(account.name, systemImage: account.iconKey)
                         Spacer()
-                        Text(Currency.format(account.displayAmount, code: currencyCode))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                        if let standing = account.standing {
+                            Text(standing.sentence(code: currencyCode))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
                     }
                 }
                 .contextMenu {
