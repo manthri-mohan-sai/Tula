@@ -201,6 +201,20 @@ struct DeliveryServiceLedgerTests {
         #expect(!dates.contains(sunday))
     }
 
+    @Test("a check-in carries what its Lock Screen buttons need")
+    func checkInNotification() throws {
+        let s = Supplier(name: "Dairy", item: "Milk · 1 L", price: 32)
+        s.startDate = try day(1)
+        s.timing = SupplierTiming.fixed.rawValue
+        s.fixedTime = 8 * 60
+        let planned = try #require(DeliveryCheckIns.notifications(for: s, from: try day(20, hour: 7)).first)
+        let content = NotificationPlanner.request(for: planned).content
+        #expect(content.sound != nil)
+        #expect(content.categoryIdentifier == DeliveryCheckIns.deliveryCategoryID)
+        #expect(content.userInfo["supplierID"] as? String == s.id.uuidString)
+        #expect(NotificationPlan.owns(planned.id))
+    }
+
     // MARK: - Sync and backup
 
     @Test("the new fields round-trip through the shared record")

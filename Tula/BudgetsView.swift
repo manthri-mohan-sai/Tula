@@ -247,6 +247,17 @@ struct BudgetsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
+                if overallBudget == nil && allCategoryBudgets.isEmpty {
+                    FeatureHero(
+                        icon: "chart.pie.fill", tint: Color.tulaBrandFallback,
+                        title: "Budgets",
+                        line: "Set a limit and see what's safe to spend each day.",
+                        helpURL: TulaLegal.budgetsHelpURL,
+                        actionTitle: "Set a monthly budget",
+                        hint: "Add limits for groceries, transport or any category from +.",
+                        action: { showingOverallEdit = true }
+                    )
+                } else {
                 // Overall summary — always visible as the hero card
                 OverallBudgetCard(
                     categoryBudgets:   allCategoryBudgets,
@@ -267,16 +278,18 @@ struct BudgetsView: View {
                 if allCategoryBudgets.isEmpty {
                     categoryEmptyPrompt
                 } else {
+                    attentionRow
                     attentionBanner
 
                     let troubled = attentionBudgets
                     if !troubled.isEmpty {
-                        budgetSection("Needs attention · \(BudgetAttention.label(attentionThreshold))+ used", tint: .red, budgets: troubled)
+                        budgetSection("Needs attention", tint: .red, budgets: troubled)
                     }
                     let onTrack = onTrackBudgets
                     if !onTrack.isEmpty {
                         budgetSection("On track", tint: .secondary, budgets: onTrack)
                     }
+                }
                 }
             }
             .padding(.horizontal, 16)
@@ -300,7 +313,6 @@ struct BudgetsView: View {
         .navigationTitle("Budgets")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { attentionMenu }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.tap()
@@ -329,21 +341,40 @@ struct BudgetsView: View {
         }
     }
 
-    /// When a budget moves to "Needs attention" (and the warning alert fires).
-    private var attentionMenu: some View {
-        Menu {
-            Picker("Needs attention at", selection: $attentionThreshold) {
-                ForEach(BudgetAttention.choices, id: \.self) { value in
-                    Text("\(BudgetAttention.label(value)) used").tag(value)
+    /// "Category budgets" with the threshold as a pill: when a budget moves to "Needs attention"
+    /// and the warning alert fires.
+    private var attentionRow: some View {
+        HStack {
+            Text("Category budgets")
+                .font(.tula(.subheadline, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: Spacing.sm)
+            Menu {
+                Picker(selection: $attentionThreshold) {
+                    ForEach(BudgetAttention.choices, id: \.self) { value in
+                        Text("\(BudgetAttention.label(value)) used").tag(value)
+                    }
+                } label: {
+                    Text("A budget needs attention, and Tula warns you, once this much is spent.")
                 }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Warn at \(BudgetAttention.label(attentionThreshold))")
+                        .monospacedDigit()
+                    Image(systemName: "chevron.down")
+                        .font(.tula(.caption2, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+                .modifier(TulaLinkLook())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.tula(.body, weight: .semibold))
+            .buttonStyle(.plain)
+            .accessibilityLabel("Warn at \(BudgetAttention.label(attentionThreshold)) used")
         }
-        .tint(.primary)
-        .accessibilityLabel("Needs attention at \(BudgetAttention.label(attentionThreshold)) used")
+        .padding(.horizontal, 4)
         .onChange(of: attentionThreshold) { Haptics.selection() }
     }
 
@@ -695,6 +726,7 @@ struct OverallBudgetCard: View {
                     if isOverBudget {
                         Text(Currency.format(totalMonthlySpent - displayTotal, code: currencyCode))
                             .font(.tula(.title3, weight: .semibold))
+                            .monospacedDigit()
                             .foregroundStyle(.red)
                         Text("Over budget")
                             .font(.tula(.caption))
@@ -703,6 +735,7 @@ struct OverallBudgetCard: View {
                         let remaining = displayTotal - totalMonthlySpent
                         Text(Currency.format(remaining, code: currencyCode))
                             .font(.tula(.title3, weight: .semibold))
+                            .monospacedDigit()
                             .foregroundStyle(progress >= attentionThreshold ? Color.orange : Color.primary)
                         Text("Remaining")
                             .font(.tula(.caption))
@@ -1018,9 +1051,21 @@ struct BudgetCard: View {
     // MARK: - Ring
 
     private var budgetRing: some View {
-        ActivityRingView(progress: progressValue, ringColor: ringColor, lineWidth: 12)
-            .frame(width: 56, height: 56)
-            .accessibilityHidden(true) // Card uses .combine; ring info is in card label
+        let size: CGFloat = 56
+        let line: CGFloat = 12
+        return ZStack {
+            ActivityRingView(progress: progressValue, ringColor: ringColor, lineWidth: line)
+            // Where "Needs attention" starts. Light over the fill so it stays visible once spending passes it.
+            if attentionThreshold > 0, attentionThreshold < 1 {
+                Capsule()
+                    .fill(progressValue >= attentionThreshold ? Color.white.opacity(0.7) : Color.secondary.opacity(0.6))
+                    .frame(width: 2, height: line)
+                    .offset(y: -(size - line) / 2)
+                    .rotationEffect(.degrees(360 * attentionThreshold))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true) // Card uses .combine; ring info is in card label
     }
 
     // MARK: - Footer

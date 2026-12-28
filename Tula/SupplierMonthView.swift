@@ -35,7 +35,7 @@ struct SupplierMonthSection: View {
                     Haptics.selection()
                     supplier.setQuantity(supplier.quantity(on: day) > 0 ? 0 : 1, on: day)
                     context.safeSave()
-                    Task { await DeliveryCheckIns.rescheduleAll(context: context) }
+                    NotificationPlanner.requestPlan()
                 }
             }
             payCard(attendance)

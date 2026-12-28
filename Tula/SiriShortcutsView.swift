@@ -50,6 +50,21 @@ struct SiriShortcutsView: View {
             }
 
             Section {
+                Label("Log Bank Transaction", systemImage: "building.columns.fill")
+                    .font(.tula(.body, weight: .medium))
+                Link("Learn how to set it up…", destination: TulaLegal.bankAlertsHelpURL)
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.tulaBrandFallback)
+                    .opensLegalPagesInApp()
+            } header: {
+                Text("Bank alerts")
+                    .font(.tula(.subheadline, weight: .medium))
+            } footer: {
+                Text("A Shortcuts automation on your bank's messages logs each spend, read on this iPhone.")
+                    .font(.tula(.footnote))
+            }
+
+            Section {
                 ShortcutsLink()
                     .shortcutsLinkStyle(.automaticOutline)
                     .frame(maxWidth: .infinity)

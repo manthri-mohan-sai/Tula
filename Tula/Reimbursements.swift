@@ -155,8 +155,7 @@ struct ReimbursementSheet: View {
                     TulaSegmented(options: [false, true], selection: receivedMode,
                                   label: { $0 ? "Received" : "Waiting" },
                                   onSelect: setReceived,
-                                  icon: { $0 ? "checkmark" : "clock" },
-                                  tint: { $0 ? .green : .orange })
+                                  icon: { $0 ? "checkmark" : "clock" })
                     detailsCard
                     VStack(spacing: Spacing.sm) {
                         TulaFormHint(text: canSave
@@ -338,14 +337,16 @@ struct ReimbursementRows: View {
     @Binding var draft: ReimburseDraft
     let amount: Double
     let paidFrom: UUID?
+    /// Opens the money-back editor. The host pushes it from its own single navigationDestination: a destination
+    /// declared inside this conditional row disappears whenever the row re-renders away, which hangs the stack.
+    let onEdit: () -> Void
     @PrimaryCurrency private var currencyCode
-    @State private var editing = false
 
     var body: some View {
         Group {
             if draft.isSet {
                 VStack(spacing: 0) {
-                    Button { editing = true } label: {
+                    Button(action: onEdit) {
                         HStack(spacing: Spacing.md) {
                             ReimbursementIcon(received: draft.isReceived)
                             VStack(alignment: .leading, spacing: 2) {
@@ -384,7 +385,7 @@ struct ReimbursementRows: View {
                     }
                 }
             } else {
-                Button { editing = true } label: {
+                Button(action: onEdit) {
                     HStack(spacing: Spacing.md) {
                         Image(systemName: "arrow.uturn.backward.circle")
                             .font(.system(size: 18, weight: .medium))
@@ -411,10 +412,6 @@ struct ReimbursementRows: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
-        // Pushed inside Add expense's sheet rather than stacked on it.
-        .navigationDestination(isPresented: $editing) {
-            ReimbursementSheet(draft: draft, amount: amount, paidFrom: paidFrom, pushed: true) { draft = $0 }
         }
     }
 
@@ -589,6 +586,9 @@ struct AwaitingReimbursementsView: View {
         .navigationTitle("Money back")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if !waiting.isEmpty {
+                ToolbarItem(placement: .topBarLeading) { FeatureHelpButton(url: TulaLegal.moneyBackHelpURL) }
+            }
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
         // Pushed inside this list's sheet rather than stacked on it.
@@ -682,22 +682,13 @@ struct AwaitingReimbursementsView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: Spacing.md) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(.green)
-                .frame(width: 64, height: 64)
-                .background(Circle().fill(Color.green.opacity(0.16)))
-                .accessibilityHidden(true)
-            Text("Nothing waiting")
-                .font(.tula(.headline))
-            Text("Bills you're getting money back for show up here.")
-                .font(.tula(.subheadline))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Spacing.xxxl)
+        FeatureHero(
+            icon: "arrow.uturn.backward", tint: Color.tulaBrandFallback,
+            title: "Money back",
+            line: "Work claims and refunds, counted as spending until the money comes back.",
+            helpURL: TulaLegal.moneyBackHelpURL,
+            hint: "Add it when you log or edit an expense."
+        )
     }
 
     private func row(_ expense: Expense) -> some View {
@@ -969,10 +960,8 @@ struct MoneyBackSheet: View {
                 }
 
                 Section {
-                    Picker("Bills", selection: $scope) {
-                        ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    TulaSegmented(options: Scope.allCases, selection: scope,
+                                  label: { $0.rawValue }, onSelect: { scope = $0 })
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                     if scope == .byCategory {

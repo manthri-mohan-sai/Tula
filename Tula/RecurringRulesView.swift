@@ -42,6 +42,8 @@ struct RecurringRulesView: View {
 
     let showOnlyOverdue: Bool
 
+    @State private var showingAddBill = false
+
     init(showOnlyOverdue: Bool = false) {
         self.showOnlyOverdue = showOnlyOverdue
     }
@@ -53,10 +55,17 @@ struct RecurringRulesView: View {
         allRules.filter { $0.hasEnded() }.sorted { ($0.endDate ?? .distantPast) > ($1.endDate ?? .distantPast) }
     }
 
+    /// "₹12,480 a month · 3 due this week".
     private var monthlySubtitle: String {
         let total = monthlyTotal(for: activeRules)
-        guard total > 0 else { return "" }
-        return "~\(Currency.format(total.rounded(), code: currencyCode))/month"
+        let weekEnd = Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
+        let dueSoon = activeRules.filter { rule in
+            !rule.isPaused && (RecurringEngine.pendingDate(for: rule).map { $0 <= weekEnd } ?? false)
+        }.count
+        var parts: [String] = []
+        if total > 0 { parts.append("\(Currency.format(total.rounded(), code: currencyCode)) a month") }
+        if dueSoon > 0 { parts.append("\(dueSoon) due this week") }
+        return parts.joined(separator: " · ")
     }
 
     private var overdueRules: [RecurringRule] {
@@ -70,12 +79,12 @@ struct RecurringRulesView: View {
             Group {
                 if showOnlyOverdue {
                     if overdueRules.isEmpty {
-                        ScrollView { emptyState.padding(.horizontal, Spacing.md).padding(.vertical, Spacing.sm) }
+                        ContentUnavailableView("Nothing overdue", systemImage: "checkmark.circle")
                     } else {
                         ruleList(sections: [("Overdue", overdueRules)])
                     }
                 } else if allRules.isEmpty {
-                    ScrollView { emptyState.padding(.horizontal, Spacing.md).padding(.vertical, Spacing.sm) }
+                    ScrollView { emptyState }
                 } else {
                     let groups = MonthGroups(activeRules)
                     ruleList(sections:
@@ -95,13 +104,23 @@ struct RecurringRulesView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
                 }
+                if !showOnlyOverdue && !allRules.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        FeatureHelpButton(url: TulaLegal.recurringHelpURL)
+                    }
+                }
                 if !showOnlyOverdue {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button {
                                 showingAdd = true
                             } label: {
-                                Label("Recurring Payment", systemImage: "repeat")
+                                Label("Payment", systemImage: "repeat")
+                            }
+                            Button {
+                                showingAddBill = true
+                            } label: {
+                                Label("Bill", systemImage: "doc.text")
                             }
                             Button {
                                 showingAddEMI = true
@@ -117,6 +136,9 @@ struct RecurringRulesView: View {
             }
             .sheet(isPresented: $showingAdd) {
                 RecurringRuleFormView(onLogged: { logged = $0 }, onLeftDue: { leftDue = $0 })
+            }
+            .sheet(isPresented: $showingAddBill) {
+                RecurringRuleFormView(startAsBill: true, onLogged: { logged = $0 }, onLeftDue: { leftDue = $0 })
             }
             .sheet(isPresented: $showingAddEMI) {
                 EMISetupSheet(
@@ -178,6 +200,11 @@ struct RecurringRulesView: View {
     /// scrolling — no gesture conflicts, standard iOS discoverability.
     private func ruleList(sections: [(title: String, rules: [RecurringRule])]) -> some View {
         List {
+            if !showOnlyOverdue, #unavailable(iOS 26.0), !monthlySubtitle.isEmpty {
+                LegacyNavigationSubtitle(text: monthlySubtitle)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: Spacing.lg, bottom: 0, trailing: Spacing.lg))
+            }
             ForEach(sections, id: \.title) { section in
                 Section {
                     ForEach(section.rules) { rule in
@@ -224,24 +251,24 @@ struct RecurringRulesView: View {
                         .contextMenu {
                             if rule.hasEnded() {
                                 Button { editingRule = rule } label: {
-                                    Label("Extend End Date", systemImage: "calendar.badge.plus")
+                                    Label("Extend end date", systemImage: "calendar.badge.plus")
                                 }
                             } else if !rule.isPaused {
                                 Button { markPaid(rule) } label: {
-                                    Label("Mark Paid", systemImage: "checkmark.circle.fill")
+                                    Label("Mark paid", systemImage: "checkmark.circle.fill")
                                 }
                                 Button { skipNextOccurrence(rule) } label: {
-                                    Label("Skip Next", systemImage: "forward.fill")
+                                    Label("Skip next", systemImage: "forward.fill")
                                 }
                                 Button { snoozeRule(rule, days: 7) } label: {
-                                    Label("Snooze 1 Week", systemImage: "moon.zzz.fill")
+                                    Label("Snooze a week", systemImage: "moon.zzz.fill")
                                 }
                                 Button { snoozeRule(rule, days: 30) } label: {
-                                    Label("Snooze 1 Month", systemImage: "calendar.badge.clock")
+                                    Label("Snooze a month", systemImage: "calendar.badge.clock")
                                 }
                             } else {
                                 Button { resumeRule(rule) } label: {
-                                    Label("Resume Now", systemImage: "play.fill")
+                                    Label("Resume", systemImage: "play.fill")
                                 }
                             }
                             Divider()
@@ -252,7 +279,7 @@ struct RecurringRulesView: View {
                                 ruleToDelete = rule
                                 showingDeleteConfirm = true
                             } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label("Delete payment", systemImage: "trash")
                             }
                         }
                     }
@@ -358,11 +385,6 @@ struct RecurringRulesView: View {
             RecurringEngine.skipOccurrence(rule: rule, dueDate: due)
             context.safeSave()
         }
-        if rule.isBill {
-            BillReminderEngine.cancelBillNotifications(for: rule.id)
-        }
-        // Clears the skipped day's alert and queues the ones after it.
-        NotificationManager.cancelConfirmations(for: rule.id)
         RecurringEngine.generateMissingInBackground(context.container)
         Haptics.success()
     }
@@ -375,7 +397,7 @@ struct RecurringRulesView: View {
             rule.pausedUntil = resumeDate
             context.safeSave()
         }
-        NotificationManager.cancelConfirmations(for: rule.id)
+        NotificationPlanner.requestPlan()
         Haptics.success()
     }
 
@@ -472,29 +494,15 @@ struct RecurringRulesView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: Spacing.md) {
-            ZStack {
-                Circle()
-                    .fill(Color.tulaBrandFallback.opacity(0.10))
-                    .frame(width: 64, height: 64)
-                Image(systemName: "calendar.badge.clock")
-                    .font(.tula(.title))
-                    .foregroundStyle(Color.tulaBrandFallback)
-            }
-            VStack(spacing: 4) {
-                Text("No recurring rules yet")
-                    .font(.tula(.subheadline, weight: .semibold))
-                Text("Add subscriptions, rent, bills or EMIs\nso they auto-log each month")
-                    .font(.tula(.caption))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Spacing.xxl)
-        .background(
-            RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
-                .fill(Color.tulaCardSurface)
+        FeatureHero(
+            icon: "repeat",
+            tint: Color.tulaBrandFallback,
+            title: "Recurring payments",
+            line: "Rent, bills and subscriptions, logged on the day they're due.",
+            helpURL: TulaLegal.recurringHelpURL,
+            actionTitle: "Add a payment",
+            hint: "Add a bill or an EMI from +.",
+            action: { showingAdd = true }
         )
     }
 }
@@ -546,9 +554,14 @@ private struct RuleRow: View {
             }
         }
         if rule.isEMI {
-            let left = Currency.format(rule.outstandingAmount, code: currencyCode)
-            let progress = "EMI \(rule.installmentsPaid)/\(rule.installmentTotal) paid"
-            return rule.outstandingAmount > 0 ? "\(progress) · \(left) left" : "\(progress) · done"
+            let progress = "\(rule.installmentsPaid) of \(rule.installmentTotal) paid"
+            guard rule.outstandingAmount > 0 else { return progress }
+            if let end = rule.endDate {
+                // The end date can sit a day past the last installment; name the last installment's month.
+                let last = Calendar.current.date(byAdding: .day, value: -1, to: end) ?? end
+                return "\(progress) · ends \(last.formatted(.dateTime.month(.abbreviated)))"
+            }
+            return "\(progress) · \(Currency.format(rule.outstandingAmount, code: currencyCode)) left"
         }
         if rule.isBill {
             // The badge has the countdown; this has the date.
@@ -724,7 +737,7 @@ struct RecurringRuleFormView: View {
     @State private var notify: Bool
     @State private var showingDeleteConfirm = false
 
-    init(rule: RecurringRule? = nil, onLogged: ((LoggedPayment) -> Void)? = nil,
+    init(rule: RecurringRule? = nil, startAsBill: Bool = false, onLogged: ((LoggedPayment) -> Void)? = nil,
          onLeftDue: ((LeftDuePayment) -> Void)? = nil) {
         self.existingRule = rule
         self.onLogged = onLogged
@@ -785,7 +798,7 @@ struct RecurringRuleFormView: View {
             _hasPauseEnd = State(initialValue: false)
             _pauseUntil = State(initialValue: .now.addingTimeInterval(60 * 60 * 24 * 7))
             _isVariable = State(initialValue: false)
-            _isBill = State(initialValue: false)
+            _isBill = State(initialValue: startAsBill)
             _billDueDayOfMonth = State(initialValue: Calendar.current.component(.day, from: .now))
             _reminderDaysBefore = State(initialValue: 3)
             _notify = State(initialValue: true)
@@ -1000,12 +1013,9 @@ struct RecurringRuleFormView: View {
     @ViewBuilder
     private var routingSection: some View {
         Section {
-            Picker("Type", selection: $kind) {
-                Text("Expense").tag(RecurringKind.expense)
-                Text("Card Payment").tag(RecurringKind.cardPayment)
-                Text("Transfer").tag(RecurringKind.transfer)
-            }
-            .pickerStyle(.segmented)
+            TulaSegmented(options: [RecurringKind.expense, .cardPayment, .transfer], selection: kind,
+                          label: { $0 == .expense ? "Expense" : $0 == .cardPayment ? "Card Payment" : "Transfer" },
+                          onSelect: { kind = $0 })
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
 
             if kind == .expense {
@@ -1180,13 +1190,8 @@ struct RecurringRuleFormView: View {
     // MARK: Schedule sub-rows
 
     private var frequencyPicker: some View {
-        Picker("Repeats", selection: $frequency) {
-            Text("Weekly").tag(RecurringFrequency.weekly)
-            Text("Monthly").tag(RecurringFrequency.monthly)
-            Text("Yearly").tag(RecurringFrequency.yearly)
-            Text("Custom").tag(RecurringFrequency.custom)
-        }
-        .pickerStyle(.segmented)
+        TulaSegmented(options: RecurringFrequency.allCases, selection: frequency,
+                      label: { $0.displayName }, onSelect: { frequency = $0 })
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
@@ -1318,13 +1323,8 @@ struct RecurringRuleFormView: View {
     }
 
     private var customUnitRow: some View {
-        Picker("Unit", selection: $customUnit) {
-            Text(unitLabel(.day)).tag(CustomIntervalUnit.day)
-            Text(unitLabel(.week)).tag(CustomIntervalUnit.week)
-            Text(unitLabel(.month)).tag(CustomIntervalUnit.month)
-            Text(unitLabel(.year)).tag(CustomIntervalUnit.year)
-        }
-        .pickerStyle(.segmented)
+        TulaSegmented(options: [CustomIntervalUnit.day, .week, .month, .year], selection: customUnit,
+                      label: { unitLabel($0) }, onSelect: { customUnit = $0 })
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
@@ -1493,13 +1493,6 @@ struct RecurringRuleFormView: View {
         // For auto-log rules this also generates any past-due
         // occurrences if startDate is in the past.
         RecurringEngine.generateMissingInBackground(context.container)
-        // Reschedule bill reminders if this is a bill rule
-        if isBill {
-            let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(
-                predicate: #Predicate { $0.isBill == true }
-            ))) ?? []
-            BillReminderEngine.scheduleBillReminders(rules: bills)
-        }
         Haptics.success()
         dismiss()
         if let paid { onLogged?(paid) }
@@ -1563,14 +1556,6 @@ struct RecurringRuleFormView: View {
         rule.dueDayOfMonth = isBill ? billDueDayOfMonth : 0
         rule.reminderDaysBefore = isBill ? reminderDaysBefore : 3
         rule.notify = notify
-
-        // Always wipe pending confirmations on save. If the user edited
-        // the time-of-day, amount, or name, the old notifications carry
-        // stale data and the new ones use different identifiers (which
-        // include the dueDate epoch) — so without cancelling we'd see
-        // duplicates until the old ones expired. The engine reschedules
-        // fresh ones immediately after save (see save()).
-        NotificationManager.cancelConfirmations(for: rule.id)
     }
 
     private func delete() {

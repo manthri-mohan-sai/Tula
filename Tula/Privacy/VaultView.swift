@@ -43,11 +43,25 @@ struct VaultView: View {
     var body: some View {
         NavigationStack {
             List {
-                summarySection
-                accountsSection
-                budgetsSection
-                expensesSection
-                if !canEdit {
+                if vaultAccounts.isEmpty && vaultExpenses.isEmpty {
+                    FeatureHero(
+                        icon: "lock.rectangle.stack.fill", tint: Color.tulaBrandFallback,
+                        title: "Private vault",
+                        line: "Accounts you keep to yourself. Elsewhere, their spending shows only as one Private total.",
+                        helpURL: TulaLegal.vaultHelpURL,
+                        actionTitle: canEdit ? "Add a vault account" : "See Pro",
+                        hint: "It opens only after you unlock Tula. Entries here are read on this iPhone and never sent to Tula AI.",
+                        action: { if canEdit { showingNewAccount = true } else { showingPaywall = true } }
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                } else {
+                    summarySection
+                    accountsSection
+                    budgetsSection
+                    expensesSection
+                }
+                if !canEdit && !(vaultAccounts.isEmpty && vaultExpenses.isEmpty) {
                     Section {
                         Button("See Pro") { showingPaywall = true }
                     } footer: {
@@ -59,6 +73,9 @@ struct VaultView: View {
             .navigationTitle("Private vault")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !(vaultAccounts.isEmpty && vaultExpenses.isEmpty) {
+                    ToolbarItem(placement: .topBarLeading) { FeatureHelpButton(url: TulaLegal.vaultHelpURL) }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)

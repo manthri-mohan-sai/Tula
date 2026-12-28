@@ -286,12 +286,24 @@ struct DeliveriesView: View {
     @PrimaryCurrency private var currencyCode
     @State private var adding = false
 
+    /// "₹1,470 owed this month · 2 due today".
+    private var summary: String {
+        guard !suppliers.isEmpty else { return "" }
+        let owed = suppliers.filter { $0.loggedFrom == nil }.reduce(0) { $0 + $1.tally().due }
+        let dueToday = suppliers.filter { $0.isScheduled(.now) }.count
+        var parts: [String] = []
+        if owed > 0 { parts.append("\(Currency.format(owed, code: currencyCode)) owed this month") }
+        if dueToday > 0 { parts.append("\(dueToday) due today") }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.xxl) {
                 if suppliers.isEmpty {
                     emptyState
                 } else {
+                    LegacyNavigationSubtitle(text: summary)
                     ForEach(suppliers.filter(\.hasEarlierDue)) { EarlierDueCard(supplier: $0) }
                     VStack(alignment: .leading, spacing: Spacing.md) {
                         SectionHeader(title: "Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
@@ -309,7 +321,7 @@ struct DeliveriesView: View {
                         }
                     }
                     if suppliers.contains(where: { $0.loggedFrom == nil }) {
-                        Text("What you settle up here counts as spending once you do.")
+                        Text("Settled amounts count as spending.")
                             .font(.tula(.footnote))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -320,8 +332,14 @@ struct DeliveriesView: View {
             .padding(.vertical, Spacing.md)
         }
         .background(Color.tulaBackground)
-        .navigationTitle("Deliveries")
+        .navigationTitle("Daily deliveries")
+        .tulaNavigationSubtitle(summary)
         .toolbar {
+            if !suppliers.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    FeatureHelpButton(url: TulaLegal.deliveriesHelpURL)
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button { adding = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel("Add a delivery")
@@ -383,32 +401,15 @@ struct DeliveriesView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: Spacing.md) {
-            Image(systemName: "shippingbox.fill")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .frame(width: 64, height: 64)
-                .background(Circle().fill(Color.tulaBrandFallback.opacity(0.16)))
-                .accessibilityHidden(true)
-            Text("No deliveries yet")
-                .font(.tula(.headline))
-            Text("Add the milk, the newspaper or the house help. Tula ticks each day, you fix the days that differ, and you settle at month end.")
-                .font(.tula(.subheadline))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button { adding = true } label: {
-                Text("Add a delivery")
-                    .font(.tula(.subheadline, weight: .bold))
-                    .foregroundStyle(Color.onBrand)
-                    .padding(.horizontal, Spacing.xxl)
-                    .frame(minHeight: 48)
-                    .background(Capsule().fill(Color.tulaBrandFallback))
-            }
-            .buttonStyle(PressableScaleStyle(scale: 0.98))
-            .padding(.top, Spacing.xs)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Spacing.xxxl)
+        FeatureHero(
+            icon: "shippingbox.fill",
+            tint: Color.tulaBrandFallback,
+            title: "Daily deliveries",
+            line: "Milk, papers and help at home, counted daily and settled monthly.",
+            helpURL: TulaLegal.deliveriesHelpURL,
+            actionTitle: "Add a delivery",
+            action: { adding = true }
+        )
     }
 
     private func wayToPay(_ s: Supplier) -> String {
@@ -568,7 +569,7 @@ struct SupplierDetailView: View {
             ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { markingDays = true } label: { Label("Mark days…", systemImage: "calendar.badge.checkmark") }
+                    Button { markingDays = true } label: { Label("Mark days", systemImage: "calendar.badge.checkmark") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -597,6 +598,7 @@ struct SupplierDetailView: View {
             deletePending = false
             context.delete(supplier)
             context.safeSave()
+            NotificationPlanner.requestPlan()
         }
     }
 
@@ -734,10 +736,10 @@ struct DeliveryCalendar: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 40)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(came ? Color.tulaBrandFallback : Color(.quaternarySystemFill)))
             .overlay {
-                if isToday { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary, lineWidth: 1.5) }
+                if isToday { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary, lineWidth: 1.5) }
             }
         }
         .buttonStyle(.plain)
@@ -818,11 +820,9 @@ struct MarkDaysSheet: View {
                 Section {
                     DatePicker("From", selection: $from, in: start...today, displayedComponents: .date)
                     DatePicker("To", selection: $to, in: from...today, displayedComponents: .date)
-                    Picker("Mark as", selection: $skipped) {
-                        Text(supplier.cameWord).tag(false)
-                        Text(supplier.missedWord).tag(true)
-                    }
-                    .pickerStyle(.segmented)
+                    TulaSegmented(options: [false, true], selection: skipped,
+                                  label: { $0 ? supplier.missedWord : supplier.cameWord },
+                                  onSelect: { skipped = $0 })
                 } footer: {
                     Text("Only days \(supplier.name) is due are changed.")
                         .font(.tula(.footnote))
@@ -1058,7 +1058,7 @@ struct SupplierFormView: View {
                     dismiss()
                 }
             } message: {
-                Text("What's owed isn't saved as spending. Expenses already settled stay.")
+                Text("What's owed isn't spending until you settle up.")
             }
             .onAppear(perform: load)
             .onDisappear(perform: finishPendingDelete)
@@ -1169,13 +1169,15 @@ struct SupplierFormView: View {
                 }
                 if backfillRange != nil {
                     TulaFormDivider()
-                    TulaFormRow(icon: "calendar.badge.clock", label: "Days until today") {
-                        Picker("Days until today", selection: $backfillSkipped) {
-                            Text(kind == .service ? "Present" : "Delivered").tag(false)
-                            Text(kind == .service ? "On leave" : "Skipped").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        TulaFormRow(icon: "calendar.badge.clock", label: "Days until today") { EmptyView() }
+                        TulaSegmented(options: [false, true], selection: backfillSkipped,
+                                      label: { skipped in
+                                          kind == .service ? (skipped ? "On leave" : "Present") : (skipped ? "Skipped" : "Delivered")
+                                      },
+                                      onSelect: { backfillSkipped = $0 })
+                            .padding(.horizontal, Spacing.lg)
+                            .padding(.bottom, Spacing.md)
                     }
                 }
             }
@@ -1419,6 +1421,7 @@ struct SupplierFormView: View {
         deletePending = false
         context.delete(supplier)
         context.safeSave()
+        NotificationPlanner.requestPlan()
     }
 
     /// The past days the start date brings in, up to yesterday: all of them for
@@ -1472,7 +1475,7 @@ struct SupplierFormView: View {
         Task {
             // Only prompts the first time; otherwise the current answer stands.
             if asks { _ = await NotificationManager.requestAuthorization() }
-            await DeliveryCheckIns.rescheduleAll(context: context)
+            NotificationPlanner.requestPlan()
         }
         Haptics.success()
         dismiss()

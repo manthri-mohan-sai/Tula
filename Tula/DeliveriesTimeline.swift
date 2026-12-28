@@ -321,23 +321,26 @@ struct DeliveriesTimelineCard: View {
                     .monospacedDigit()
                     .contentTransition(.numericText(value: owed))
                 Spacer()
-                settleButton(owing)
             }
             .frame(minHeight: 44)
+            settleButton(owing)
         }
     }
 
+    /// The card's one filled button, shown only when someone is owed, with the amount on it.
     @ViewBuilder
     private func settleButton(_ owing: [Supplier]) -> some View {
-        let label = HStack(spacing: Spacing.xs) {
-            Text("Settle up")
-            Image(systemName: "chevron.right").font(.tula(.caption2, weight: .bold)).accessibilityHidden(true)
-        }
-        .font(.tula(.subheadline, weight: .semibold))
-        .foregroundStyle(Color.tulaBrandFallback)
+        let due = owing.reduce(0) { $0 + $1.tally().due }
+        let label = Text("Settle up \(Currency.format(due, code: currencyCode))")
+            .font(.tula(.subheadline, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(Color.onBrand)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Capsule().fill(Color.tulaBrandFallback))
+            .contentShape(Capsule())
         if owing.count == 1, let only = owing.first {
             Button { settling = only } label: { label }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableScaleStyle(scale: 0.98))
         } else if owing.count > 1 {
             Menu {
                 ForEach(owing) { supplier in

@@ -257,9 +257,9 @@ nonisolated enum RenewalRules {
         case ..<0: "Ended \(-days) \(days == -1 ? "day" : "days") ago"
         case 0: "Ends today"
         case 1: "Ends tomorrow"
-        case 2...60: "\(days) days left"
-        case 61..<365: "\(days / 30) months left"
-        default: "\(days / 365) \(days / 365 == 1 ? "year" : "years") left"
+        case 2...60: "Ends in \(days) days"
+        case 61..<365: "Ends in \(days / 30) months"
+        default: "Ends in \(days / 365) \(days / 365 == 1 ? "year" : "years")"
         }
     }
 
@@ -331,35 +331,16 @@ extension Renewal {
 /// Local notifications for every reminder still ahead, re-added whenever a
 /// renewal changes and at launch (renewals synced from another phone too).
 enum RenewalNotifications {
-    /// Every offset a reminder can have: the type rules' and the form's choices.
-    private static let allOffsets = [-180, -90, -60, -30, -14, -7, -2, -1, 25]
-
-    private static func identifier(_ id: UUID, _ offset: Int) -> String { "tula.renewal.\(id.uuidString).\(offset)" }
-
-    static func cancel(_ id: UUID) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: allOffsets.map { identifier(id, $0) })
-    }
-
-    static func schedule(_ r: Renewal) {
-        cancel(r.id)
-        guard r.isActive else { return }
-        let calendar = Calendar.current
-        for reminder in RenewalRules.reminders(kind: r.kindValue, cover: r.coverValue, endDate: r.endDate,
-                                               chosen: r.reminderOffsets) {
-            let text = copy(title: r.title, provider: r.provider, offset: reminder.offset, endDate: r.endDate)
-            let content = UNMutableNotificationContent()
-            content.title = text.title
-            content.body = text.body
-            content.threadIdentifier = "tula.renewal"
-            NotificationPrivacy.apply(to: content, kind: .bill)
-            let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.date)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier(r.id, reminder.offset), content: content, trigger: trigger))
+    static func notifications(for r: Renewal, now: Date) -> [PlannedNotification] {
+        guard r.isActive else { return [] }
+        return RenewalRules.reminders(kind: r.kindValue, cover: r.coverValue, endDate: r.endDate,
+                                      chosen: r.reminderOffsets, now: now).map { reminder in
+            let words = copy(title: r.title, provider: r.provider, offset: reminder.offset, endDate: r.endDate)
+            let text = NotificationPrivacy.resolve(title: words.title, body: words.body, kind: .bill,
+                                                   containsPrivate: false, detail: PrivacySettings.notificationDetail)
+            return PlannedNotification(id: "tula.renewal.\(r.id.uuidString).\(reminder.offset)", kind: .renewal,
+                                       fireAt: reminder.date, title: text.title, body: text.body, threadID: "tula.renewal")
         }
-    }
-
-    static func rescheduleAll(context: ModelContext) {
-        for r in (try? context.fetch(FetchDescriptor<Renewal>())) ?? [] { schedule(r) }
     }
 
     /// Same words as Android's `NotificationCopy.renewalReminder`.
@@ -454,6 +435,18 @@ struct RenewalsView: View {
     private var soon: [Renewal] { active.filter { $0.daysLeft <= 30 } }
     private var canAdd: Bool { plus || active.count < RenewalRules.freeActive }
 
+    /// "3 active · 1 ends this month".
+    private var summary: String {
+        guard !active.isEmpty else { return "" }
+        let cal = Calendar.current
+        let thisMonth = active.filter { $0.endDate >= .now && cal.isDate($0.endDate, equalTo: .now, toGranularity: .month) }.count
+        return "\(active.count) active" + (thisMonth > 0 ? " · \(thisMonth) ends this month" : "")
+    }
+
+    private func add() {
+        if canAdd { form = .init(existing: nil, offer: nil) } else { showPaywall = true }
+    }
+
     /// Recent payments that look like renewals and aren't tracked yet (bank-alert ones included).
     private var suggestions: [RenewalOfferCenter.Offer] {
         let linked = Set(renewals.compactMap(\.expenseID))
@@ -475,11 +468,17 @@ struct RenewalsView: View {
         let found = suggestions
         List {
             if renewals.isEmpty && found.isEmpty {
-                ContentUnavailableView {
-                    Label("Nothing to renew yet", systemImage: "shield")
-                } description: {
-                    Text("Insurance, warranties, licences and memberships. Tula reminds you before they end, and keeps the receipt a tap away.")
-                }
+                FeatureHero(
+                    icon: "shield.fill",
+                    tint: .indigo,
+                    title: "Renewals",
+                    line: "Insurance, warranties and memberships, with a reminder before each one ends.",
+                    helpURL: TulaLegal.renewalsHelpURL,
+                    actionTitle: "Add a renewal",
+                    action: add
+                )
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
             }
             if !found.isEmpty {
                 Section {
@@ -495,7 +494,7 @@ struct RenewalsView: View {
                             .buttonStyle(.plain)
                     }
                 } header: {
-                    sectionHeader("Active · \(active.count)", note: soon.isEmpty ? nil : "\(soon.count) ending soon")
+                    sectionHeader("Active")
                 }
             }
             if !ended.isEmpty {
@@ -510,7 +509,7 @@ struct RenewalsView: View {
             }
             if !plus {
                 Section {
-                    Text("Free tracks insurance, documents and memberships, up to \(RenewalRules.freeActive) at a time. Warranties and more need Plus.")
+                    Text("Free keeps \(RenewalRules.freeActive) at a time. Warranties and attachments need Plus.")
                         .font(.tula(.footnote))
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
@@ -519,11 +518,15 @@ struct RenewalsView: View {
         }
         .listSectionSpacing(Spacing.lg)
         .navigationTitle("Renewals")
+        .tulaNavigationSubtitle(summary)
         .toolbar {
+            if !(renewals.isEmpty && found.isEmpty) {
+                ToolbarItem(placement: .primaryAction) {
+                    FeatureHelpButton(url: TulaLegal.renewalsHelpURL)
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
-                Button {
-                    if canAdd { form = .init(existing: nil, offer: nil) } else { showPaywall = true }
-                } label: {
+                Button(action: add) {
                     Image(systemName: canAdd ? "plus" : "lock.fill")
                 }
                 .accessibilityLabel(canAdd ? "Add a renewal" : "Add a renewal, needs Plus")
@@ -550,40 +553,38 @@ struct RenewalsView: View {
 
     private func suggestionRow(_ o: RenewalOfferCenter.Offer) -> some View {
         let merchant = recent.first { $0.id == o.expenseID }?.merchant ?? o.suggestion.provider
-        return HStack(spacing: Spacing.md) {
-            RenewalIconTile(kind: o.suggestion.kind)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(merchant)
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .lineLimit(1)
-                Text("\(Currency.format(o.amount.rounded(), code: currencyCode)) · \(o.date.formatted(.dateTime.day().month(.abbreviated)))")
-                    .font(.tula(.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: Spacing.sm)
-            Button { offers.decline(o) } label: {
-                Image(systemName: "xmark")
-                    .font(.tula(.footnote, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Not a renewal")
-            Button(o.suggestion.extend != nil ? "Renewed" : "Track") {
-                if o.suggestion.extend != nil || canAdd {
-                    let existing = o.suggestion.extend.flatMap { e in renewals.first { $0.id == e.id } }
-                    form = .init(existing: existing, offer: o)
-                } else {
-                    showPaywall = true
+        let extends = o.suggestion.extend != nil
+        return VStack(alignment: .leading, spacing: Spacing.sm) {
+            HStack(spacing: Spacing.md) {
+                RenewalIconTile(kind: o.suggestion.kind)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(merchant)
+                        .font(.tula(.subheadline, weight: .semibold))
+                        .lineLimit(1)
+                    Text("\(Currency.format(o.amount.rounded(), code: currencyCode)) · \(o.date.formatted(.dateTime.day().month(.abbreviated)))")
+                        .font(.tula(.caption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            .font(.tula(.footnote, weight: .semibold))
-            .tint(Color.tulaBrandFallback)
+            HStack(spacing: Spacing.sm) {
+                Button(extends ? "Mark renewed" : "Add renewal") {
+                    if extends || canAdd {
+                        let existing = o.suggestion.extend.flatMap { e in renewals.first { $0.id == e.id } }
+                        form = .init(existing: existing, offer: o)
+                    } else {
+                        showPaywall = true
+                    }
+                }
+                .buttonStyle(.tulaLink)
+                Button("Not a renewal") { offers.decline(o) }
+                    .buttonStyle(.borderless)
+                    .font(.tula(.subheadline, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 36 + Spacing.md)
         }
     }
 }
@@ -638,7 +639,7 @@ struct RenewalRow: View {
                 // Days left only when it needs attention; otherwise the date says enough.
                 VStack(alignment: .trailing, spacing: 2) {
                     if !renewal.isActive {
-                        Text("Closed")
+                        Text("Ended \(renewal.endDate.formatted(.dateTime.day().month(.abbreviated)))")
                             .font(.tula(.footnote, weight: .semibold))
                             .foregroundStyle(.secondary)
                     } else if soon {
@@ -646,9 +647,11 @@ struct RenewalRow: View {
                             .font(.tula(.footnote, weight: .semibold))
                             .foregroundStyle(urgent ? Color.red : Color.orange)
                     }
-                    Text("until \(renewal.endDate.formatted(.dateTime.day().month(.abbreviated).year()))")
-                        .font(.tula(.footnote))
-                        .foregroundStyle(soon || !renewal.isActive ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
+                    if renewal.isActive {
+                        Text("Until \(renewal.endDate.formatted(.dateTime.month(.abbreviated).year()))")
+                            .font(.tula(.footnote))
+                            .foregroundStyle(soon ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
+                    }
                 }
                 .fixedSize()
             }
@@ -767,7 +770,7 @@ struct RenewalFormView: View {
 
     private var endsLine: String {
         let date = end.formatted(.dateTime.day().month(.abbreviated).year())
-        return "Ends \(date) · \(RenewalRules.leftText(RenewalRules.daysLeft(until: end)).lowercased())"
+        return "\(RenewalRules.leftText(RenewalRules.daysLeft(until: end))) · \(date)"
     }
 
     var body: some View {
@@ -943,7 +946,7 @@ struct RenewalFormView: View {
         } else {
             Button { showPaywall = true } label: { label }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Add a file, needs Plus")
+                .accessibilityLabel("Add a file, Plus")
         }
     }
 
@@ -1210,10 +1213,10 @@ struct RenewalFormView: View {
     private func finishPendingDelete() {
         guard deletePending, let existing else { return }
         deletePending = false
-        RenewalNotifications.cancel(existing.id)
         RenewalAttachments.removeAll(for: existing.id)
         context.delete(existing)
         context.safeSave()
+        NotificationPlanner.requestPlan()
     }
 
     private func pick(_ t: RenewalRules.Term) {
@@ -1237,7 +1240,7 @@ struct RenewalFormView: View {
         r.closedAt = closed ? .now : nil
         r.updatedAt = .now
         context.safeSave()
-        RenewalNotifications.schedule(r)
+        NotificationPlanner.requestPlan()
         dismiss()
     }
 
@@ -1274,7 +1277,7 @@ struct RenewalFormView: View {
         context.safeSave()
         Task {
             _ = await NotificationManager.requestAuthorization()
-            RenewalNotifications.schedule(target)
+            NotificationPlanner.requestPlan()
         }
         Haptics.success()
         if let offer, RenewalOfferCenter.shared.pending?.id == offer.id { RenewalOfferCenter.shared.pending = nil }

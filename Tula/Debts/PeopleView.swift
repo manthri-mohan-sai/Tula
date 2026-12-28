@@ -132,7 +132,11 @@ struct PeopleView: View {
             if let book, book.isEmpty {
                 emptyState
             } else if let book {
-                ScrollView { content(book) }
+                ScrollView {
+                    LegacyNavigationSubtitle(text: summary(book))
+                        .padding(.horizontal, Spacing.lg)
+                    content(book)
+                }
                     .safeAreaInset(edge: .bottom) { addButton }
                     .searchable(text: $search, isPresented: $isSearching,
                                 placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search people")
@@ -141,10 +145,12 @@ struct PeopleView: View {
             }
         }
         .background { TopTint(color: Color.tulaBrandFallback) }
-        .navigationTitle("Lend & Borrow")
+        .navigationTitle("Lend & borrow")
+        .tulaNavigationSubtitle(book.map(summary) ?? "")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             if book?.isEmpty == false {
+                ToolbarItem(placement: .topBarTrailing) { FeatureHelpButton(url: TulaLegal.lendBorrowHelpURL) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isSearching = true
@@ -362,35 +368,26 @@ struct PeopleView: View {
         .buttonStyle(.plain)
     }
 
+    /// "₹3,200 to get back · ₹500 to pay".
+    private func summary(_ book: Book) -> String {
+        [
+            book.lent.total >= DebtMath.epsilon ? "\(Currency.format(book.lent.total, code: currencyCode)) to get back" : nil,
+            book.borrowed.total >= DebtMath.epsilon ? "\(Currency.format(book.borrowed.total, code: currencyCode)) to pay" : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var emptyState: some View {
-        VStack(spacing: Spacing.md) {
-            Image(systemName: "person.2.fill")
-                .font(.system(size: 48, weight: .light))
-                .foregroundStyle(.secondary)
-            Text("Nothing lent or borrowed")
-                .font(.tula(.title3, weight: .semibold))
-            Text("Keep track of who owes whom. It never counts as your spending.")
-                .font(.tula(.subheadline))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if unlocked {
-                HStack(spacing: Spacing.sm) {
-                    Button("I Lent") { startNew(.lent) }
-                        .buttonStyle(.borderedProminent)
-                    Button("I Borrowed") { startNew(.borrowed) }
-                        .buttonStyle(.bordered)
-                }
-                .font(.tula(.body, weight: .semibold))
-                .padding(.top, Spacing.sm)
-            } else {
-                Button("See Plus") { showingPaywall = true }
-                    .font(.tula(.body, weight: .semibold))
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, Spacing.sm)
-            }
+        ScrollView {
+            FeatureHero(
+                icon: "person.2.fill", tint: Color.tulaBrandFallback,
+                title: "Lend & borrow",
+                line: "Money you lent or borrowed, kept apart from your spending.",
+                helpURL: TulaLegal.lendBorrowHelpURL,
+                actionTitle: unlocked ? "Add an entry" : "See Plus",
+                hint: unlocked ? nil : "Lend & borrow comes with Plus.",
+                action: { if unlocked { startNew(.lent) } else { showingPaywall = true } }
+            )
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, Spacing.xxxl)
     }
 }
 

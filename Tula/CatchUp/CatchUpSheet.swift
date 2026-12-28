@@ -121,10 +121,28 @@ struct CatchUpSheet: View {
 
     // MARK: - Body
 
+    /// "3 days to fill in".
+    private var daysLeftSummary: String {
+        let left = openDays.filter(\.needsAttention).count
+        return left == 0 ? "" : "\(left) \(left == 1 ? "day" : "days") to fill in"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.xxl) {
+                    if !isAllCaughtUp {
+                        VStack(alignment: .leading, spacing: Spacing.xs) {
+                            LegacyNavigationSubtitle(text: daysLeftSummary)
+                            Text("Days with nothing logged. Add what you spent, or mark them no spend.")
+                                .font(.tula(.subheadline))
+                                .foregroundStyle(.secondary)
+                            Link("Learn more…", destination: TulaLegal.catchUpHelpURL)
+                                .font(.tula(.subheadline, weight: .semibold))
+                                .foregroundStyle(Color.tulaBrandFallback)
+                                .opensLegalPagesInApp()
+                        }
+                    }
                     if isAllCaughtUp {
                         allCaughtUpState
                     }
@@ -148,6 +166,7 @@ struct CatchUpSheet: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Color.tulaBackground)
             .navigationTitle("Catch up")
+            .tulaNavigationSubtitle(daysLeftSummary)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

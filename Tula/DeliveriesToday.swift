@@ -165,7 +165,7 @@ struct DeliveriesTodayContent: View {
                     .font(.tula(.caption, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(.secondary)
-                Text("Tap when it comes, hold for a count")
+                Text("Tap when it comes. Touch and hold for a count.")
                     .font(.tula(.caption2))
                     .foregroundStyle(.tertiary)
             }
@@ -175,28 +175,22 @@ struct DeliveriesTodayContent: View {
                 .offset(y: revealed ? 0 : 6)
                 .animation(AppAnimation.adaptive(AppAnimation.snappy), value: revealed)
             ForEach(suppliers.filter(\.hasEarlierDue)) { EarlierDueCard(supplier: $0) }
-            VStack(spacing: 0) {
-                Divider()
-                Button(action: onManage) {
-                    HStack(spacing: Spacing.xs) {
-                        Text("View all and manage")
-                        Image(systemName: "chevron.right")
-                            .font(.tula(.caption2, weight: .bold))
-                            .accessibilityHidden(true)
-                        Spacer()
-                    }
+            // Plain text: Settle up above is the card's one filled button. It sits close under it (the stack's gap
+            // is pulled in), with its 44pt tap area kept.
+            Button(action: onManage) {
+                Text("View all and manage")
                     .font(.tula(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.tulaBrandFallback)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .contentShape(Rectangle().inset(by: -6))
             }
+            .buttonStyle(.plain)
+            .padding(.top, Spacing.xs - Spacing.md)
         }
         // Generous enough to clear the popover's large corners.
         .padding(.horizontal, Spacing.xl)
         .padding(.top, Spacing.xl)
-        .padding(.bottom, Spacing.sm)
+        .padding(.bottom, Spacing.md)
     }
 }
 
