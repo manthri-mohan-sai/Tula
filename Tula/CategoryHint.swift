@@ -171,6 +171,14 @@ enum CategoryHint {
         "consulted": "Health", "prescribed": "Health",
     ]
 
+    /// Words in shop names that don't say what the shop sells.
+    static let genericPlaceWords: Set<String> = [
+        "store", "stores", "shop", "shops", "shoppe", "garden", "gardens", "traders", "trader", "trading",
+        "enterprise", "enterprises", "centre", "center", "corner", "point", "plaza", "world", "zone",
+        "hub", "agency", "agencies", "sales", "services", "brothers", "bros", "sons", "and", "sri", "shri",
+        "new", "the",
+    ]
+
     /// Match input text against category hint keywords. Used by the rule
     /// parser as a semantic fallback when neither direct name match nor
     /// MerchantRule/FuzzyMatcher found a category.
@@ -199,12 +207,13 @@ enum CategoryHint {
             }
         }
 
-        // Phase 2: Single-token keyword match.
+        // Phase 2: Single-token keyword match. Generic shop-name words say nothing about what was bought:
+        // "Dhaba Garden Store" must not read as a grocery store.
         let inputTokens = Array(
             lowered
                 .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
                 .map(String.init)
-                .filter { $0.count >= 3 }
+                .filter { $0.count >= 3 && !genericPlaceWords.contains($0) }
         )
         guard !inputTokens.isEmpty else { return nil }
 

@@ -227,6 +227,15 @@ enum CloudAIParser {
               item "Milk, Bread, Eggs", category "Groceries"
             - "medicines 120 apollo pharmacy" → amount 120, \
               merchant "Apollo Pharmacy", item "Medicines", category "Health"
+            - "repairing apple watch battery 3200 at dhaba garden store" → amount 3200, \
+              merchant "Dhaba Garden Store", item "Apple Watch battery repair", category "Shopping"
+
+            **CATEGORY FOLLOWS WHAT WAS BOUGHT.** Decide from the item or \
+            service, not the shop's name. Generic shop words ("store", \
+            "stores", "garden", "mart", "traders") decide only when nothing \
+            bought is mentioned. A gadget repair (phone, watch, laptop, \
+            battery, screen) is Shopping, never Groceries or Food. "Apple" \
+            next to Watch/iPhone/MacBook/AirPods is the brand.
 
             **CRITICAL:** When no preposition (at/from) is present and the \
             input is just "MERCHANT AMOUNT" or "AMOUNT MERCHANT" (e.g. \
@@ -263,6 +272,10 @@ enum CloudAIParser {
             - If amount is unclear, return 0.
             - Keep merchant short — the business or place name only, no padding.
             - For meals/snacks/drinks, prefer "Food". For raw groceries, "Groceries".
+            - The category follows what was bought or the service, not the shop's name: \
+              generic shop words ("store", "garden", "mart", "traders") decide only when \
+              nothing bought is mentioned. A gadget repair (phone, watch, laptop, battery) \
+              is Shopping, not Groceries. "Apple" next to Watch/iPhone is the brand.
 
             Whenever the input mentions both a thing-bought and a place \
             ("dinner at X", "tea at Y", "lunch from Z"), put the thing in \
@@ -740,7 +753,9 @@ enum CloudAIParser {
                   - Transaction notes / payment messages ("for petrol", \
                     "lunch", "auto fare") — these are STRONG signals
                   - Merchant name patterns:
-                    * "stores", "kirana", "supermarket" → Groceries
+                    * "kirana", "supermarket", "provision" → Groceries \
+                      (a plain "store"/"stores" in the name says nothing \
+                      about what was bought — don't use it alone)
                     * "petrol", "fuel", "HP", "BPCL", "IOC" → Fuel (or Transport if the list has no Fuel)
                     * "restaurant", "cafe", "kitchen", "biryani", \
                       "dosa", food chain name → Food
@@ -1108,7 +1123,8 @@ enum CloudAIParser {
         let m = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "models/", with: "")
-        let fallback = "gemini-2.5-flash"
+        let fallback = CloudAIConfig.geminiDefault.model
+        if m == CloudAIConfig.retiredGeminiModel { return fallback }
         if m.isEmpty || !(m.hasPrefix("gemini") || m.hasPrefix("gemma")) {
             aiLog.info("Gemini model: raw=\"\(raw)\" is invalid, using \(fallback)")
             return fallback
@@ -1125,16 +1141,16 @@ enum CloudAIParser {
     }
 
     private static let geminiFallbackModels = [
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
         "gemini-3.5-flash",
-        "gemini-2.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-2.5-flash-lite",
     ]
 
     // Speed-first chain for receipt image parsing.
     private static let geminiImageSpeedModels = [
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
         "gemini-3.1-flash-lite",
     ]
 
@@ -1325,22 +1341,25 @@ enum CloudAIParser {
                 let errorBody = String(data: data, encoding: .utf8) ?? ""
                 aiLog.error("[ImageChat] HTTP \(httpResponse.statusCode): \(errorBody.prefix(300))")
                 if httpResponse.statusCode == 429 {
-                    await MainActor.run { lastParseError = "AI service is busy. Please wait a moment and try again." }
+                    await MainActor.run { lastParseError = "Tula AI is busy right now. Wait a minute and try again." }
                 } else if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
                     await MainActor.run { lastParseError = "API key is invalid or expired. Check your key in Settings." }
                 } else {
-                    await MainActor.run { lastParseError = "Server error (\(httpResponse.statusCode)). Try again in a moment." }
+                    await MainActor.run { lastParseError = httpResponse.statusCode >= 500 ? "Tula AI is having trouble right now. Try again in a moment." : "Tula AI couldn’t accept this request (\(httpResponse.statusCode)). Try again." }
                 }
                 return nil
             }
             return parseOpenAIResponse(data)
         } catch let error as URLError where error.code == .timedOut {
             aiLog.error("[ImageChat] Request timed out")
-            await MainActor.run { lastParseError = "Request timed out. Try a simpler photo or check your connection." }
+            await MainActor.run { lastParseError = "The AI took too long to answer. Try again, or try a smaller photo." }
             return nil
         } catch {
             aiLog.error("[ImageChat] Network error: \(error.localizedDescription)")
-            await MainActor.run { lastParseError = "Network error. Check your internet connection and try again." }
+            let offline = (error as? URLError).map { [.notConnectedToInternet, .dataNotAllowed].contains($0.code) } ?? false
+            let message = offline ? "You’re offline. Connect to the internet and try again."
+                                  : "Couldn’t reach the AI service. Check your connection and try again."
+            await MainActor.run { lastParseError = message }
             return nil
         }
     }
@@ -1362,10 +1381,7 @@ enum CloudAIParser {
             "generationConfig": [
                 "temperature": 0.1,
                 "responseMimeType": "application/json",
-                "responseSchema": schema,
-                // Structured extraction — no reasoning needed. Disable thinking
-                // (2.5 models think by default) to cut several seconds.
-                "thinkingConfig": ["thinkingBudget": 0]
+                "responseSchema": schema
             ]
         ]
 
@@ -1391,10 +1407,7 @@ enum CloudAIParser {
             "generationConfig": [
                 "temperature": 0.0,
                 "responseMimeType": "application/json",
-                "responseSchema": schema,
-                // Gemini 2.5 models "think" by default, adding several seconds.
-                // Receipt extraction is structured, not reasoning — turn it off.
-                "thinkingConfig": ["thinkingBudget": 0]
+                "responseSchema": schema
             ]
         ]
 
@@ -1407,6 +1420,26 @@ enum CloudAIParser {
     every individual line item with its price, the category, and the date and time. \
     Do not skip any items or leave any field empty.
     """
+
+    /// The least thinking `model` allows: extraction needs none, and it adds seconds.
+    /// Gemini 3 can't turn it off and answers 400 to a zero budget. Same as the server.
+    nonisolated static func leastThinking(_ body: [String: Any], for model: String) -> [String: Any] {
+        let config: [String: Any]
+        if model.contains("pro") {
+            return body
+        } else if model.hasPrefix("gemini-2.5") {
+            config = ["thinkingBudget": 0]
+        } else if ["gemini-3.1-", "gemini-3.5-", "gemini-3.6-"].contains(where: model.hasPrefix) {
+            config = ["thinkingLevel": "MINIMAL"]
+        } else {
+            return body
+        }
+        var body = body
+        var generation = body["generationConfig"] as? [String: Any] ?? [:]
+        generation["thinkingConfig"] = config
+        body["generationConfig"] = generation
+        return body
+    }
 
     // MARK: - Model Fallback Execution
 
@@ -1447,7 +1480,7 @@ enum CloudAIParser {
                 return json
             }
             await MainActor.run {
-                lastParseError = "AI service is busy. Please try again in a moment."
+                lastParseError = "Tula AI is busy right now. Wait a minute and try again."
             }
             return nil
         }
@@ -1457,7 +1490,7 @@ enum CloudAIParser {
             guard let url = URL(string: urlString) else { continue }
 
             let tag = "\(label)/\(model)"
-            switch await executeGeminiRequest(url: url, body: body, label: tag) {
+            switch await executeGeminiRequest(url: url, body: leastThinking(body, for: model), label: tag) {
             case .success(let json):
                 if index > 0 {
                     aiLog.info("[\(label)] Succeeded with fallback model \(model)")
@@ -1465,7 +1498,7 @@ enum CloudAIParser {
                 return json
             case .rateLimited:
                 aiLog.warning("[\(label)] \(model) rate-limited, trying next model")
-                lastErrorMessage = "AI service is busy. Please wait a moment and try again."
+                lastErrorMessage = "Tula AI is busy right now. Wait a minute and try again."
                 continue
             case .failed(let msg):
                 await MainActor.run { lastParseError = msg }
@@ -1501,7 +1534,7 @@ enum CloudAIParser {
                         if Task.isCancelled { return nil }
                     }
                     if case .success(let json) = await executeGeminiRequest(
-                        url: modelURL, body: body, label: tag) {
+                        url: modelURL, body: leastThinking(body, for: model), label: tag) {
                         return json
                     }
                     return nil
@@ -1525,7 +1558,7 @@ enum CloudAIParser {
     ) async -> GeminiOutcome {
         guard let jsonData = try? JSONSerialization.data(withJSONObject: body) else {
             aiLog.error("[\(label)] Failed to serialize request body")
-            return .failed("Something went wrong preparing the request. Try again.")
+            return .failed("Couldn’t prepare this for Tula AI. Try again.")
         }
 
         aiLog.info("[\(label)] Sending request, bodySize=\(jsonData.count / 1024)KB\(retryCount > 0 ? " (retry \(retryCount))" : "")")
@@ -1560,7 +1593,13 @@ enum CloudAIParser {
             guard httpResponse.statusCode == 200 else {
                 let errorBody = String(data: data, encoding: .utf8) ?? "(no body)"
                 aiLog.error("[\(label)] HTTP \(httpResponse.statusCode): \(errorBody.prefix(500))")
-                return .failed("Server error (\(httpResponse.statusCode)). Try again in a moment.")
+                if httpResponse.statusCode == 413 {
+                    return .failed("This photo is too large to send. Try a smaller or cropped one.")
+                }
+                if httpResponse.statusCode >= 500 {
+                    return .failed("Tula AI is having trouble right now. Try again in a moment.")
+                }
+                return .failed("Tula AI couldn’t accept this request (\(httpResponse.statusCode)). Try again.")
             }
 
             if let parsed = parseGeminiResponse(data, label: label) {
@@ -1575,10 +1614,17 @@ enum CloudAIParser {
             return await executeGeminiRequest(url: url, body: body, label: label, retryCount: retryCount + 1)
         } catch let error as URLError {
             aiLog.error("[\(label)] Network error: \(error.localizedDescription)")
-            return .failed("Network error. Check your internet connection and try again.")
+            switch error.code {
+            case .notConnectedToInternet, .dataNotAllowed:
+                return .failed("You’re offline. Connect to the internet and try again.")
+            case .timedOut:
+                return .failed("Tula AI took too long to answer. Try again.")
+            default:
+                return .failed("Couldn’t reach Tula AI. Check your connection and try again.")
+            }
         } catch {
             aiLog.error("[\(label)] Unexpected error: \(error.localizedDescription)")
-            return .failed("Something went wrong. Please try again.")
+            return .failed("Tula AI couldn’t finish this one. Try again.")
         }
     }
 

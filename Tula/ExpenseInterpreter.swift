@@ -64,21 +64,36 @@ struct ExpenseInterpreter {
         guard let amount = Self.firstAmount(in: segment), amount > 0 else { return nil }
 
         let (account, accountConfidence) = resolveAccount(segment: segment, whole: whole)
-        let segmentCategory = CategoryClassifier.classify(segment, into: categories)
         let merchant = resolveMerchant(in: segment)
         let segItems = Self.extractItems(segment)
         let items = segItems.isEmpty ? sharedItems : segItems
-        let category = segmentCategory ?? sharedCategory
-            ?? fallbackCategory(merchant: merchant, items: items, segment: segment)
+
+        // What was bought decides before the shop's name: "repairing apple watch battery at Dhaba Garden
+        // Store" is Shopping, not Food or Groceries. Merchant words only decide when the items say nothing.
+        let itemCategory = items.isEmpty ? nil : CategoryClassifier.classify(items.joined(separator: " "), into: categories)
+        let segmentCategory = itemCategory == nil ? CategoryClassifier.classify(segment, into: categories) : nil
+        let fallback = (itemCategory ?? segmentCategory ?? sharedCategory) == nil
+            ? fallbackCategory(merchant: merchant, items: items, segment: segment) : nil
+        let category = itemCategory ?? segmentCategory ?? sharedCategory ?? fallback?.category
         let date = ExpenseParser.extractRelativeDate(
             from: segment, relativeTo: referenceDate
         ).date
 
+        let categoryConfidence: FieldConfidence = {
+            if let lexical = itemCategory ?? segmentCategory {
+                // The shop's own words pointing elsewhere is a real conflict: ask the person to confirm.
+                let shopSays = merchant.flatMap { CategoryClassifier.classify($0, into: categories) }
+                return shopSays == nil || shopSays === lexical ? .high : .low
+            }
+            if sharedCategory != nil { return .medium }
+            if let fallback { return fallback.strong ? .medium : .low }
+            return .low
+        }()
+
         let confidence = ParseConfidence(
             amount: .high,                                   // regex over digits — exact
             merchant: merchant == nil ? .low : .high,        // named place / NER hit
-            category: category == nil ? .low
-                : (segmentCategory != nil ? .high : .medium),// segment match > shared guess
+            category: categoryConfidence,
             account: accountConfidence
         )
 
@@ -97,10 +112,11 @@ struct ExpenseInterpreter {
 
     // MARK: - Category fallback
 
-    /// When the item lexicon is silent: merchant rules (user-defined first, then
-    /// the shipped brand rules), then category keyword hints, then the category
-    /// this merchant is usually saved under. Same order as Android's interpreter.
-    private func fallbackCategory(merchant: String?, items: [String], segment: String) -> Category? {
+    /// When the item lexicon and the text are silent: merchant rules (user-defined first, then the shipped brand
+    /// rules), then the category this merchant is usually saved under, then the item taxonomy (broader than the
+    /// lexicon, so it comes after the shop's known category), then category keyword hints. Same order as
+    /// Android's interpreter. `strong` is false only when the shop's name alone produced the guess.
+    private func fallbackCategory(merchant: String?, items: [String], segment: String) -> (category: Category, strong: Bool)? {
         let named = ([merchant?.lowercased()].compactMap { $0 } + items).joined(separator: " ")
         let searchText = named.isEmpty
             ? Self.tokens(segment)
@@ -112,13 +128,24 @@ struct ExpenseInterpreter {
         let active = categories.filter { !$0.isArchived }
         let rules = merchantRules.filter(\.isUserDefined) + merchantRules.filter { !$0.isUserDefined }
         if let hit = FuzzyMatcher.matchCategory(for: searchText, in: rules), !hit.isArchived {
-            return hit
+            return (hit, true)
         }
-        if let hit = CategoryHint.matchCategory(text: searchText, categories: active.map { ($0, $0.iconKey) }) {
-            return hit
+        if let merchant, let preferred = UserLearningEngine.preferredCategory(for: merchant),
+           let learned = active.first(where: { $0.name.lowercased() == preferred.lowercased() }) {
+            return (learned, true)
         }
-        if let merchant, let preferred = UserLearningEngine.preferredCategory(for: merchant) {
-            return active.first { $0.name.lowercased() == preferred.lowercased() }
+        let hints = active.map { ($0, $0.iconKey) }
+        if !items.isEmpty {
+            let itemText = items.joined(separator: " ")
+            if let placed = ItemTaxonomy.classify(itemText, billCategory: nil, available: active.map(\.name)),
+               let hit = active.first(where: { $0.name.lowercased() == placed.category.lowercased() }) {
+                return (hit, true)
+            }
+            if let hit = CategoryHint.matchCategory(text: itemText, categories: hints) { return (hit, true) }
+        }
+        // A hint drawn from the shop's name alone is a guess, not a signal.
+        if let hit = CategoryHint.matchCategory(text: searchText, categories: hints) {
+            return (hit, merchant == nil)
         }
         return nil
     }

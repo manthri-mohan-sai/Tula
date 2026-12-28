@@ -215,7 +215,11 @@ enum CategoryClassifier {
             canonical: "Shopping",
             synonyms: ["shop", "cloth", "electronic"],
             tokens: ["shirt", "jean", "tshirt", "shoe", "dress", "kurta", "saree",
-                     "laptop", "charger", "headphone", "earbud", "clothes", "myntra"]
+                     "laptop", "charger", "headphone", "earbud", "clothes", "myntra",
+                     "applewatch", "smartwatch", "watch", "iphone", "ipad", "macbook", "airpods",
+                     "phone", "battery", "earphone", "speaker"],
+            // Gadgets are decisive: "apple watch battery" is Shopping even though "apple" reads as fruit.
+            priorityTokens: ["applewatch", "smartwatch", "iphone", "ipad", "macbook", "airpods", "laptop"]
         )
     ]
 
@@ -272,6 +276,11 @@ enum CategoryClassifier {
         "pav bhaji": "pavbhaji",
         "vada pav": "vadapav",
         "ice cream": "icecream",
+        // Apple the brand, not the fruit (Groceries).
+        "apple watch": "applewatch",
+        "apple airpods": "airpods",
+        "apple iphone": "iphone",
+        "apple macbook": "macbook",
         // Fuel brands: "Indian Oil" must not read as cooking oil (Groceries).
         "indian oil": "indianoil",
         "bharat petroleum": "bharatpetroleum",

@@ -16,6 +16,12 @@ struct ItemTaxonomyTests {
         #expect(sort("Women's Lingeri Brief Singles", bill: "Shopping") == "Shopping › Clothing")
     }
 
+    @Test("a repair outranks the gadget it fixes")
+    func repair() {
+        #expect(sort("Repairing Apple Watch battery", bill: "Shopping") == "Shopping › Repairs & Service")
+        #expect(sort("Apple Watch", bill: "Shopping") == "Shopping › Electronics")
+    }
+
     @Test("plurals match their singular keyword")
     func plurals() {
         #expect(sort("ZUDIO ACCESSORIES TRAVEL BAGS", bill: "Shopping") == "Shopping › Accessories")

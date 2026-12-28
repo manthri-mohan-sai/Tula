@@ -137,6 +137,14 @@ enum SmartExpenseParser {
     }
 
     /// Human-readable description of why the model is unavailable.
+    /// True while Apple Intelligence's model is still downloading.
+    static var isAppleIntelligenceDownloading: Bool {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), case .unavailable(.modelNotReady) = SystemLanguageModel.default.availability { return true }
+        #endif
+        return false
+    }
+
     /// Nil when available. Surfaced in Settings so users on supported
     /// devices know what to enable.
     static var unavailableReason: String? {
@@ -152,7 +160,7 @@ enum SmartExpenseParser {
         case .unavailable(.deviceNotEligible):
             return "This device doesn't support Apple Intelligence. Tula falls back to its built-in parser."
         case .unavailable(.modelNotReady):
-            return "Apple Intelligence is downloading. Smart parsing will turn on automatically when it's ready."
+            return "Apple Intelligence is downloading. Basic reading works until then."
         case .unavailable(_):
             return "Apple Intelligence is unavailable."
         @unknown default:
@@ -373,7 +381,9 @@ enum SmartExpenseParser {
                   - UPI handle / VPA domain (e.g., @paytm, @oksbi, \
                     @ybl) — usually neutral, ignore
                   - Merchant name patterns:
-                    * "stores", "kirana", "supermarket" → Groceries
+                    * "kirana", "supermarket", "provision" → Groceries \
+                      (a plain "store"/"stores" in the name says nothing \
+                      about what was bought — don't use it alone)
                     * "petrol", "fuel", "HP", "BPCL", "IOC" → Transport
                     * "restaurant", "cafe", "kitchen", "biryani", \
                       "dosa", food chain name → Food & Drinks
@@ -982,6 +992,21 @@ enum SmartExpenseParser {
             (right side). This overrides your own guesses — the user has \
             explicitly confirmed these mappings.
 
+            **CATEGORY FOLLOWS WHAT WAS BOUGHT.** Decide the category from \
+            the item or service first, not from the shop's name. Generic \
+            words in a shop name ("store", "stores", "garden", "mart", \
+            "traders", "enterprises", "dhaba" when nothing to eat is \
+            mentioned) only decide when no item or service is mentioned. \
+            A repair or service of a gadget (phone, watch, laptop, battery, \
+            screen) goes where gadgets go (e.g. Shopping), never Groceries \
+            or Food. "Apple" next to Watch/iPhone/MacBook/AirPods is the \
+            brand, not the fruit.
+            - "repairing apple watch battery 3200 at dhaba garden store" → \
+              amount 3200, merchant "Dhaba Garden Store", item "Apple \
+              Watch battery repair", category "Shopping"
+            - "500 vegetables at dhaba garden store" → merchant "Dhaba \
+              Garden Store", item "Vegetables", category "Groceries"
+
             **CATEGORY CONFIDENCE.** When multiple categories could fit:
             1. If USER'S FREQUENT MERCHANTS lists the merchant → use \
                whatever category the user historically associated with it
@@ -1030,6 +1055,12 @@ enum SmartExpenseParser {
             - If amount is unclear, return 0.
             - Keep merchant short — the item or place name only, no padding.
             - For meals/snacks/drinks, prefer "Food". For raw groceries, "Groceries".
+            - The category follows what was bought or the service, not the shop's name: \
+              generic shop words ("store", "garden", "mart", "traders") decide only when \
+              nothing bought is mentioned. A gadget repair (phone, watch, laptop, battery) \
+              is Shopping, not Groceries. "Apple" next to Watch/iPhone is the brand.
+            - "repairing apple watch battery 3200 at dhaba garden store" → amount 3200, \
+              merchant "Dhaba Garden Store", item "Apple Watch battery repair", category "Shopping"
 
             Examples:
             - "spent 250 on biryani" → amount 250, merchant "Biryani", item nil, category "Food"
