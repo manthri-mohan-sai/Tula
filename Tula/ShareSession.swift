@@ -6,6 +6,7 @@ import PDFKit
 import UIKit
 import Combine
 import ImageIO
+import os
 
 // MARK: - Memory-Safe Image Decoding
 
@@ -116,7 +117,10 @@ final class ShareSession: ObservableObject {
     @Published var parsingStatus: String = ""
     @Published var availableCategories: [String] = []
     @Published var availableAccounts: [(name: String, id: UUID)] = []
-    @Published var selectedAccountName: String?
+    @Published var selectedAccountID: UUID?
+    var selectedAccountName: String? {
+        availableAccounts.first { $0.id == selectedAccountID }?.name
+    }
 
     /// Set before `start()`: Tula AI couldn't be connected in this share
     /// (signed out, or the app hasn't refreshed its App Check token).
@@ -367,9 +371,11 @@ final class ShareSession: ObservableObject {
             }()
 
             let categoryName = await Self.resolveCategoryName(merchant: merchantName, fmSuggestion: smart?.category)
-            let (categoryNames, accountEntries, matchedAccountName) = await Self.loadPickerData(
+            let pickers = await Self.loadPickerData(
+                merchant: merchantName,
                 paymentMode: smart?.paymentMode ?? rules.paymentMode,
-                cardLast4: smart?.cardLast4 ?? rules.cardLast4
+                cardLast4: smart?.cardLast4 ?? rules.cardLast4,
+                text: rules.rawText
             )
 
             await MainActor.run { [weak self] in
@@ -386,9 +392,9 @@ final class ShareSession: ObservableObject {
                 self.parseWarning = warning
                 self.canRetryAIGate = false
                 self.parsingStatus = ""
-                self.availableCategories = categoryNames
-                self.availableAccounts = accountEntries
-                self.selectedAccountName = matchedAccountName
+                self.availableCategories = pickers.categories
+                self.availableAccounts = pickers.accounts
+                self.selectedAccountID = pickers.accountID
                 self.phase = .preview
             }
         }
@@ -596,12 +602,24 @@ final class ShareSession: ObservableObject {
             return regexResult?.confidenceReason ?? aiHint
         }()
 
-        let (categoryNames, accountEntries, matchedAccountName) = await Self.loadPickerData(
-            paymentMode: smartResult?.paymentMode ?? regexResult?.paymentMode,
-            cardLast4: smartResult?.cardLast4 ?? regexResult?.cardLast4
-        )
+        let paymentMode = smartResult?.paymentMode ?? regexResult?.paymentMode
+        let cardLast4 = smartResult?.cardLast4 ?? regexResult?.cardLast4
         let paymentScreenshot = regexResult?.documentType == .upi
-            || (extractedItems.isEmpty && (smartResult?.paymentMode ?? regexResult?.paymentMode)?.lowercased().contains("upi") == true)
+            || (extractedItems.isEmpty && paymentMode?.lowercased().contains("upi") == true)
+        var pickers = await Self.loadPickerData(
+            merchant: mergedMerchant, paymentMode: paymentMode, cardLast4: cardLast4,
+            text: regexResult?.rawText ?? gateResult?.text
+        )
+        // The gate reads fast and can miss small digits; a payment screenshot
+        // nearly always shows the account, so it's worth one careful read.
+        if isDirectImageMode, !pickers.isAccountFromReceipt,
+           paymentScreenshot || gateResult?.documentType == .upi {
+            let text = await ReceiptStorage.readText(from: image, extensionSafe: true)
+            pickers = await Self.loadPickerData(
+                merchant: mergedMerchant, paymentMode: paymentMode, cardLast4: cardLast4, text: text
+            )
+        }
+        let resolvedPickers = pickers
 
         await MainActor.run { [weak self] in
             guard let self else { return }
@@ -622,9 +640,9 @@ final class ShareSession: ObservableObject {
                 && (gateResult?.shouldCallAI == false)
                 && !forceCloudAI
             self.parsingStatus = ""
-            self.availableCategories = categoryNames
-            self.availableAccounts = accountEntries
-            self.selectedAccountName = matchedAccountName
+            self.availableCategories = resolvedPickers.categories
+            self.availableAccounts = resolvedPickers.accounts
+            self.selectedAccountID = resolvedPickers.accountID
             self.phase = .preview
         }
     }
@@ -656,8 +674,8 @@ final class ShareSession: ObservableObject {
                 merchant: outcome.merchant,
                 fmSuggestion: outcome.aiCategory
             )
-            let (categoryNames, accountEntries, matchedAccountName) = await Self.loadPickerData(
-                paymentMode: nil, cardLast4: outcome.cardLast4
+            let pickers = await Self.loadPickerData(
+                merchant: outcome.merchant, paymentMode: nil, cardLast4: outcome.cardLast4, text: text
             )
 
             await MainActor.run { [weak self] in
@@ -669,9 +687,9 @@ final class ShareSession: ObservableObject {
                 self.categoryName = resolvedCategoryName
                 self.usedSmartParser = outcome.usedAI
                 self.parseWarning = outcome.warning
-                self.availableCategories = categoryNames
-                self.availableAccounts = accountEntries
-                self.selectedAccountName = matchedAccountName
+                self.availableCategories = pickers.categories
+                self.availableAccounts = pickers.accounts
+                self.selectedAccountID = pickers.accountID
                 self.phase = .preview
             }
         }
@@ -785,18 +803,15 @@ final class ShareSession: ObservableObject {
 
         let context = ModelContext(container)
 
-        // Find or pick a default account + category. The extension
-        // doesn't have a UI to pick these, so we use heuristics:
-        // - Account: first account by sortOrder (the user's primary)
-        // - Category: try to match the FM-suggested name, else "Other"
+        // The account shown in the sheet; the first one only if it has gone
+        // since. Category: match the suggested name, else "Other".
         let accountFetch = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)])
         // The share extension can't unlock: vault accounts and private
         // categories are never offered or used here (adding is fine,
         // showing existing private data is not).
         let allAccounts = (try? context.fetch(accountFetch))?.filter { !$0.isArchived && !$0.isVault } ?? []
         let account: Account
-        if let selected = selectedAccountName,
-           let match = allAccounts.first(where: { $0.name == selected }) {
+        if let match = allAccounts.first(where: { $0.id == selectedAccountID }) {
             account = match
         } else if let first = allAccounts.first {
             account = first
@@ -901,8 +916,21 @@ final class ShareSession: ObservableObject {
     /// private ones: the extension can't unlock) and remembered choices.
     @MainActor
     static func itemSortContext(bill: Category?, in context: ModelContext) -> ItemSortContext {
-        let categories = ((try? context.fetch(FetchDescriptor<Category>())) ?? []).filter { !$0.isPrivate }
-        let rules = (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
+        let categories: [Category]
+        do {
+            categories = try context.fetch(FetchDescriptor<Category>()).filter { !$0.isPrivate }
+        } catch {
+            SharedStorage.log.error("Item sorter: categories fetch failed: \(String(describing: error), privacy: .public)")
+            categories = []
+        }
+        let rules: [ItemRule]
+        do {
+            rules = try context.fetch(FetchDescriptor<ItemRule>())
+        } catch {
+            SharedStorage.log.error("Item sorter: item rules fetch failed: \(String(describing: error), privacy: .public)")
+            rules = []
+        }
+        if categories.isEmpty { SharedStorage.log.error("Item sorter has no categories; sorting is hidden") }
         return ItemSortContext(bill: bill, categories: categories, rules: rules)
     }
 
@@ -951,7 +979,15 @@ final class ShareSession: ObservableObject {
                 predicate: #Predicate { !$0.isArchived },
                 sortBy: [SortDescriptor(\.sortOrder)]
             )
-            guard let categories = try? context.fetch(descriptor), !categories.isEmpty else {
+            let categories: [Category]
+            do {
+                categories = try context.fetch(descriptor)
+            } catch {
+                SharedStorage.log.error("Category picker fetch failed: \(String(describing: error), privacy: .public)")
+                return fallback
+            }
+            guard !categories.isEmpty else {
+                SharedStorage.log.error("Shared store has no categories; showing the stock list")
                 return fallback
             }
             return categories.filter { !$0.isPrivate }.map {
@@ -960,15 +996,18 @@ final class ShareSession: ObservableObject {
         }
     }
 
-    private static func loadPickerData(paymentMode: String?, cardLast4: String?) async -> (
-        categories: [String],
-        accounts: [(name: String, id: UUID)],
-        matchedAccount: String?
-    ) {
+    nonisolated struct PickerData: Sendable {
+        var categories: [String] = []
+        var accounts: [(name: String, id: UUID)] = []
+        /// The account to start with; nil only when there are no accounts.
+        var accountID: UUID?
+        /// The receipt itself named `accountID`, rather than past habits.
+        var isAccountFromReceipt = false
+    }
+
+    private static func loadPickerData(merchant: String, paymentMode: String?, cardLast4: String?, text: String?) async -> PickerData {
         return await MainActor.run {
-            guard let container = SharedStorage.makeSharedContainer() else {
-                return ([], [], nil)
-            }
+            guard let container = SharedStorage.makeSharedContainer() else { return PickerData() }
             let context = ModelContext(container)
 
             let catDescriptor = FetchDescriptor<Category>(
@@ -976,73 +1015,20 @@ final class ShareSession: ObservableObject {
                 sortBy: [SortDescriptor(\.sortOrder)]
             )
             let categories = ((try? context.fetch(catDescriptor)) ?? []).filter { !$0.isPrivate }
-            let catNames = categories.map(\.name)
 
             let accDescriptor = FetchDescriptor<Account>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)])
             let accounts = (try? context.fetch(accDescriptor))?.filter { !$0.isArchived && !$0.isVault } ?? []
-            let accEntries = accounts.map { (name: $0.name, id: $0.id) }
 
-            // Strategy 1: card_last4 exact match (strongest signal).
-            // Gemini extracted the last 4 digits directly from the receipt.
-            if let digits = cardLast4, digits.count == 4 {
-                if let match = accounts.first(where: {
-                    guard let acctDigits = $0.last4Digits, acctDigits.count >= 2 else { return false }
-                    return acctDigits.suffix(4) == digits
-                }) {
-                    return (catNames, accEntries, match.name)
-                }
-            }
-
-            let generic: Set<String> = [
-                "bank", "card", "credit", "debit", "cash", "wallet",
-                "account", "savings", "current", "the", "my", "upi"
-            ]
-
-            // Strategy 2: partial digit suffix (2-3 digits) + name match.
-            // When only 2-3 digits were extracted, combine with card-name
-            // matching for a confident result.
-            if let digits = cardLast4, digits.count >= 2, digits.count < 4,
-               let mode = paymentMode?.lowercased(), !mode.isEmpty {
-                for account in accounts {
-                    guard let acctDigits = account.last4Digits, acctDigits.count >= 2 else { continue }
-                    guard acctDigits.hasSuffix(digits) else { continue }
-                    let words = account.name
-                        .lowercased()
-                        .components(separatedBy: .alphanumerics.inverted)
-                        .filter { $0.count >= 3 && !generic.contains($0) }
-                    if words.contains(where: { mode.contains($0) }) {
-                        return (catNames, accEntries, account.name)
-                    }
-                }
-            }
-
-            // Strategy 3: name-word match against paymentMode.
-            if let mode = paymentMode?.lowercased(), !mode.isEmpty {
-                var bestAccount: Account?
-                var bestScore = 0
-                for account in accounts {
-                    let words = account.name
-                        .lowercased()
-                        .components(separatedBy: .alphanumerics.inverted)
-                        .filter { $0.count >= 3 && !generic.contains($0) }
-                    var score = words.filter { mode.contains($0) }.count
-                    // Boost accounts with partial digit match.
-                    if let digits = cardLast4, digits.count >= 2,
-                       let acctDigits = account.last4Digits,
-                       acctDigits.hasSuffix(digits) {
-                        score += 2
-                    }
-                    if score > bestScore {
-                        bestScore = score
-                        bestAccount = account
-                    }
-                }
-                if let match = bestAccount {
-                    return (catNames, accEntries, match.name)
-                }
-            }
-
-            return (catNames, accEntries, nil)
+            let paid = AccountMatcher.matchReceipt(
+                accounts: accounts, last4: cardLast4, paymentMode: paymentMode, text: text
+            ).account
+            let account = paid ?? AccountMatcher.usualAccount(merchant: merchant, among: accounts, in: context)
+            return PickerData(
+                categories: categories.map(\.name),
+                accounts: accounts.map { (name: $0.name, id: $0.id) },
+                accountID: account?.id,
+                isAccountFromReceipt: paid != nil
+            )
         }
     }
 

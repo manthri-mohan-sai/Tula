@@ -155,6 +155,7 @@ struct ReceiptGalleryView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(amountText)
                         .font(.tula(.caption, weight: .bold))
+                        .monospacedDigit()
                     Text(caption)
                         .font(.tula(.caption2))
                         .lineLimit(2)

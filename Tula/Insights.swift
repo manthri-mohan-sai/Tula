@@ -559,7 +559,7 @@ enum InsightEngine {
         switch streak {
         case 3...6: return "Spending under control — \(streak) days on track."
         case 7...13: return "A full week within budget. Great discipline."
-        case 14...29: return "Two weeks of smart spending."
+        case 14...29: return "Two weeks within budget. Nicely done."
         case 30...: return "A month under budget. Impressive restraint."
         default: return "Staying within your daily pace."
         }

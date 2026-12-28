@@ -355,7 +355,7 @@ struct StatsView: View {
                     .planPreviewLock(
                         EntitlementsStore.shared.statsAccess(periodStart: currentRange.start),
                         title: "See your full history with Plus",
-                        message: "Free shows this month and the two before it. Your older data is safe — Plus unlocks every month."
+                        message: "Free shows this month and the two before it. Your older months are kept. Plus shows all of them."
                     )
                 }
                 .adaptiveContentWidth(compactPadding: Spacing.md)
@@ -471,6 +471,7 @@ struct StatsView: View {
                             Spacer()
                             Text(Currency.format(total, code: currencyCode))
                                 .font(.tula(.title3, weight: .bold))
+                                .monospacedDigit()
                                 .foregroundStyle(Color.tulaBrandFallback)
                         }
                     }
@@ -524,18 +525,9 @@ struct StatsView: View {
 
     // MARK: - Period Picker
 
-    /// Native segmented Picker. The hand-rolled glass-on-solid pill
-    /// version had a visual clash — `.glassEffect` on the container with
-    /// an opaque `systemBackground` pill inside read as two competing
-    /// materials. Apple's stock segmented picker handles iOS 26's
-    /// material treatment correctly without custom layering.
     private var periodPicker: some View {
-        Picker("Period", selection: $period) {
-            ForEach(StatsPeriod.allCases) { p in
-                Text(p.shortLabel).tag(p)
-            }
-        }
-        .pickerStyle(.segmented)
+        TulaSegmented(options: StatsPeriod.allCases, selection: period,
+                      label: { $0.shortLabel }, onSelect: { period = $0 })
         .accessibilityHint("Switch between weekly, monthly, and six-month views")
     }
 
@@ -550,8 +542,13 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             heroDateNav
 
-            // The per-day average is its own card below.
-            HeroAmountText(amount: totalThisPeriod, currencyCode: currencyCode, size: 36)
+            // The per-day average is its own card below. The change against last period follows the amount,
+            // sitting on the digits' baseline.
+            HStack(alignment: .lastTextBaseline, spacing: Spacing.sm) {
+                HeroAmountText(amount: totalThisPeriod, currencyCode: currencyCode, size: 36)
+                heroTrailing
+                Spacer(minLength: 0)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Spacing.lg)
@@ -623,23 +620,28 @@ struct StatsView: View {
             }
             .buttonStyle(.plain)
             .disabled(isCurrentPeriod)
+        }
+    }
 
-            if let trend = trendVsPrevious {
-                trendBadge(trend)
-            } else if !isCurrentPeriod {
-                Button {
-                    Haptics.tap()
-                    withAnimation(AppAnimation.gentle) {
-                        periodOffset = 0
-                    }
-                } label: {
-                    Image(systemName: "arrow.uturn.left")
-                        .font(.tula(.caption, weight: .bold))
-                        .foregroundStyle(Color.tulaBrandFallback)
+    /// The trend chip, or a way back to the current period when there's nothing to compare.
+    @ViewBuilder private var heroTrailing: some View {
+        if let trend = trendVsPrevious {
+            trendBadge(trend)
+        } else if !isCurrentPeriod {
+            Button {
+                Haptics.tap()
+                withAnimation(AppAnimation.gentle) {
+                    periodOffset = 0
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Reset to current period")
+            } label: {
+                Image(systemName: "arrow.uturn.left")
+                    .font(.tula(.caption, weight: .bold))
+                    .foregroundStyle(Color.tulaBrandFallback)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Reset to current period")
         }
     }
 
@@ -1099,6 +1101,7 @@ struct StatsView: View {
 
             Text(Currency.format(amount, code: currencyCode))
                 .font(.tula(.title3, weight: .bold))
+                .monospacedDigit()
                 .foregroundStyle(Color.tulaBrandFallback)
 
             Text(date, format: dateFormat)
@@ -1452,15 +1455,9 @@ struct StatsView: View {
                         Haptics.tap()
                         navPath.append(biggestDayFilter(for: date))
                     } label: {
-                        HStack(spacing: 4) {
-                            Text("View all")
-                                .font(.tula(.caption, weight: .semibold))
-                            Image(systemName: "chevron.right")
-                                .font(.tula(.caption2, weight: .bold))
-                        }
-                        .foregroundStyle(Color.tulaBrandFallback)
+                        Text("View all")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.tulaLink)
                 }
             }
 
@@ -1628,6 +1625,7 @@ struct StatsView: View {
 
             Text(Currency.format(item.total, code: currencyCode))
                 .font(.tula(.title3, weight: .bold))
+                .monospacedDigit()
                 .foregroundStyle(Color.tulaBrandFallback)
 
             Text(peakDayName(item.weekday))

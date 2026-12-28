@@ -93,6 +93,11 @@ nonisolated enum TulaType {
         }
         nav.titleTextAttributes = [.font: UIFontMetrics(forTextStyle: .headline).scaledFont(for: uiSans(size: 17, weight: .semibold))]
         UITabBarItem.appearance().setTitleTextAttributes([.font: uiSans(size: 10, weight: .medium)], for: .normal)
+        // TulaSegmented is the system segmented control; give it Tula's type.
+        let segmented = UISegmentedControl.appearance()
+        let segmentFont = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: uiSans(size: 14, weight: .semibold))
+        segmented.setTitleTextAttributes([.font: segmentFont], for: .normal)
+        segmented.setTitleTextAttributes([.font: segmentFont], for: .selected)
     }
 }
 

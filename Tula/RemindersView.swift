@@ -144,7 +144,7 @@ struct RemindersView: View {
                     if summaryEnabled {
                         Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
                     } else {
-                        Text("Receive a daily summary of what you spent, with smart insights.")
+                        Text("A summary of what you spent each evening, and what stood out.")
                     }
                 }
                 .font(.tula(.footnote))

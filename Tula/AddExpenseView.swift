@@ -73,6 +73,7 @@ struct AddExpenseView: View {
     @State private var categoriesExpanded = false
     @State private var savingInProgress: Bool = false
     @State private var showingEMISheet = false
+    @State private var showingMoneyBack = false
     @State private var showingTransfer = false
     /// Holds `PrivateAIGuard` while a private / vault form is on screen.
     @State private var aiGuardHeld = false
@@ -402,15 +403,10 @@ struct AddExpenseView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button {
+                    Button("Cancel") {
                         Haptics.tap()
                         dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.tula(.subheadline, weight: .semibold))
-                            .foregroundStyle(.secondary)
                     }
-                    .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .principal) {
                     if let onSwitchToTransfer, !isEditing {
@@ -573,16 +569,20 @@ struct AddExpenseView: View {
         }
     }
 
-    private enum PushedStep: Hashable { case items, transfer, emi }
+    private enum PushedStep: Hashable { case items, transfer, emi, moneyBack }
 
     /// The second steps of Add expense, pushed inside its sheet rather than stacked on it.
     private var pushedStep: Binding<PushedStep?> {
         Binding(
-            get: { showingItemsEditor ? .items : showingTransfer ? .transfer : showingEMISheet ? .emi : nil },
+            get: {
+                showingItemsEditor ? .items : showingTransfer ? .transfer : showingEMISheet ? .emi
+                    : showingMoneyBack ? .moneyBack : nil
+            },
             set: { step in
                 showingItemsEditor = step == .items
                 showingTransfer = step == .transfer
                 showingEMISheet = step == .emi
+                showingMoneyBack = step == .moneyBack
             }
         )
     }
@@ -614,6 +614,8 @@ struct AddExpenseView: View {
             ) {
                 dismiss()
             }
+        case .moneyBack:
+            ReimbursementSheet(draft: reimburse, amount: amount, paidFrom: selectedAccount?.id, pushed: true) { reimburse = $0 }
         }
     }
 
@@ -1859,7 +1861,10 @@ struct AddExpenseView: View {
                         if receiptImage == nil { receiptEmptyRow }
                         if receiptImage == nil && showsMoneyBack { Divider().padding(.leading, 56) }
                         if showsMoneyBack {
-                            ReimbursementRows(draft: $reimburse, amount: amount, paidFrom: selectedAccount?.id)
+                            ReimbursementRows(draft: $reimburse, amount: amount, paidFrom: selectedAccount?.id) {
+                                amountFocused = false
+                                showingMoneyBack = true
+                            }
                         }
                     }
                 }
@@ -2548,6 +2553,17 @@ struct AddExpenseView: View {
             // On-device text recognition only ever supplements a cloud read;
             // on its own its amounts and merchants are too unreliable to fill.
             let fillRegex = smartResult == nil ? nil : regexResult
+            // For finding the paying account only. The gate reads fast and can
+            // miss small digits, so a payment screenshot gets a careful read.
+            let accountText: String?
+            if smartResult == nil {
+                accountText = nil
+            } else if directMode, smartResult?.cardLast4 == nil,
+               gateResult?.documentType == .upi || smartResult?.paymentMode?.lowercased().contains("upi") == true {
+                accountText = await ReceiptStorage.readText(from: image)
+            } else {
+                accountText = directMode ? gateResult?.text : fillRegex?.rawText
+            }
 
             await MainActor.run {
                 // Cancelled, or a newer read started: this result is no longer wanted.
@@ -2704,19 +2720,24 @@ struct AddExpenseView: View {
                     }
                 }
 
-                // ACCOUNT: try to match a card/bank name from the receipt
-                // to one of the user's accounts. Sources checked in order:
-                //   1. FM-extracted paymentMode ("IndusInd Credit Card")
-                //   2. Raw OCR text (catches "HDFC BANK" printed on receipt)
-                // Only override if the user hasn't manually picked yet.
-                if let matched = resolveAccountFromReceipt(
+                // ACCOUNT: the one the receipt names, else the one last used
+                // at this merchant, else what the form already shows.
+                if let matched = AccountMatcher.matchReceipt(
+                    accounts: activeAccounts,
+                    last4: smartResult?.cardLast4,
                     paymentMode: smartResult?.paymentMode,
-                    cardLast4: smartResult?.cardLast4,
-                    rawText: directMode ? nil : fillRegex?.rawText
-                ) {
+                    text: accountText
+                ).account {
                     accountManuallySet = true
                     withAnimation(.snappy(duration: 0.25)) {
                         selectedAccount = matched
+                    }
+                } else if !accountManuallySet, !splitModeActive, !merchant.isEmpty,
+                          let usual = AccountMatcher.lastAccount(
+                            at: merchant, among: activeAccounts.filter { !$0.isVault }, in: context
+                          ) {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        selectedAccount = usual
                     }
                 }
 
@@ -2849,84 +2870,6 @@ struct AddExpenseView: View {
             }
             .sorted { $0.name.count < $1.name.count }
         return overlaps.first
-    }
-
-    /// Match the receipt's card/bank info to one of the user's accounts.
-    /// Strategies tried in priority order:
-    /// 1. **Exact 4-digit match** — strongest signal, unambiguous.
-    /// 2. **Partial digit suffix + card-name match** — when AI extracts
-    ///    only 2-3 digits (e.g. "43"), combine with name matching for
-    ///    a confident result. Requires BOTH signals to avoid false positives.
-    /// 3. **Name-word match on paymentMode** — distinctive words from the
-    ///    account name ("IndusInd", "HDFC") matched against the AI's
-    ///    paymentMode string.
-    /// 4. **Name-word match on raw OCR text** (FM mode only).
-    private func resolveAccountFromReceipt(paymentMode: String?, cardLast4: String?, rawText: String?) -> Account? {
-        // Strategy 1: direct last-4-digit match from Gemini.
-        if let digits = cardLast4, digits.count == 4 {
-            for account in activeAccounts {
-                guard let acctDigits = account.last4Digits, acctDigits.count >= 2 else { continue }
-                if acctDigits.suffix(4) == digits { return account }
-            }
-        }
-
-        // Build a haystack from all text sources for name matching.
-        var haystack = ""
-        if let pm = paymentMode { haystack += " " + pm.lowercased() }
-        if let raw = rawText { haystack += " " + raw.lowercased() }
-
-        let generic: Set<String> = [
-            "bank", "card", "credit", "debit", "cash", "wallet",
-            "account", "savings", "current", "the", "my", "upi"
-        ]
-
-        // Strategy 2: partial digit suffix (2-3 digits) + name match.
-        // When the AI only extracted 2-3 digits, we combine that with
-        // card-name matching for confidence. "43" alone is ambiguous,
-        // but "43" + "HDFC" in the payment mode is a strong match
-        // against an account named "HDFC Bank" with last4 "8743".
-        if let digits = cardLast4, digits.count >= 2, digits.count < 4, !haystack.isEmpty {
-            for account in activeAccounts {
-                guard let acctDigits = account.last4Digits, acctDigits.count >= 2 else { continue }
-                // Check if the account's stored digits end with the
-                // extracted digits (suffix match).
-                guard acctDigits.hasSuffix(digits) else { continue }
-                // Also require at least one distinctive name-word match
-                // to avoid false positives from digit coincidence.
-                let words = account.name
-                    .lowercased()
-                    .components(separatedBy: .alphanumerics.inverted)
-                    .filter { $0.count >= 3 && !generic.contains($0) }
-                let nameMatch = words.contains { haystack.contains($0) }
-                if nameMatch { return account }
-            }
-        }
-
-        // Strategy 3 & 4: name-word fuzzy match only.
-        guard !haystack.isEmpty else { return nil }
-
-        var bestAccount: Account?
-        var bestScore = 0
-        for account in activeAccounts {
-            let words = account.name
-                .lowercased()
-                .components(separatedBy: .alphanumerics.inverted)
-                .filter { $0.count >= 3 && !generic.contains($0) }
-            var score = words.filter { haystack.contains($0) }.count
-            // Boost accounts that have a digit suffix match even without
-            // meeting the full Strategy 2 bar — a partial digit match
-            // alongside a name match is a stronger signal than name alone.
-            if let digits = cardLast4, digits.count >= 2,
-               let acctDigits = account.last4Digits,
-               acctDigits.hasSuffix(digits) {
-                score += 2
-            }
-            if score > bestScore {
-                bestScore = score
-                bestAccount = account
-            }
-        }
-        return bestAccount
     }
 
     /// The editor's rows as line items, in their order.

@@ -907,7 +907,7 @@ struct HomeView: View {
                 Button("Not Now", role: .cancel) {}
             } message: {
                 Text(
-                    "Tula works great without AI. For smarter category suggestions and receipt parsing, add a free Google Gemini API key in Settings › AI › Use your own key."
+                    "Tula works without AI. To have categories suggested and receipts read, add a free Google Gemini key in Settings › AI › Your own AI key."
                 )
             }
             .sheet(item: $merchantRuleConfirmInsight) { insight in
@@ -969,6 +969,9 @@ struct HomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { homeToolbarContent }
         .task(id: homeKey) { await refreshHome() }
+        .task(id: scenePhase) {
+            if scenePhase == .active { RestoreCatchUp.shared.resumeIfNeeded(container: context.container) }
+        }
         .task(id: home?.recentIDs) {
             // Nil while a new snapshot computes: keep the rows on screen.
             if let ids = home?.recentIDs { refreshRecentRows(ids) }
@@ -1042,6 +1045,7 @@ struct HomeView: View {
                 // Neutral drop shadow only — the category-colored glow was
                 // mixing with the top background gradient.
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 6)
+            if RestoreCatchUp.shared.state != .idle { RestoreCatchUpBar() }
             if !networkMonitor.isConnected {
                 offlineBanner
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -1148,7 +1152,7 @@ struct HomeView: View {
 
             if showOfflineInfo {
                 Text(
-                    "Smart parsing uses a cloud connection. Basic receipt scanning and expense entry work offline."
+                    "Reading entries needs internet. Typing and scanning still work offline."
                 )
                 .font(.tula(.caption2))
                 .foregroundStyle(.secondary)
@@ -1172,8 +1176,8 @@ struct HomeView: View {
 
             Text(
                 smartParseInFlight == 1
-                    ? "Smart parsing…"
-                    : "Smart parsing \(smartParseInFlight) entries…"
+                    ? "Reading your entry…"
+                    : "Reading \(smartParseInFlight) entries…"
             )
             .font(.tula(.subheadline, weight: .medium))
             .foregroundStyle(.primary)
@@ -2429,7 +2433,7 @@ struct HomeView: View {
         // The index already holds every date and amount; fetching them all again stalls the screen.
         let index = SpendingIndex.shared
         let saved = index.isCurrent
-            ? index.records.map { CatchUpDetector.Entry(date: $0.date, amount: $0.paid) }
+            ? index.records.map { CatchUpDetector.Entry(date: $0.date, amount: $0.paid, createdAt: $0.createdAt) }
             : fetchAllExpenses().map { CatchUpDetector.Entry($0) }
         catchUpState = CatchUpDetector.state(
             entries: saved + extra.map { CatchUpDetector.Entry($0) },
@@ -2538,10 +2542,6 @@ struct HomeView: View {
             if rule.isBill {
                 rule.lastPaidDate = occurrence.dueDate
             }
-            NotificationManager.cancelConfirmation(
-                ruleID: rule.id,
-                dueDate: occurrence.dueDate
-            )
             logged += 1
         }
         guard logged > 0 else { return }
@@ -2550,6 +2550,7 @@ struct HomeView: View {
         // one save and one widget refresh for the whole batch.
         context.safeSave()
         WidgetRefresh.refresh(using: context)
+        NotificationPlanner.requestPlan()
         Haptics.success()
         refreshRecurringCaches()
         showToast(logged == 1 ? "1 payment logged" : "\(logged) payments logged")
@@ -2582,10 +2583,7 @@ struct HomeView: View {
             context.safeSave()
             WidgetRefresh.refresh(using: context)
         }
-        NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: date)
-        if rule.isBill {
-            BillReminderEngine.cancelBillNotifications(for: rule.id)
-        }
+        NotificationPlanner.requestPlan()
         refreshRecurringCaches()
         showToast("Skipped")
     }
@@ -2603,7 +2601,7 @@ struct HomeView: View {
             context.safeSave()
             WidgetRefresh.refresh(using: context)
         }
-        NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: date)
+        NotificationPlanner.requestPlan()
         refreshRecurringCaches()
         showToast("Marked as paid")
     }
@@ -2623,7 +2621,7 @@ struct HomeView: View {
             context.safeSave()
             WidgetRefresh.refresh(using: context)
         }
-        NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: date)
+        NotificationPlanner.requestPlan()
         refreshRecurringCaches()
         triggerSavePulse()
         let day = Calendar.current.isDateInToday(paidOn) ? "today" : paidOn.formatted(.dateTime.day().month(.abbreviated))
@@ -4388,6 +4386,7 @@ private struct SpendingCardView: View {
 
             Text(Currency.format(expense.amount, code: currencyCode))
                 .font(.tulaCardAmount)
+                .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(foreground)

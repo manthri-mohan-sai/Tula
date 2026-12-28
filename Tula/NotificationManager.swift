@@ -20,8 +20,10 @@ enum NotificationManager {
     /// times; iOS only shows the prompt once.
     static func requestAuthorization() async -> Bool {
         do {
-            return try await UNUserNotificationCenter.current()
+            let granted = try await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .sound, .badge])
+            if granted { NotificationPlanner.requestPlan() }
+            return granted
         } catch {
             return false
         }
@@ -390,19 +392,20 @@ enum NotificationManager {
             raw: UserDefaults.standard.string(forKey: "noSpendDaysRaw") ?? ""
         ).keys
 
-        // Never nag about days before the user's first expense — otherwise a
-        // day-two user is told they missed a week.
-        var firstDescriptor = FetchDescriptor<Expense>(
-            sortBy: [SortDescriptor(\Expense.date)]
-        )
-        firstDescriptor.fetchLimit = 1
-        let firstEver = (try? context.fetch(firstDescriptor))?.first?.date
+        // Never nag about days before the user's first expense, or before they
+        // began using Tula, or a day-two user is told they missed a week.
+        func earliest(by key: KeyPath<Expense, Date> & Sendable) -> Date? {
+            var descriptor = FetchDescriptor<Expense>(sortBy: [SortDescriptor(key)])
+            descriptor.fetchLimit = 1
+            return (try? context.fetch(descriptor))?.first?[keyPath: key]
+        }
+        let firstDay = [earliest(by: \.date), earliest(by: \.createdAt)].compactMap { $0 }.max()
 
         var missed: [Date] = []
         var cursor = windowStart
         while cursor < today {
             let key = DayKey.string(from: cursor, calendar: calendar)
-            let afterFirst = firstEver.map { cursor >= calendar.startOfDay(for: $0) } ?? false
+            let afterFirst = firstDay.map { cursor >= calendar.startOfDay(for: $0) } ?? false
             if afterFirst, !loggedKeys.contains(key), !noSpend.contains(key) {
                 missed.append(cursor)
             }
@@ -670,10 +673,6 @@ enum NotificationManager {
     static let logCategoryID = "tula.log"
     static let logTextActionID = "tula.log.text"
     static let logNoSpendActionID = "tula.log.nospend"
-    /// Stable identifier prefix for confirmation notification requests.
-    /// Format: `{prefix}{ruleUUID}-{dueDateEpoch}` — both pieces are
-    /// recoverable from the request ID alone if userInfo is ever lost.
-    nonisolated private static let confirmRequestPrefix = "tula.confirm."
 
     /// Registers the iOS notification category that gives confirmation
     /// notifications their two action buttons. Call once at app launch.
@@ -748,82 +747,8 @@ enum NotificationManager {
             )
     }
 
-    /// Schedules a single confirmation notification for the given rule at
-    /// the given due date. Existing request with the same identifier is
-    /// replaced — safe to call repeatedly across app launches.
-    nonisolated static func scheduleConfirmation(ruleID: UUID, ruleName: String,
-                                       amount: Double, currencyCode: String,
-                                       dueDate: Date, isBill: Bool = false,
-                                       isPrivate: Bool = false, autoLogged: Bool = false) {
-        let content = UNMutableNotificationContent()
-        content.title = ruleName
-        let amountStr = Currency.format(amount, code: currencyCode)
-        if autoLogged {
-            // Nothing to answer: Tula logs it. No Log/Skip actions.
-            content.body = "\(amountStr) · Added to today's spending"
-        } else {
-            content.body = isBill
-                ? "\(amountStr) · Due — tap to log payment"
-                : "\(amountStr) · Did you have this?"
-            content.categoryIdentifier = confirmCategoryID
-        }
-        content.sound = .default
-        NotificationPrivacy.apply(to: content, kind: isBill ? .bill : .expense, containsPrivate: isPrivate)
-
-        content.userInfo = [
-            "ruleID": ruleID.uuidString,
-            "ruleName": ruleName,
-            "amount": amount,
-            "currencyCode": currencyCode,
-            "dueDate": dueDate.timeIntervalSince1970
-        ]
-
-        // Calendar trigger fires at the exact date+time. Using
-        // dateComponents (not timeIntervalSince) lets the system
-        // schedule reliably across reboots.
-        let comps = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute],
-            from: dueDate
-        )
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-
-        let id = identifier(for: ruleID, dueDate: dueDate)
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        UNUserNotificationCenter.current().add(request) { error in
-            if let error {
-                // Surface the failure to the diagnostic log so the user
-                // can see what iOS rejected. Common failure modes:
-                //   • Authorization revoked since launch
-                //   • Trigger date is in the past (caller should have
-                //     filtered, but defensive)
-                //   • Quota exceeded (>64 pending notifications app-wide)
-                NotificationDiagnostics.recordScheduleFailure(
-                    ruleID: ruleID,
-                    dueDate: dueDate,
-                    error: error
-                )
-            } else {
-                NotificationDiagnostics.recordScheduleSuccess(
-                    ruleID: ruleID,
-                    dueDate: dueDate
-                )
-            }
-        }
-    }
-
-    /// Lightweight diagnostic counter so the user can see whether
-    /// scheduling is actually attempting to register notifications.
-    /// Counts successes and failures since app launch; the diagnostics
-    /// Settings section reads these to surface "scheduled N, failed M"
-    /// stats to help isolate "the engine isn't running" from "iOS
-    /// rejected our requests" failure modes.
+    /// What the last notification answers were, for diagnosing taps that go nowhere.
     enum NotificationDiagnostics {
-        static var scheduleSuccessCount: Int = 0
-        static var scheduleFailureCount: Int = 0
-        static var lastError: String? = nil
-        static var lastScheduledRuleID: UUID? = nil
-        static var lastScheduledDate: Date? = nil
-
         /// Counts of action-button taps observed by the app. Persisted
         /// in-memory only — survives nothing — but useful for "did the
         /// last tap reach my code" during diagnostic sessions where
@@ -843,17 +768,6 @@ enum NotificationManager {
             case body = "Body"
         }
 
-        static func recordScheduleSuccess(ruleID: UUID, dueDate: Date) {
-            scheduleSuccessCount += 1
-            lastScheduledRuleID = ruleID
-            lastScheduledDate = dueDate
-        }
-
-        static func recordScheduleFailure(ruleID: UUID, dueDate: Date, error: Error) {
-            scheduleFailureCount += 1
-            lastError = "\(error.localizedDescription) (rule \(ruleID.uuidString.prefix(8)), due \(dueDate.formatted(.dateTime.day().month().hour().minute())))"
-        }
-
         /// Records that the user tapped an action button on a delivered
         /// notification. If you tap Log and the diagnostics doesn't
         /// increment, the action handler never ran — i.e. iOS dropped
@@ -869,53 +783,4 @@ enum NotificationManager {
             lastActionLabel = action.rawValue
         }
     }
-
-    /// Cancels all pending confirmation notifications for a given rule.
-    /// Called when the rule is paused, deleted, or has its
-    /// confirmationRequired flag turned off.
-    nonisolated static func cancelConfirmations(for ruleID: UUID) {
-        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
-            let prefix = "\(confirmRequestPrefix)\(ruleID.uuidString)"
-            let idsToCancel = requests
-                .map(\.identifier)
-                .filter { $0.hasPrefix(prefix) }
-            if !idsToCancel.isEmpty {
-                UNUserNotificationCenter.current()
-                    .removePendingNotificationRequests(withIdentifiers: idsToCancel)
-            }
-        }
-    }
-
-    /// Cancels a single pending confirmation notification for a specific
-    /// rule occurrence. Used when the user logs or skips that occurrence
-    /// from inside the app — without this, the queued notification would
-    /// still fire later and ask the user to act on it again, even though
-    /// they've already resolved it.
-    static func cancelConfirmation(ruleID: UUID, dueDate: Date) {
-        let id = identifier(for: ruleID, dueDate: dueDate)
-        UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: [id])
-    }
-
-    /// Cancels every pending confirmation notification across all rules.
-    /// Used when the user toggles off recurring notifications globally.
-    static func cancelAllConfirmations() {
-        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
-            let ids = requests
-                .map(\.identifier)
-                .filter { $0.hasPrefix(confirmRequestPrefix) }
-            if !ids.isEmpty {
-                UNUserNotificationCenter.current()
-                    .removePendingNotificationRequests(withIdentifiers: ids)
-            }
-        }
-    }
-
-    /// Builds the stable per-occurrence identifier. The dueDate is
-    /// floored to whole seconds so identical dates always produce
-    /// identical IDs (iOS will dedupe re-adds).
-    nonisolated private static func identifier(for ruleID: UUID, dueDate: Date) -> String {
-        "\(confirmRequestPrefix)\(ruleID.uuidString)-\(Int(dueDate.timeIntervalSince1970))"
-    }
-
 }

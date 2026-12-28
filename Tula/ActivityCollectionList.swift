@@ -257,9 +257,10 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
     }
 
     private func setEditing(_ editing: Bool) {
-        guard collectionView.isEditing != editing else { return }
-        collectionView.isEditing = editing
-        selection.isEditing = editing
+        // Each on its own: for a two-finger swipe UIKit has already put the list in editing, and
+        // stopping there left the toolbar without Delete, Duplicate and Done.
+        if collectionView.isEditing != editing { collectionView.isEditing = editing }
+        if selection.isEditing != editing { selection.isEditing = editing }
     }
 
     private func expensePaths() -> [IndexPath] {

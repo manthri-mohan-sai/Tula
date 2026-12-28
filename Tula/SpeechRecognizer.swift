@@ -194,7 +194,7 @@ final class SpeechRecognizer: ObservableObject {
                                          options: .duckOthers)
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
-            errorMessage = "Couldn't start audio session."
+            errorMessage = "Couldn't use the microphone. Another app, like a call, may be using it."
             return
         }
 
@@ -240,7 +240,7 @@ final class SpeechRecognizer: ObservableObject {
         do {
             try audioEngine.start()
         } catch {
-            errorMessage = "Couldn't start audio engine."
+            errorMessage = "Couldn't start recording. Try again, or type the expense instead."
             teardownAudio(deactivateSession: true)
             return
         }

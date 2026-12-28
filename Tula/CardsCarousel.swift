@@ -24,6 +24,9 @@ import SwiftUI
 struct CardsCarousel: View {
     let accounts: [Account]
     let namespace: Namespace.ID
+    /// True while a card is zooming to or from its detail: tilt and sheen hold still, so the zoom starts and
+    /// ends on a flat, settled card.
+    var transitioning: Bool = false
     let onTap: (Account) -> Void
     /// Long-press context menu actions. Default no-ops keep older
     /// CardsCarousel call sites compiling without forcing them to
@@ -97,12 +100,14 @@ struct CardsCarousel: View {
                         balance: balances[account.id],
                         monthSpent: monthSpent[account.id] ?? 0,
                         onUpdateBalance: { onUpdateBalance(account) },
-                        onPaid: { onPaid(account) }
+                        onPaid: { onPaid(account) },
+                        transitionID: account.id,
+                        transitionNamespace: namespace,
+                        frozen: transitioning
                     )
                         // ISO width (85.6 × 54 mm) unless the screen is too
                         // narrow; margins below centre it exactly.
                         .frame(width: cardWidth, height: cardHeight)
-                        .matchedTransitionSource(id: account.id, in: namespace)
                         // Off-center cards dim & scale down slightly. As
                         // the user swipes, .interactive lets this happen
                         // continuously rather than only at snap points.
@@ -299,12 +304,18 @@ struct AccountCardView: View {
     var monthSpent: Double = 0
     var onUpdateBalance: () -> Void = {}
     var onPaid: () -> Void = {}
+    /// Where the zoom to the account's detail starts and ends; nil for a card that doesn't open one.
+    var transitionID: UUID? = nil
+    var transitionNamespace: Namespace.ID? = nil
+    /// Holds tilt and sheen still while the zoom runs.
+    var frozen: Bool = false
     @PrimaryCurrency private var currencyCode
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var motionEnabled: Bool { isActive && !reduceMotion }
+    private var motionEnabled: Bool { isActive && !reduceMotion && !frozen }
 
-    private let cornerRadius: CGFloat = 20
+    nonisolated static let cornerRadius: CGFloat = 20
+    private var cornerRadius: CGFloat { Self.cornerRadius }
 
     /// The card's surface color, deepened via `cardified()` so user-picked
     /// brights become refined card tones. Bright blue → deep navy, bright
@@ -365,6 +376,9 @@ struct AccountCardView: View {
             cardContent
         }
         .clipShape(shape)
+        // The zoom's source is the clipped face alone, before rim, shadows and tilt: those drawn into the snapshot
+        // are what made the zoom back soft. Backed in the card colour (a clear backing renders black).
+        .modifier(CardTransitionSource(id: transitionID, namespace: transitionNamespace, color: color))
         // Bevelled rim: brighter along the top-left edge (facing the
         // light), fading out toward the bottom-right.
         .overlay {
@@ -377,11 +391,12 @@ struct AccountCardView: View {
                 lineWidth: 1
             )
         }
-        .modifier(CardMotionTilt(enabled: motionEnabled))
         // Coloured bloom for atmosphere, plus a tight contact shadow for
         // the sense of a physical object resting above the page.
         .shadow(color: color.opacity(0.30), radius: 18, x: 0, y: 12)
         .shadow(color: .black.opacity(0.25), radius: 4, x: 0, y: 2)
+        // Face, rim and shadows lean together, so nothing behind the card shows when it tilts.
+        .modifier(CardMotionTilt(enabled: motionEnabled))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(account.name), \(accountTypeLabel)")
         .accessibilityValue(accessibilityValue)
@@ -651,6 +666,24 @@ private struct CardSheen: View {
 /// A few degrees of 3D tilt following the phone's roll and pitch, as in
 /// Apple Wallet. Reads motion in its own modifier so only the transform
 /// updates at 30 Hz, not the card's content.
+private struct CardTransitionSource: ViewModifier {
+    let id: UUID?
+    let namespace: Namespace.ID?
+    let color: Color
+
+    func body(content: Content) -> some View {
+        if let id, let namespace {
+            content.matchedTransitionSource(id: id, in: namespace) { source in
+                source
+                    .background(color)
+                    .clipShape(RoundedRectangle(cornerRadius: AccountCardView.cornerRadius, style: .continuous))
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct CardMotionTilt: ViewModifier {
     let enabled: Bool
     private var motion: MotionManager { MotionManager.shared }

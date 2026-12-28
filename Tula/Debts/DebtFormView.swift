@@ -76,11 +76,9 @@ struct DebtFormView: View {
             Form {
                 if isNew {
                     Section {
-                        Picker("Direction", selection: $direction) {
-                            Text("I Lent").tag(DebtDirection.lent)
-                            Text("I Borrowed").tag(DebtDirection.borrowed)
-                        }
-                        .pickerStyle(.segmented)
+                        TulaSegmented(options: [DebtDirection.lent, .borrowed], selection: direction,
+                                      label: { $0 == .lent ? "I Lent" : "I Borrowed" },
+                                      onSelect: { direction = $0 })
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                     }

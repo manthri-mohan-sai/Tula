@@ -270,7 +270,7 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .containerUnavailable: return "Couldn't open Tula's database."
-        case .parseFailed: return "Couldn't parse the expense."
+        case .parseFailed: return "Couldn't find an amount in that. Try something like \"Coffee 120\"."
         }
     }
 }

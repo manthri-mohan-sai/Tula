@@ -309,9 +309,47 @@ extension SectionHeader where Trailing == EmptyView {
     }
 }
 
-/// "See all" trailing link with chevron. Uses tint color (brand, or
-/// whatever ancestor `.tint(...)` provides) so it reads as interactive
-/// and meets contrast; the visual weight stays small.
+/// Secondary action drawn as brand text on a light brand tint, so it reads as a button without an arrow.
+/// Chevrons stay for whole rows that open a screen.
+struct TulaLinkButtonStyle: ButtonStyle {
+    /// Stretch to the container's width, for footer actions like "View all and manage".
+    var fullWidth = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(TulaLinkLook(fullWidth: fullWidth))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// The look of `TulaLinkButtonStyle`, for labels a button style can't reach, such as a `Menu`'s.
+struct TulaLinkLook: ViewModifier {
+    var fullWidth = false
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let brand = Color.tulaBrandFallback
+        // Light mode darkens the text so it keeps 4.5:1 on the tint.
+        let ink = scheme == .dark ? brand : brand.mix(with: .black, by: 0.25)
+        content
+            .font(.tula(fullWidth ? .subheadline : .caption, weight: .semibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, fullWidth ? Spacing.lg : 12)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: fullWidth ? 44 : 30)
+            .background(
+                brand.opacity(scheme == .dark ? 0.14 : 0.10),
+                in: RoundedRectangle(cornerRadius: fullWidth ? 12 : 15, style: .continuous)
+            )
+            .contentShape(Rectangle())
+    }
+}
+
+extension ButtonStyle where Self == TulaLinkButtonStyle {
+    static var tulaLink: TulaLinkButtonStyle { TulaLinkButtonStyle() }
+    static var tulaLinkFull: TulaLinkButtonStyle { TulaLinkButtonStyle(fullWidth: true) }
+}
+
+/// "See all" trailing action for section headers.
 ///
 /// Pass `sectionName` so VoiceOver hears "See all recent" rather than a
 /// context-free "See all" repeated for every section.
@@ -329,21 +367,12 @@ struct SeeAllLink: View {
             Haptics.tap()
             action()
         } label: {
-            HStack(spacing: 2) {
-                Text("See all")
-                    .font(.tula(.caption, weight: .semibold))
-                Image(systemName: "chevron.right")
-                    .font(.tula(.caption2, weight: .bold))
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(.tint)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Text("See all")
         }
-        .buttonStyle(.plain)
-        // Keeps the 44pt tap target without making the section header 44pt
-        // tall: the header (and the gap to its content) follows the text.
-        .padding(.vertical, -12)
+        .buttonStyle(.tulaLink)
+        // Keeps a 44pt tap target without making the section header taller.
+        .padding(.vertical, -7)
+        .contentShape(Rectangle().inset(by: -7))
         .accessibilityLabel(sectionName.map { "See all \($0)" } ?? "See all")
     }
 }
@@ -426,6 +455,22 @@ extension View {
             self.navigationSubtitle(text)
         } else {
             self
+        }
+    }
+}
+
+/// The navigation subtitle for systems without one (before iOS 26): the same text as the first line of the
+/// screen's content, under the large title. Shows nothing on iOS 26, where `tulaNavigationSubtitle` shows it.
+struct LegacyNavigationSubtitle: View {
+    let text: String
+
+    var body: some View {
+        if #unavailable(iOS 26.0), !text.isEmpty {
+            Text(text)
+                .font(.tula(.subheadline, weight: .medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

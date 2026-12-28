@@ -180,12 +180,8 @@ struct BudgetFormView: View {
                 .padding(12)
                 .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
             } else {
-                Picker("Scope", selection: $scope) {
-                    ForEach(Scope.allCases) { s in
-                        Text(s.rawValue).tag(s)
-                    }
-                }
-                .pickerStyle(.segmented)
+                TulaSegmented(options: Scope.allCases, selection: scope,
+                              label: { $0.rawValue }, onSelect: { scope = $0 })
                 .accessibilityHint("Choose between category or overall budget")
             }
         }
@@ -277,12 +273,8 @@ struct BudgetFormView: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             SectionHeader(title: "Resets Every")
 
-            Picker("Period", selection: $period) {
-                ForEach(BudgetPeriod.allCases) { p in
-                    Text(p.displayName).tag(p)
-                }
-            }
-            .pickerStyle(.segmented)
+            TulaSegmented(options: BudgetPeriod.allCases, selection: period,
+                          label: { $0.displayName }, onSelect: { period = $0 })
         }
     }
 

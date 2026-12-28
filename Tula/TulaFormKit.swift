@@ -177,39 +177,26 @@ struct TulaSegmented<Value: Hashable>: View {
     let selection: Value?
     let label: (Value) -> String
     let onSelect: (Value) -> Void
+    /// Kept for call sites; the system segmented control shows text only.
     var icon: (Value) -> String? = { _ in nil }
-    var tint: (Value) -> Color = { _ in .tulaBrandFallback }
 
-    private static var spacing: CGFloat { 2 }
-
+    /// The system segmented control: Liquid Glass with press-and-slide on iOS 26, the standard control before.
+    /// Its font is Tula's, set once in `TulaType.applyAppearance()`.
     var body: some View {
-        HStack(spacing: Self.spacing) {
+        Picker("", selection: Binding(
+            get: { selection ?? options.first },
+            set: { value in
+                guard let value, value != selection else { return }
+                Haptics.selection()
+                withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { onSelect(value) }
+            }
+        )) {
             ForEach(options, id: \.self) { option in
-                let on = option == selection
-                Button {
-                    Haptics.selection()
-                    withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { onSelect(option) }
-                } label: {
-                    HStack(spacing: Spacing.xs + 2) {
-                        if let symbol = icon(option) {
-                            Image(systemName: symbol).accessibilityHidden(true)
-                        }
-                        Text(label(option))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .font(.tula(.footnote, weight: .bold))
-                    .foregroundStyle(on ? Color.onBrand : Color.primary.opacity(0.8))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
+                Text(label(option)).tag(Optional(option))
             }
         }
-        .background { selectionPill }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.tulaCardSurface))
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 }
 
@@ -301,24 +288,6 @@ struct TulaFormStepper: View {
 
     private func move(_ delta: Int) {
         withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { onStep(delta) }
-    }
-}
-
-extension TulaSegmented {
-    /// One pill that slides between the equal-width segments and changes tint on the way.
-    /// A single view, not one per segment matched across them: two pills cross-fading while
-    /// they move is what made the switch stutter.
-    private var selectionPill: some View {
-        GeometryReader { proxy in
-            if let index = selection.flatMap(options.firstIndex(of:)) {
-                let gaps = CGFloat(options.count - 1) * Self.spacing
-                let width = (proxy.size.width - gaps) / CGFloat(options.count)
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(tint(options[index]))
-                    .frame(width: width)
-                    .offset(x: CGFloat(index) * (width + Self.spacing))
-            }
-        }
     }
 }
 

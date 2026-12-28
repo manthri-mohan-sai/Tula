@@ -41,6 +41,8 @@ struct SettingsView: View {
     @AppStorage(UserName.key) private var firstName: String = ""
     @AppStorage(UserName.lastKey) private var lastName: String = ""
     @State private var showingBackup = false
+    /// Pages pushed onto Settings' stack. Rows are buttons rather than NavigationLinks so every row draws the same chevron.
+    @State private var route: SettingsRoute?
     @State private var showingExport = false
     @State private var showingReceiptGallery = false
     @State private var showingImport = false
@@ -75,9 +77,12 @@ struct SettingsView: View {
                 appSection
                 aboutSection
             }
+            // Canvas row rhythm: 56pt for one line; rows with a subtitle grow to fit.
+            .environment(\.defaultMinListRowHeight, 56)
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
                 }
@@ -88,6 +93,20 @@ struct SettingsView: View {
             .fullScreenCover(isPresented: $showingOnboarding) { OnboardingView() }
             .sheet(isPresented: $showingReminders) { RemindersView() }
             .sheet(isPresented: $showingBackup) { BackupRestoreView() }
+            .navigationDestination(item: $route) { route in
+                switch route {
+                case .account: AccountSettingsView(onAccountDeleted: { dismiss() })
+                case .plan: PlanSettingsView()
+                case .deliveries: DeliveriesView()
+                case .renewals: RenewalsView()
+                case .reports: ReportSettingsView()
+                case .ai: AISettingsView()
+                case .privacy: PrivacySettingsView()
+                // Pushed onto Settings' stack — don't nest another one.
+                case .notifications: RemindersView(embedInNavigationStack: false)
+                case .siri: SiriShortcutsView()
+                }
+            }
             .sheet(isPresented: $showingExport) { ExportView() }
             .sheet(isPresented: $showingImport) { ImportView() }
             .sheet(isPresented: $showingCurrencyPicker) {
@@ -131,9 +150,7 @@ struct SettingsView: View {
                     Text(currentThemeName)
                         .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.tula(.caption2, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                    rowChevron
                 }
                 .contentShape(Rectangle())
             }
@@ -179,28 +196,14 @@ struct SettingsView: View {
 
     private var accountSection: some View {
         Section {
-            NavigationLink {
-                AccountSettingsView(onAccountDeleted: { dismiss() })
-            } label: {
-                HStack {
-                    settingsLabel("Account", icon: "person.crop.circle.fill", color: .gray)
-                    Spacer()
-                    Text(UserName.fullName(first: firstName, last: lastName) ?? "Add your name")
-                        .font(.tula(.subheadline))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            NavigationLink {
-                PlanSettingsView()
-            } label: {
-                HStack {
-                    settingsLabel("Plan", icon: "crown.fill", color: Color.tulaBrandFallback)
-                    Spacer()
-                    Text(planSummary)
-                        .font(.tula(.subheadline))
-                        .foregroundStyle(.secondary)
-                }
+            settingsLinkRow(
+                title: "Account",
+                icon: "person.crop.circle.fill",
+                color: .gray,
+                trailing: UserName.fullName(first: firstName, last: lastName) ?? "Add your name"
+            ) { route = .account }
+            settingsLinkRow(title: "Plan", icon: "crown.fill", color: Color.tulaBrandFallback, trailing: planSummary) {
+                route = .plan
             }
         }
     }
@@ -233,16 +236,8 @@ struct SettingsView: View {
             settingsLinkRow(title: "Recurring", icon: "arrow.clockwise.circle.fill", color: .orange) {
                 showingRecurring = true
             }
-            NavigationLink {
-                DeliveriesView()
-            } label: {
-                settingsLabel("Daily deliveries", icon: "shippingbox.fill", color: .brown)
-            }
-            NavigationLink {
-                RenewalsView()
-            } label: {
-                settingsLabel("Renewals", icon: "shield.fill", color: .indigo)
-            }
+            settingsLinkRow(title: "Daily deliveries", icon: "shippingbox.fill", color: .brown) { route = .deliveries }
+            settingsLinkRow(title: "Renewals", icon: "shield.fill", color: .indigo) { route = .renewals }
         } header: {
             Text("General")
                 .font(.tula(.subheadline, weight: .medium))
@@ -253,13 +248,9 @@ struct SettingsView: View {
 
     private var dataSection: some View {
         Section {
-            NavigationLink {
-                ReportSettingsView()
-            } label: {
-                settingsLabel("Reports", icon: "calendar.badge.checkmark", color: .teal)
-            }
+            settingsLinkRow(title: "Reports", icon: "calendar.badge.checkmark", color: .teal) { route = .reports }
 
-            settingsLinkRow(title: "Backup & Restore", icon: "externaldrive.fill", color: .gray) {
+            settingsLinkRow(title: "Backup & sync", icon: "externaldrive.fill", color: .gray) {
                 showingBackup = true
             }
 
@@ -315,21 +306,9 @@ struct SettingsView: View {
 
     private var aiPrivacySection: some View {
         Section {
-            NavigationLink {
-                AISettingsView()
-            } label: {
-                settingsLabel("AI", icon: "sparkles", color: .indigo)
-            }
-            NavigationLink {
-                PrivacySettingsView()
-            } label: {
-                HStack {
-                    settingsLabel("Privacy & App Lock", icon: "hand.raised.fill", color: .blue)
-                    Spacer()
-                    Text(privacySummary)
-                        .font(.tula(.subheadline))
-                        .foregroundStyle(.secondary)
-                }
+            settingsLinkRow(title: "AI", icon: "sparkles", color: .indigo) { route = .ai }
+            settingsLinkRow(title: "Privacy & App Lock", icon: "hand.raised.fill", color: .blue, trailing: privacySummary) {
+                route = .privacy
             }
             legalRow(title: "Privacy Policy", icon: "doc.text.magnifyingglass", color: .blue, url: TulaLegal.privacyURL)
         } header: {
@@ -351,23 +330,10 @@ struct SettingsView: View {
 
     private var appSection: some View {
         Section {
-            NavigationLink {
-                // Pushed onto Settings' stack — don't nest another one.
-                RemindersView(embedInNavigationStack: false)
-            } label: {
-                HStack {
-                    settingsLabel("Notifications", icon: "bell.badge.fill", color: .red)
-                    Spacer()
-                    Text(notificationSummary)
-                        .font(.tula(.subheadline))
-                        .foregroundStyle(.secondary)
-                }
+            settingsLinkRow(title: "Notifications", icon: "bell.badge.fill", color: .red, trailing: notificationSummary) {
+                route = .notifications
             }
-            NavigationLink {
-                SiriShortcutsView()
-            } label: {
-                settingsLabel("Siri & Shortcuts", icon: "mic.fill", color: .indigo)
-            }
+            settingsLinkRow(title: "Siri & Shortcuts", icon: "mic.fill", color: .indigo) { route = .siri }
             Toggle(isOn: $hapticsEnabled) {
                 settingsLabel("Haptics", icon: "iphone.radiowaves.left.and.right", color: .indigo)
             }
@@ -428,15 +394,21 @@ struct SettingsView: View {
 
     // MARK: - Row Builders
 
+    /// The one trailing chevron every Settings row uses.
+    private var rowChevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.tula(.caption2, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+    }
+
     /// A row that opens one of Tula's pages in the in-app browser.
     private func legalRow(title: String, icon: String, color: Color, url: URL) -> some View {
         Link(destination: url) {
             HStack {
                 settingsLabel(title, icon: icon, color: color)
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.tula(.caption2, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                rowChevron
             }
             .contentShape(Rectangle())
         }
@@ -464,9 +436,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.tula(.caption2, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                rowChevron
             }
             .contentShape(Rectangle())
         }
@@ -679,7 +649,7 @@ struct GeminiAPIKeyTutorialView: View {
         (
             icon: "checkmark.circle.fill",
             title: "Paste in Tula",
-            detail: "Go back to Settings > Smart Parsing > Configure, paste the key, and tap Save."
+            detail: "Go to Settings › AI › Your own AI key, paste it and tap Save."
         )
     ]
 
@@ -767,7 +737,7 @@ struct GeminiAPIKeyTutorialView: View {
                     .padding(.horizontal, Spacing.xl)
 
                     // Footnote
-                    Text("The free tier includes 1,500 requests/day — more than enough for personal expense tracking. Your key is stored only on your device.")
+                    Text("The free tier includes 1,500 requests/day — more than enough for personal expense tracking. Your key is stored encrypted, and reaches your other phones only through encrypted sync.")
                         .font(.tula(.caption))
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, Spacing.xl)
@@ -785,4 +755,8 @@ struct GeminiAPIKeyTutorialView: View {
         }
         .presentationDetents([.large])
     }
+}
+
+private enum SettingsRoute: Hashable {
+    case account, plan, deliveries, renewals, reports, ai, privacy, notifications, siri
 }

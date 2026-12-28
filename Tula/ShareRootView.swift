@@ -49,7 +49,7 @@ struct ShareRootView: View {
 
     // MARK: - Header
 
-    /// Compact branded header. ✕ left, "Tula" wordmark + sparkle center,
+    /// Compact branded header. Cancel left, "Tula" wordmark + sparkle center,
     /// invisible spacer right for symmetry. The wordmark gives brand
     /// presence without requiring an icon asset bundled in the extension.
     private var headerBar: some View {
@@ -57,13 +57,12 @@ struct ShareRootView: View {
             Button {
                 session.cancel()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
+                Text("Cancel")
+                    .font(.subheadline)
+                    .foregroundStyle(brand)
+                    .frame(width: 64, height: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Cancel")
             Spacer()
             HStack(spacing: 4) {
                 Image(systemName: "sparkles")
@@ -75,7 +74,7 @@ struct ShareRootView: View {
             }
             .accessibilityAddTraits(.isHeader)
             Spacer()
-            Color.clear.frame(width: 44, height: 44)
+            Color.clear.frame(width: 64, height: 44)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -601,16 +600,16 @@ struct ShareRootView: View {
         Menu {
             ForEach(session.availableAccounts, id: \.id) { account in
                 Button {
-                    session.selectedAccountName = account.name
+                    session.selectedAccountID = account.id
                 } label: {
                     HStack {
                         Text(account.name)
-                        if session.selectedAccountName == account.name {
+                        if session.selectedAccountID == account.id {
                             Image(systemName: "checkmark")
                         }
                     }
                 }
-                .accessibilityAddTraits(session.selectedAccountName == account.name ? .isSelected : [])
+                .accessibilityAddTraits(session.selectedAccountID == account.id ? .isSelected : [])
             }
         } label: {
             HStack(spacing: 12) {
@@ -623,7 +622,7 @@ struct ShareRootView: View {
                     .foregroundStyle(.primary)
                 Spacer()
                 HStack(spacing: 4) {
-                    Text(session.selectedAccountName ?? "Default")
+                    Text(session.selectedAccountName ?? "No account")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Image(systemName: "chevron.up.chevron.down")
@@ -636,7 +635,7 @@ struct ShareRootView: View {
             .frame(minHeight: 44)
         }
         .tint(.primary)
-        .accessibilityLabel("Account, \(session.selectedAccountName ?? "default")")
+        .accessibilityLabel("Account, \(session.selectedAccountName ?? "none")")
         .accessibilityHint("Double tap to change")
     }
 

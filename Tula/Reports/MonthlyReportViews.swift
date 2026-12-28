@@ -780,7 +780,7 @@ struct ReportSettingsView: View {
                         } else {
                             Text("Sign in with Apple in Settings › Account to get the report by email.")
                         }
-                        Text("Only the summary numbers above are sent to Tula's server to email you. They're deleted after sending.")
+                        Text("Only the summary totals go to Tula's server to send the email, then they're deleted.")
                     }
                 }
                 .font(.tula(.footnote))
@@ -799,7 +799,7 @@ struct ReportSettingsView: View {
         }
         .navigationTitle("Reports")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Couldn't update", isPresented: Binding(
+        .alert("Couldn't change the email setting", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
         )) {

@@ -65,7 +65,7 @@ struct PlanComparisonView: View {
         return [
             RowGroup(title: "What changes", rows: [
                 Row(title: "Accounts & budgets", free: .value(freeAccountsAndBudgets), plus: .unlimited, pro: .unlimited),
-                Row(title: "Recurring rules", free: .value("\(free.recurring)"), plus: .unlimited, pro: .unlimited),
+                Row(title: "Recurring payments", free: .value("\(free.recurring)"), plus: .unlimited, pro: .unlimited),
                 Row(title: "Stats history", free: .value("\(free.statsMonths) mo"), plus: .value("All"), pro: .value("All")),
                 Row(title: "PDF reports", free: .no, plus: .yes, pro: .yes),
                 Row(title: "Lend & borrow", free: .no, plus: .yes, pro: .yes),

@@ -375,6 +375,7 @@ struct ItemsEditorSheet: View {
             .background(Color(.systemGroupedBackground))
             .background(KeyboardDismissOnTap(isKept: isOnPriceBox))
             .navigationTitle("Items")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: Spacing.sm) {
@@ -776,8 +777,8 @@ struct ItemsEditorSheet: View {
                 if canMove { control(.group, of: id, moveMenu(row)) }
                 Spacer(minLength: 0)
                 control(.price, of: id, priceField(row, id: id, name: name))
-                // Without the group menu there's no Delete in it; empty and uncategorised rows get their own.
-                if !canMove && rows.count > 1 { control(.delete, of: id, deleteButton(id)) }
+                // A named row deletes from the trash on its name line; only a blank row, which has no trash, gets this.
+                if name.isEmpty && rows.count > 1 { control(.delete, of: id, deleteButton(id)) }
             }
             .font(.tula(.subheadline))
             if let change = priceChange(row.wrappedValue) {
@@ -1251,7 +1252,7 @@ struct ItemsEditorSheet: View {
                     .foregroundStyle(Color.tulaBrandFallback)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 36)
-                    .background(Color(.systemBackground).opacity(0.12), in: Capsule())
+                    .background(Color(.systemBackground).opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
         }

@@ -40,6 +40,8 @@ struct CardsView: View {
 
     @Namespace private var cardNamespace
     @State private var navigateAccount: Account?
+    /// Cards hold still from the tap until the zoom back has landed (the binding clears as the pop starts).
+    @State private var cardsFrozen = false
     @State private var editingExpense: Expense?
     @State private var isAddingAccount: Bool = false
     @State private var showingPeople = false
@@ -237,7 +239,12 @@ struct CardsView: View {
         CardsCarousel(
             accounts: displayAccounts,
             namespace: cardNamespace,
+            transitioning: cardsFrozen,
             onTap: { account in
+                // Flatten first, without animation, so the zoom snapshots a settled card.
+                var flat = Transaction()
+                flat.disablesAnimations = true
+                withTransaction(flat) { cardsFrozen = true }
                 navigateAccount = account
             },
             onEdit: { account in
@@ -353,6 +360,16 @@ struct CardsView: View {
         }
         .navigationDestination(isPresented: $showingPeople) {
             PeopleView()
+        }
+        .onChange(of: navigateAccount == nil) { _, closed in
+            if !closed {
+                cardsFrozen = true
+            } else {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if navigateAccount == nil { cardsFrozen = false }
+                }
+            }
         }
         .navigationDestination(item: $navigateAccount) { account in
             AccountDetailView(account: account)

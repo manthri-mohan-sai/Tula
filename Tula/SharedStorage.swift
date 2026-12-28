@@ -8,6 +8,7 @@
 
 import Foundation
 import SwiftData
+import os
 
 /// Shared infrastructure used by both the main Tula app and the
 /// TulaShare extension. Centralizes:
@@ -96,7 +97,12 @@ enum SharedStorage {
     /// app (preserving normal operation) or aborts in the extension.
     @MainActor
     static func makeSharedContainer() -> ModelContainer? {
-        guard let storeURL = sharedStoreURL else { return nil }
+        // One container per process: the share sheet asks several times, and each open costs memory in the extension.
+        if let openedContainer { return openedContainer }
+        guard let storeURL = sharedStoreURL else {
+            log.error("No App Group container; the shared store can't be opened")
+            return nil
+        }
         let schema = SharedStorage.schema
         let configuration = ModelConfiguration(
             schema: schema,
@@ -106,8 +112,19 @@ enum SharedStorage {
             // CloudKit sync (when added) doesn't know where to map.
             cloudKitDatabase: .none
         )
-        return try? ModelContainer(for: schema, configurations: [configuration])
+        do {
+            let container = try ModelContainer(for: schema, configurations: [configuration])
+            openedContainer = container
+            return container
+        } catch {
+            log.error("Shared store failed to open: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
+
+    @MainActor private static var openedContainer: ModelContainer?
+
+    nonisolated static let log = Logger(subsystem: "com.app.Tula", category: "share")
 }
 
 // MARK: - Cross-Process Notifications

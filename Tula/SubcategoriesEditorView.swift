@@ -242,11 +242,9 @@ struct SubcategoriesEditorView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             }
-            Picker("View", selection: $mode.animation(AppAnimation.gentle)) {
-                Text("Spending").tag(Mode.spending)
-                Text("Manage").tag(Mode.manage)
-            }
-            .pickerStyle(.segmented)
+            TulaSegmented(options: [Mode.spending, .manage], selection: mode,
+                          label: { $0 == .spending ? "Spending" : "Manage" },
+                          onSelect: { mode = $0 })
             .onChange(of: mode) { _, _ in Haptics.selection(); renaming = nil }
         }
         .padding(.horizontal, Spacing.xs)
