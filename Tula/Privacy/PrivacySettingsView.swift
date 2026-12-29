@@ -19,8 +19,9 @@ struct PrivacySettingsView: View {
     private let store = EntitlementsStore.shared
 
     @State private var autoLockSeconds = PrivacySettings.autoLockSeconds
-    @State private var shakeToHide = PrivacySettings.shakeToHide
-    @State private var reportIncludesPrivate = PrivacySettings.reportIncludesPrivate
+    // Read from the store, not copied, so a change synced from another phone shows while this screen is open.
+    @AppStorage(PrivacySettings.Keys.shakeToHide, store: PrivacySettings.defaults) private var shakeToHide = false
+    @AppStorage(PrivacySettings.Keys.reportIncludesPrivate, store: PrivacySettings.defaults) private var reportIncludesPrivate = false
     @State private var pinSetup: PINSetupPurpose?
     @State private var showingPaywall = false
     @State private var showingVault = false
@@ -50,6 +51,7 @@ struct PrivacySettingsView: View {
         // a shake, a lock) while this screen is open.
         let _ = (display.hideNumbers, session.lockMode, session.privateRevealed)
         List {
+            Section { FeatureIntroCard(intro: .privacy, framed: false) }
             hideNumbersSection
             appLockSection
             privateSection
@@ -95,13 +97,15 @@ struct PrivacySettingsView: View {
             Toggle(isOn: $shakeToHide) {
                 SettingsRowLabel(title: "Shake to hide numbers", icon: "iphone.radiowaves.left.and.right", color: .indigo)
             }
-            .onChange(of: shakeToHide) { _, value in PrivacySettings.shakeToHide = value }
         } header: {
             Text("Hide numbers")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text("Shows every amount as ₹ •••• — in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
-                .font(.tula(.footnote))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Shows every amount as ₹ •••• — in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
+                    .font(.tula(.footnote))
+                SyncedSettingNote()
+            }
         }
     }
 
@@ -327,8 +331,11 @@ struct PrivacySettingsView: View {
             Text("Monthly report")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
-            Text("Off: private items are left out of the report and its email. On: they're added as a single \u{201C}Private\u{201D} total, never itemised.")
-                .font(.tula(.footnote))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Off: private items are left out of the report and its email. On: they're added as a single \u{201C}Private\u{201D} total, never itemised.")
+                    .font(.tula(.footnote))
+                SyncedSettingNote()
+            }
         }
     }
 
@@ -338,7 +345,6 @@ struct PrivacySettingsView: View {
                 guard await session.requireUnlock(reason: "Unlock to include private items", fresh: true) else { return }
             }
             PrivacySettings.reportIncludesPrivate = include
-            reportIncludesPrivate = include
             MonthlyReportCenter.shared.privacySettingsChanged()
         }
     }
@@ -399,10 +405,7 @@ struct PrivacySettingsView: View {
 
     /// Pending reminders were written with the old setting; write them again.
     private func rescheduleNotifications() {
-        let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(
-            predicate: #Predicate { $0.isBill == true }
-        ))) ?? []
-        BillReminderEngine.scheduleBillReminders(rules: bills)
+        NotificationPlanner.requestPlan()
         NotificationManager.refreshDailyReminder(using: context)
         for debt in (try? context.fetch(FetchDescriptor<Debt>())) ?? [] {
             DebtReminders.reschedule(for: debt)

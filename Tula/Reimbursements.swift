@@ -554,6 +554,7 @@ struct AwaitingReimbursementsView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
             } else {
+                Section { FeatureIntroCard(intro: .moneyBack, framed: false) }
                 Section {
                     summary(groups)
                         .listRowBackground(Color.clear)
@@ -586,9 +587,6 @@ struct AwaitingReimbursementsView: View {
         .navigationTitle("Money back")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !waiting.isEmpty {
-                ToolbarItem(placement: .topBarLeading) { FeatureHelpButton(url: TulaLegal.moneyBackHelpURL) }
-            }
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
         // Pushed inside this list's sheet rather than stacked on it.
@@ -682,13 +680,7 @@ struct AwaitingReimbursementsView: View {
     }
 
     private var emptyState: some View {
-        FeatureHero(
-            icon: "arrow.uturn.backward", tint: Color.tulaBrandFallback,
-            title: "Money back",
-            line: "Work claims and refunds, counted as spending until the money comes back.",
-            helpURL: TulaLegal.moneyBackHelpURL,
-            hint: "Add it when you log or edit an expense."
-        )
+        FeatureHero(intro: .moneyBack, hint: "Add it when you log or edit an expense.")
     }
 
     private func row(_ expense: Expense) -> some View {

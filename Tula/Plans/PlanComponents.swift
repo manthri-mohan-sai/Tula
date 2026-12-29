@@ -118,7 +118,7 @@ extension LimitedResource {
         switch self {
         case .accounts: return "creditcard.fill"
         case .budgets: return "chart.pie.fill"
-        case .recurring: return "arrow.clockwise.circle.fill"
+        case .recurring: return "repeat"
         }
     }
 }

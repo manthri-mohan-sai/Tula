@@ -304,6 +304,7 @@ struct DeliveriesView: View {
                     emptyState
                 } else {
                     LegacyNavigationSubtitle(text: summary)
+                    FeatureIntroCard(intro: .deliveries)
                     ForEach(suppliers.filter(\.hasEarlierDue)) { EarlierDueCard(supplier: $0) }
                     VStack(alignment: .leading, spacing: Spacing.md) {
                         SectionHeader(title: "Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
@@ -335,11 +336,6 @@ struct DeliveriesView: View {
         .navigationTitle("Daily deliveries")
         .tulaNavigationSubtitle(summary)
         .toolbar {
-            if !suppliers.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
-                    FeatureHelpButton(url: TulaLegal.deliveriesHelpURL)
-                }
-            }
             ToolbarItem(placement: .confirmationAction) {
                 Button { adding = true } label: { Image(systemName: "plus") }
                     .accessibilityLabel("Add a delivery")
@@ -401,15 +397,7 @@ struct DeliveriesView: View {
     }
 
     private var emptyState: some View {
-        FeatureHero(
-            icon: "shippingbox.fill",
-            tint: Color.tulaBrandFallback,
-            title: "Daily deliveries",
-            line: "Milk, papers and help at home, counted daily and settled monthly.",
-            helpURL: TulaLegal.deliveriesHelpURL,
-            actionTitle: "Add a delivery",
-            action: { adding = true }
-        )
+        FeatureHero(intro: .deliveries, actionTitle: "Add a delivery", action: { adding = true })
     }
 
     private func wayToPay(_ s: Supplier) -> String {

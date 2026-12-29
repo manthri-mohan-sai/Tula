@@ -362,6 +362,7 @@ struct StatsView: View {
                 .padding(.top, Spacing.md)
                 .padding(.bottom, Spacing.lg)
             }
+            .restoresTabBarOnScrollUp()
             .background {
                 VStack(spacing: 0) {
                     LinearGradient(
@@ -542,12 +543,13 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             heroDateNav
 
-            // The per-day average is its own card below. The change against last period follows the amount,
-            // sitting on the digits' baseline.
+            // The per-day average is its own card below. The change against last period sits at the far right,
+            // with the chip's bottom edge on the amount's baseline.
             HStack(alignment: .lastTextBaseline, spacing: Spacing.sm) {
                 HeroAmountText(amount: totalThisPeriod, currencyCode: currencyCode, size: 36)
+                Spacer(minLength: Spacing.sm)
                 heroTrailing
-                Spacer(minLength: 0)
+                    .alignmentGuide(.lastTextBaseline) { $0[.bottom] }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -994,6 +996,7 @@ struct StatsView: View {
                     )
                 )
                 .interpolationMethod(.monotone)
+                .shadow(color: Color.tulaBrandFallback.opacity(0.25), radius: 6, y: 3)
 
                 LineMark(
                     x: .value("Day", item.label, unit: .day),
@@ -1002,6 +1005,9 @@ struct StatsView: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .lineStyle(StrokeStyle(lineWidth: 3.0, lineCap: .round))
                 .interpolationMethod(.monotone)
+                // Shadow on the marks, not the whole Chart: a view-level shadow re-rasterised the axes,
+                // labels and grid offscreen on every scroll frame.
+                .shadow(color: Color.tulaBrandFallback.opacity(0.25), radius: 6, y: 3)
 
                 // Zero-spend day marker — small dot on the axis so
                 // "no data" and "zero spend" are visually distinct.
@@ -1068,7 +1074,6 @@ struct StatsView: View {
         // ₹5K) and we burn half the chart on empty space.
         .chartYScale(domain: 0...chartYMax)
         .frame(height: 220)
-        .shadow(color: Color.tulaBrandFallback.opacity(0.25), radius: 6, y: 3)
         .animation(AppAnimation.gentle, value: periodOffset)
     }
 

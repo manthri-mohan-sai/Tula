@@ -99,6 +99,10 @@ extension Color {
 struct CategoriesView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    /// Pushed onto another stack (Settings): no stack of its own, and the system back replaces Done.
+    private let pushed: Bool
+
+    init(pushed: Bool = false) { self.pushed = pushed }
     @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
 
     @Query(sort: \Category.sortOrder) private var allCategories: [Category]
@@ -151,7 +155,7 @@ struct CategoriesView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        StackUnlessPushed(pushed: pushed) {
             categoryList
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
@@ -232,8 +236,10 @@ struct CategoriesView: View {
 
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
+                if !pushed {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if activeCategories.count > 1 {

@@ -28,8 +28,6 @@ struct AISettingsView: View {
             Section {
                 hero
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
 
             if usesTulaAI {
                 Section {
@@ -74,32 +72,7 @@ struct AISettingsView: View {
     // MARK: Hero
 
     private var hero: some View {
-        VStack(spacing: Spacing.sm) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.tulaBrandFallback.opacity(0.85), Color.tulaBrandFallback],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 56, height: 56)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(.white)
-            }
-            .accessibilityHidden(true)
-            Text("Tula AI")
-                .font(.tula(.title2, weight: .bold))
-            Text("Log a spend the way you'd say it. Tula reads it and fills in the rest.")
-                .font(.tula(.subheadline))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            // A button, not a NavigationLink: a link inside a list row takes over the whole row.
-            Button("Learn more…") { showingShared = true }
-                .font(.tula(.subheadline, weight: .semibold))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .buttonStyle(.borderless)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.md)
+        FeatureIntroCard(intro: .tulaAI, framed: false, learnMore: { showingShared = true })
     }
 
     // MARK: Usage
@@ -358,10 +331,8 @@ struct AIDataDisclosureView: View {
                 label(title: "Tula AI", detail: "Goes to Google Vertex AI · Plus and Pro", icon: "sparkles", tint: Color.tulaBrandFallback)
                 group("Sent", sent: true, [
                     "What you type or say, or the receipt",
-                    "Your category and subcategory names",
-                    "Your account names, type and last 4 digits",
-                    "Your most-used shops and their usual amounts",
-                    "Today's date",
+                    "Names of your categories and accounts (last 4 digits only)",
+                    "Shops you use often and what you usually spend there",
                 ])
                 group("Not sent", sent: false, [
                     "Private expenses and private categories",
@@ -393,7 +364,6 @@ struct AIDataDisclosureView: View {
 
             Section {
                 example("You say", "Lunch at Paradise 450 from SBI")
-                example("Sent with it", "Your category names, like Food and Groceries\nYour account names, like SBI Bank (ending 7858) and Cash\nToday: Mon, 28 Dec")
                 example("Comes back", "Food · ₹450 · Paradise · SBI Bank · Today")
             } header: {
                 Text("Example with Tula AI").font(.tula(.subheadline, weight: .medium))

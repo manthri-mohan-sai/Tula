@@ -6,6 +6,10 @@ import SwiftData
 struct AccountsView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    /// Pushed onto another stack (Settings): no stack of its own, and the system back replaces Done.
+    private let pushed: Bool
+
+    init(pushed: Bool = false) { self.pushed = pushed }
     @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @PrimaryCurrency private var currencyCode
     /// Vault accounts are managed inside the vault.
@@ -35,11 +39,13 @@ struct AccountsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        StackUnlessPushed(pushed: pushed) {
             ScrollView {
                 VStack(spacing: Spacing.md) {
                     if grouped.isEmpty && archived.isEmpty {
-                        emptyState
+                        FeatureHero(intro: .accounts, actionTitle: "Add an account", action: { showingAddAccount = true })
+                    } else {
+                        FeatureIntroCard(intro: .accounts)
                     }
 
                     ForEach(grouped, id: \.kind) { group in
@@ -57,8 +63,10 @@ struct AccountsView: View {
             .navigationTitle("Accounts")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
+                if !pushed {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -79,35 +87,6 @@ struct AccountsView: View {
     }
 
     // MARK: - Empty state
-
-    private var emptyState: some View {
-        VStack(spacing: Spacing.md) {
-            Image(systemName: "building.columns")
-                .font(.tula(.largeTitle))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .accessibilityHidden(true)
-            Text("No accounts yet")
-                .font(.tula(.headline))
-            Text("Add a bank, card, wallet, or cash account to start tracking balances.")
-                .font(.tula(.subheadline))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button {
-                showingAddAccount = true
-            } label: {
-                Text("Add Account")
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .padding(.horizontal, Spacing.lg)
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.tulaBrandFallback)
-            .foregroundStyle(Color.onBrand)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Spacing.xxxl)
-        .padding(.horizontal, Spacing.xl)
-    }
 
     // MARK: - Group
 
@@ -170,7 +149,7 @@ private struct AccountListRow: View {
     var isPausedByPlan: Bool = false
     @PrimaryCurrency private var currencyCode
 
-    private var color: Color { Color(hex: account.colorHex) }
+    private var color: Color { Color(hex: account.colorHex).legibleTint() }
 
     var body: some View {
         // A row redraws from its model's deletion before the list drops it; never read a deleted model.
@@ -431,7 +410,8 @@ struct AccountFormView: View {
                             .onChange(of: last4Digits) { _, newValue in
                                 let digits = newValue.filter(\.isNumber)
                                 if digits.count > 4 {
-                                    last4Digits = String(digits.prefix(4))
+                                    // A full number typed or pasted ends as its last four.
+                                    last4Digits = String(digits.suffix(4))
                                 } else if digits != newValue {
                                     last4Digits = digits
                                 }

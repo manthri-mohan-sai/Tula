@@ -199,8 +199,8 @@ struct UseYourOwnKeyView: View {
 
     @ViewBuilder
     private var keySection: some View {
-        Section {
-            if hasKey {
+        if hasKey {
+            Section {
                 LabeledContent("API key") {
                     Text("•••• \(String(config.apiKey.suffix(4)))").monospaced().foregroundStyle(.secondary)
                 }
@@ -209,19 +209,16 @@ struct UseYourOwnKeyView: View {
                 checkRow
                 checkFix
                 Button("Remove key", role: .destructive) { confirmRemove = true }
-            } else {
-                Button {
-                    editing = provider
-                } label: {
-                    Text("Add your \(provider.productName) key")
-                        .font(.tula(.body, weight: .semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .foregroundStyle(Color.onBrand)
-                        .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+            } header: {
+                keyHeader
+            } footer: {
+                Text(isSynced ? "Encrypted, and synced to your other phones." : "Encrypted on this iPhone. With sync on, your other phones get it too.")
+                    .font(.tula(.footnote))
+            }
+        } else {
+            // Where to get a key, then the one primary action on its own, below the card,
+            // so the card keeps its corners and the button reads as the next step.
+            Section {
                 Button {
                     openURL(ByokKeyStore.keyPage(provider))
                 } label: {
@@ -230,20 +227,36 @@ struct UseYourOwnKeyView: View {
                 if provider == .gemini {
                     Button { showingGuide = true } label: { Label("Step-by-step guide", systemImage: "list.number") }
                 }
+            } header: {
+                keyHeader
             }
-        } header: {
-            Text("Key")
-                .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Group {
-                if hasKey {
-                    Text(isSynced ? "Encrypted, and synced to your other phones." : "Encrypted on this iPhone. With sync on, your other phones get it too.")
-                } else {
-                    Text("Takes about a minute. Tula checks the key with \(provider.companyName) before saving it.")
+            Section {
+                Button {
+                    editing = provider
+                } label: {
+                    Text("Add your \(provider.productName) key")
+                        .font(.tula(.body, weight: .bold))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(Color.onBrand)
+                        .background(Capsule().fill(Color.tulaBrandFallback))
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(PressableScaleStyle(scale: 0.98))
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            } footer: {
+                Text("Takes about a minute. Tula checks the key with \(provider.companyName) before saving it.")
+                    .font(.tula(.footnote))
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, Spacing.xs)
             }
-            .font(.tula(.footnote))
         }
+    }
+
+    private var keyHeader: some View {
+        Text("Key")
+            .font(.tula(.subheadline, weight: .medium))
     }
 
     private var sharingSection: some View {

@@ -11,6 +11,10 @@ import UniformTypeIdentifiers
 struct ImportView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    /// Pushed onto another stack (Settings): no stack of its own, and the system back replaces Done.
+    private let pushed: Bool
+
+    init(pushed: Bool = false) { self.pushed = pushed }
     @PrimaryCurrency private var currencyCode
 
     @Query private var categories: [Category]
@@ -39,7 +43,7 @@ struct ImportView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        StackUnlessPushed(pushed: pushed) {
             Group {
                 switch step {
                 case .pickFile:
@@ -57,8 +61,10 @@ struct ImportView: View {
             .navigationTitle("Import CSV")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                if !pushed {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
                 }
                 if step == .preview && format == .generic {
                     ToolbarItem(placement: .topBarLeading) {

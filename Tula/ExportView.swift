@@ -8,6 +8,10 @@ import SwiftData
 struct ExportView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    /// Pushed onto another stack (Settings): no stack of its own, and the system back replaces Done.
+    private let pushed: Bool
+
+    init(pushed: Bool = false) { self.pushed = pushed }
     @AppStorage("primaryCurrencyCode") private var currencyCode: String = "INR"
 
     @Query(sort: \Expense.date, order: .reverse) private var allExpenses: [Expense]
@@ -86,6 +90,20 @@ struct ExportView: View {
 
     private static let dayStyle = Date.FormatStyle.dateTime.day().month(.abbreviated).year()
 
+    /// What Export will ask for, matching `PrivacySession.requireUnlock`: nothing once Tula is
+    /// unlocked this session, otherwise the PIN (with Face ID if allowed) or the device's own check.
+    private var unlockHint: String? {
+        guard !privacy.sessionUnlocked else { return nil }
+        let biometric = AppLockManager.isBiometricsAvailable ? AppLockManager.biometricTypeName : nil
+        if privacy.lockMode.usesPIN {
+            if privacy.biometricsAllowed, let biometric { return "You'll confirm with \(biometric) or your Tula PIN first." }
+            return "You'll enter your Tula PIN first."
+        }
+        guard AppLockManager.deviceAuthenticationAvailability().available else { return nil }
+        if let biometric { return "You'll confirm with \(biometric) or your passcode first." }
+        return "You'll enter your passcode first."
+    }
+
     /// The first and last day the period covers so far: a month or year still
     /// running ends today, and All time starts at the first expense.
     private var coveredDays: (first: Date, last: Date) {
@@ -103,10 +121,10 @@ struct ExportView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        StackUnlessPushed(pushed: pushed) {
             ScrollView {
                 VStack(spacing: Spacing.xl) {
-                    TulaFormHero(icon: "square.and.arrow.up", title: countTitle, subtitle: periodLine)
+                    TulaFormHero(icon: "square.and.arrow.up", title: countTitle, subtitle: periodLine, numericTitle: true)
                     periodSection
                     formatSection
                     privacySection
@@ -123,8 +141,10 @@ struct ExportView: View {
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                if !pushed {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
                 }
             }
             .onAppear { recount() }
@@ -415,10 +435,12 @@ struct ExportView: View {
             .buttonStyle(PressableScaleStyle(scale: 0.98))
             .disabled(matchCount == 0 || isExporting || passwordProblem != nil)
             .accessibilityValue(isExporting ? "Exporting" : "")
-            Text("You'll unlock with \(AppLockManager.biometricTypeName), your passcode or Tula PIN first.")
-                .font(.tula(.footnote))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            if let unlockHint {
+                Text(unlockHint)
+                    .font(.tula(.footnote))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
         }
         .padding(.horizontal, Spacing.lg)
         .padding(.top, Spacing.md)

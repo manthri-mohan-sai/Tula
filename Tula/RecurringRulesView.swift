@@ -41,10 +41,13 @@ struct RecurringRulesView: View {
     @State private var leftDue: LeftDuePayment?
 
     let showOnlyOverdue: Bool
+    /// Pushed onto another stack (Settings): no stack of its own, and the system back replaces Done.
+    private let pushed: Bool
 
     @State private var showingAddBill = false
 
-    init(showOnlyOverdue: Bool = false) {
+    init(showOnlyOverdue: Bool = false, pushed: Bool = false) {
+        self.pushed = pushed
         self.showOnlyOverdue = showOnlyOverdue
     }
 
@@ -75,7 +78,7 @@ struct RecurringRulesView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        StackUnlessPushed(pushed: pushed) {
             Group {
                 if showOnlyOverdue {
                     if overdueRules.isEmpty {
@@ -101,12 +104,9 @@ struct RecurringRulesView: View {
             .tulaNavigationSubtitle(showOnlyOverdue ? "" : monthlySubtitle)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
-                }
-                if !showOnlyOverdue && !allRules.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        FeatureHelpButton(url: TulaLegal.recurringHelpURL)
+                if !pushed {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
                     }
                 }
                 if !showOnlyOverdue {
@@ -204,6 +204,9 @@ struct RecurringRulesView: View {
                 LegacyNavigationSubtitle(text: monthlySubtitle)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: Spacing.lg, bottom: 0, trailing: Spacing.lg))
+            }
+            if !showOnlyOverdue {
+                Section { FeatureIntroCard(intro: .recurring, framed: false) }
             }
             ForEach(sections, id: \.title) { section in
                 Section {
@@ -495,15 +498,12 @@ struct RecurringRulesView: View {
 
     private var emptyState: some View {
         FeatureHero(
-            icon: "repeat",
-            tint: Color.tulaBrandFallback,
-            title: "Recurring payments",
-            line: "Rent, bills and subscriptions, logged on the day they're due.",
-            helpURL: TulaLegal.recurringHelpURL,
+            intro: .recurring,
             actionTitle: "Add a payment",
             hint: "Add a bill or an EMI from +.",
             action: { showingAdd = true }
         )
+        .padding(Spacing.lg)
     }
 }
 

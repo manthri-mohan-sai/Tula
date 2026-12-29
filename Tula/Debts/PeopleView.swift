@@ -135,6 +135,9 @@ struct PeopleView: View {
                 ScrollView {
                     LegacyNavigationSubtitle(text: summary(book))
                         .padding(.horizontal, Spacing.lg)
+                    FeatureIntroCard(intro: .lendBorrow)
+                        .padding(.horizontal, Spacing.lg)
+                        .padding(.top, Spacing.sm)
                     content(book)
                 }
                     .safeAreaInset(edge: .bottom) { addButton }
@@ -150,7 +153,6 @@ struct PeopleView: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             if book?.isEmpty == false {
-                ToolbarItem(placement: .topBarTrailing) { FeatureHelpButton(url: TulaLegal.lendBorrowHelpURL) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isSearching = true
@@ -379,14 +381,11 @@ struct PeopleView: View {
     private var emptyState: some View {
         ScrollView {
             FeatureHero(
-                icon: "person.2.fill", tint: Color.tulaBrandFallback,
-                title: "Lend & borrow",
-                line: "Money you lent or borrowed, kept apart from your spending.",
-                helpURL: TulaLegal.lendBorrowHelpURL,
+                intro: .lendBorrow,
                 actionTitle: unlocked ? "Add an entry" : "See Plus",
-                hint: unlocked ? nil : "Lend & borrow comes with Plus.",
                 action: { if unlocked { startNew(.lent) } else { showingPaywall = true } }
             )
+            .padding(Spacing.lg)
         }
     }
 }

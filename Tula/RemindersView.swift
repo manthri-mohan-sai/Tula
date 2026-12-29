@@ -140,14 +140,17 @@ struct RemindersView: View {
                 Text("Daily Summary")
                     .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Group {
-                    if summaryEnabled {
-                        Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
-                    } else {
-                        Text("A summary of what you spent each evening, and what stood out.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Group {
+                        if summaryEnabled {
+                            Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
+                        } else {
+                            Text("A summary of what you spent each evening, and what stood out.")
+                        }
                     }
+                    .font(.tula(.footnote))
+                    SyncedSettingNote()
                 }
-                .font(.tula(.footnote))
             }
 
             Section {

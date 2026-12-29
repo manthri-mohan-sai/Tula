@@ -30,6 +30,18 @@ extension Color {
         return Color(uiColor: tone)
     }
 
+    /// The colour as an icon tint that reads in both appearances: in dark mode, deep colours (navy, maroon)
+    /// are lightened until they're bright enough to see on a dark row; light mode keeps the colour as is.
+    func legibleTint() -> Color {
+        let base = UIColor(self)
+        return Color(uiColor: UIColor { traits in
+            guard traits.userInterfaceStyle == .dark else { return base }
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            return UIColor(hue: h, saturation: min(s, 0.7), brightness: max(b, 0.82), alpha: a)
+        })
+    }
+
     /// WCAG contrast ratio of white text on `color`.
     private static func contrastWithWhite(_ color: UIColor) -> Double {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

@@ -19,6 +19,8 @@ struct TulaFormHero: View {
     let title: String
     var placeholder: String = ""
     var subtitle: String? = nil
+    /// A count or amount: set in Manrope with even-width digits, which roll as the value changes.
+    var numericTitle = false
     @ScaledMetric(relativeTo: .title) private var tile: CGFloat = 64
 
     var body: some View {
@@ -31,7 +33,8 @@ struct TulaFormHero: View {
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityHidden(true)
             Text(title.isEmpty ? placeholder : title)
-                .font(.tulaDisplay(size: 30, relativeTo: .title))
+                .font(numericTitle ? .tula(.title, weight: .bold).monospacedDigit() : .tulaDisplay(size: 30, relativeTo: .title))
+                .contentTransition(numericTitle ? .numericText() : .identity)
                 .foregroundStyle(title.isEmpty ? Color.secondary : Color.primary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -246,6 +249,18 @@ struct TulaFormStepper: View {
         }
         .padding(.horizontal, Spacing.sm)
         .frame(height: height)
+        .contentShape(Rectangle())
+        // Swipe left for later, right for earlier, as on Stats. Simultaneous so the form still scrolls.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 40)
+                .onEnded { value in
+                    let h = value.translation.width
+                    guard abs(h) > abs(value.translation.height) * 1.5 else { return }
+                    let delta = h < 0 ? 1 : -1
+                    guard delta > 0 ? canStepForward : canStepBack else { return }
+                    step(delta)
+                }
+        )
     }
 
     private var labelTransition: AnyTransition {
@@ -261,18 +276,15 @@ struct TulaFormStepper: View {
         Button {
             step(delta)
         } label: {
-            // Drawn at 34 pt inside a 44 pt tap target.
+            // Bare chevrons, as on Stats, inside a 44 pt tap target.
             Image(systemName: symbol)
-                .font(.tula(.footnote, weight: .bold))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color(.tertiarySystemFill)))
+                .font(.tula(.subheadline, weight: .semibold))
+                .foregroundStyle(enabled ? Color.primary : Color(uiColor: .tertiaryLabel))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableScaleStyle())
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
         .accessibilityLabel(label)
         .accessibilityValue(title)
     }

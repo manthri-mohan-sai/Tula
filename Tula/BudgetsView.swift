@@ -249,10 +249,7 @@ struct BudgetsView: View {
             VStack(alignment: .leading, spacing: Spacing.lg) {
                 if overallBudget == nil && allCategoryBudgets.isEmpty {
                     FeatureHero(
-                        icon: "chart.pie.fill", tint: Color.tulaBrandFallback,
-                        title: "Budgets",
-                        line: "Set a limit and see what's safe to spend each day.",
-                        helpURL: TulaLegal.budgetsHelpURL,
+                        intro: .budgets,
                         actionTitle: "Set a monthly budget",
                         hint: "Add limits for groceries, transport or any category from +.",
                         action: { showingOverallEdit = true }
@@ -296,6 +293,7 @@ struct BudgetsView: View {
             .padding(.top, Spacing.sm)
             .padding(.bottom, Spacing.lg)
         }
+        .restoresTabBarOnScrollUp()
         .background {
             VStack(spacing: 0) {
                 LinearGradient(
@@ -1032,6 +1030,9 @@ struct BudgetCard: View {
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color.tulaCardSurface)
+                // Only the card shape casts the shadow. On the whole card it re-rendered every text run
+                // and the ring offscreen for each visible card while scrolling.
+                .shadow(color: tint.opacity(0.08), radius: 10, y: 4)
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .fill(LinearGradient(colors: [tint.opacity(0.10), tint.opacity(0.0)],
@@ -1042,7 +1043,6 @@ struct BudgetCard: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(tint.opacity(status == .healthy ? 0.12 : 0.35), lineWidth: 1)
         )
-        .shadow(color: tint.opacity(0.08), radius: 10, y: 4)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(budget.displayName) budget: \(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode)), \(percentText) used\(badgeText.map { ", \($0)" } ?? "")")

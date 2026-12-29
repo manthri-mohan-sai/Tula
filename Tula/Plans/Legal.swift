@@ -29,6 +29,8 @@ enum TulaLegal {
     static var vaultHelpURL: URL { url(path: "/help/vault") }
     static var budgetsHelpURL: URL { url(path: "/help/budgets") }
     static var catchUpHelpURL: URL { url(path: "/help/catch-up") }
+    static var accountsHelpURL: URL { url(path: "/help/accounts") }
+    static var privacyHelpURL: URL { url(path: "/help/privacy") }
 
     private static func url(path: String) -> URL {
         URL(string: baseURLString + path) ?? URL(fileURLWithPath: "/")

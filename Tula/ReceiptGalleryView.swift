@@ -7,6 +7,10 @@ import SwiftData
 struct ReceiptGalleryView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    /// Pushed onto another stack (Settings): no stack of its own, and the system back replaces Done.
+    private let pushed: Bool
+
+    init(pushed: Bool = false) { self.pushed = pushed }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Only expenses that actually carry a receipt — the predicate keeps
     /// the store from faulting every expense (and its image blob) just
@@ -112,9 +116,11 @@ struct ReceiptGalleryView: View {
             prompt: "Search by merchant, note, or category"
         )
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { dismiss() }
-                    .fontWeight(.semibold)
+            if !pushed {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
             }
         }
         .sheet(item: $editingExpense) { expense in

@@ -468,17 +468,11 @@ struct RenewalsView: View {
         let found = suggestions
         List {
             if renewals.isEmpty && found.isEmpty {
-                FeatureHero(
-                    icon: "shield.fill",
-                    tint: .indigo,
-                    title: "Renewals",
-                    line: "Insurance, warranties and memberships, with a reminder before each one ends.",
-                    helpURL: TulaLegal.renewalsHelpURL,
-                    actionTitle: "Add a renewal",
-                    action: add
-                )
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                FeatureHero(intro: .renewals, actionTitle: "Add a renewal", action: add)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+            } else {
+                Section { FeatureIntroCard(intro: .renewals, framed: false) }
             }
             if !found.isEmpty {
                 Section {
@@ -520,11 +514,6 @@ struct RenewalsView: View {
         .navigationTitle("Renewals")
         .tulaNavigationSubtitle(summary)
         .toolbar {
-            if !(renewals.isEmpty && found.isEmpty) {
-                ToolbarItem(placement: .primaryAction) {
-                    FeatureHelpButton(url: TulaLegal.renewalsHelpURL)
-                }
-            }
             ToolbarItem(placement: .confirmationAction) {
                 Button(action: add) {
                     Image(systemName: canAdd ? "plus" : "lock.fill")
@@ -554,37 +543,46 @@ struct RenewalsView: View {
     private func suggestionRow(_ o: RenewalOfferCenter.Offer) -> some View {
         let merchant = recent.first { $0.id == o.expenseID }?.merchant ?? o.suggestion.provider
         let extends = o.suggestion.extend != nil
-        return VStack(alignment: .leading, spacing: Spacing.sm) {
-            HStack(spacing: Spacing.md) {
-                RenewalIconTile(kind: o.suggestion.kind)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(merchant)
-                        .font(.tula(.subheadline, weight: .semibold))
-                        .lineLimit(1)
-                    Text("\(Currency.format(o.amount.rounded(), code: currencyCode)) · \(o.date.formatted(.dateTime.day().month(.abbreviated)))")
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            HStack(spacing: Spacing.sm) {
-                Button(extends ? "Mark renewed" : "Add renewal") {
-                    if extends || canAdd {
-                        let existing = o.suggestion.extend.flatMap { e in renewals.first { $0.id == e.id } }
-                        form = .init(existing: existing, offer: o)
-                    } else {
-                        showPaywall = true
-                    }
-                }
-                .buttonStyle(.tulaLink)
-                Button("Not a renewal") { offers.decline(o) }
-                    .buttonStyle(.borderless)
-                    .font(.tula(.subheadline, weight: .medium))
+        // One row like the active ones: details on the left, a compact Add and a dismiss × on the right.
+        return HStack(spacing: Spacing.md) {
+            RenewalIconTile(kind: o.suggestion.kind)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(merchant)
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .lineLimit(1)
+                Text("\(Currency.format(o.amount.rounded(), code: currencyCode)) · \(o.date.formatted(.dateTime.day().month(.abbreviated)))")
+                    .font(.tula(.caption))
                     .foregroundStyle(.secondary)
-                    .frame(minHeight: 44)
-                Spacer(minLength: 0)
+                    .lineLimit(1)
             }
-            .padding(.leading, 36 + Spacing.md)
+            Spacer(minLength: Spacing.sm)
+            Button(extends ? "Renewed" : "Add") { accept(o, extends: extends) }
+                .buttonStyle(.tulaLink)
+                .font(.tula(.footnote, weight: .semibold))
+                .accessibilityLabel(extends ? "Mark \(merchant) renewed" : "Add \(merchant) as a renewal")
+            Button { offers.decline(o) } label: {
+                Image(systemName: "xmark")
+                    .font(.tula(.caption, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Not a renewal")
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button("Not a renewal") { offers.decline(o) }
+        }
+    }
+
+    private func accept(_ o: RenewalOfferCenter.Offer, extends: Bool) {
+        if extends || canAdd {
+            let existing = o.suggestion.extend.flatMap { e in renewals.first { $0.id == e.id } }
+            form = .init(existing: existing, offer: o)
+        } else {
+            showPaywall = true
         }
     }
 }

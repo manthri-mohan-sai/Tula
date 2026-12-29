@@ -33,19 +33,12 @@ struct SettingsView: View {
     @State private var showingThemePicker = false
     @State private var themeBeforeEdit: String = ""
     @State private var showingThemeRestartAlert = false
-    @State private var showingAccounts = false
-    @State private var showingCategories = false
-    @State private var showingRecurring = false
     @State private var showingCurrencyPicker = false
     @State private var showingReminders = false
     @AppStorage(UserName.key) private var firstName: String = ""
     @AppStorage(UserName.lastKey) private var lastName: String = ""
-    @State private var showingBackup = false
     /// Pages pushed onto Settings' stack. Rows are buttons rather than NavigationLinks so every row draws the same chevron.
     @State private var route: SettingsRoute?
-    @State private var showingExport = false
-    @State private var showingReceiptGallery = false
-    @State private var showingImport = false
     @State private var showingOnboarding = false
 
     private var notificationSummary: String {
@@ -87,12 +80,8 @@ struct SettingsView: View {
                         .fontWeight(.semibold)
                 }
             }
-            .sheet(isPresented: $showingAccounts) { AccountsView() }
-            .sheet(isPresented: $showingCategories) { CategoriesView() }
-            .sheet(isPresented: $showingRecurring) { RecurringRulesView() }
             .fullScreenCover(isPresented: $showingOnboarding) { OnboardingView() }
             .sheet(isPresented: $showingReminders) { RemindersView() }
-            .sheet(isPresented: $showingBackup) { BackupRestoreView() }
             .navigationDestination(item: $route) { route in
                 switch route {
                 case .account: AccountSettingsView(onAccountDeleted: { dismiss() })
@@ -105,17 +94,17 @@ struct SettingsView: View {
                 // Pushed onto Settings' stack — don't nest another one.
                 case .notifications: RemindersView(embedInNavigationStack: false)
                 case .siri: SiriShortcutsView()
+                case .accounts: AccountsView(pushed: true)
+                case .categories: CategoriesView(pushed: true)
+                case .recurring: RecurringRulesView(pushed: true)
+                case .backup: CloudBackupView()
+                case .export: ExportView(pushed: true)
+                case .importCSV: ImportView(pushed: true)
+                case .receipts: ReceiptGalleryView(pushed: true)
                 }
             }
-            .sheet(isPresented: $showingExport) { ExportView() }
-            .sheet(isPresented: $showingImport) { ImportView() }
             .sheet(isPresented: $showingCurrencyPicker) {
                 CurrencyPickerView(selectedCode: $primaryCurrencyCode)
-            }
-            .sheet(isPresented: $showingReceiptGallery) {
-                NavigationStack {
-                    ReceiptGalleryView()
-                }
             }
         }
     }
@@ -222,7 +211,7 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section {
             settingsLinkRow(title: "Accounts", icon: "creditcard.fill", color: .blue) {
-                showingAccounts = true
+                route = .accounts
             }
             settingsLinkRow(
                 title: "Currency",
@@ -231,16 +220,18 @@ struct SettingsView: View {
                 trailing: "\(Currency.symbol(for: primaryCurrencyCode)) \(primaryCurrencyCode)"
             ) { showingCurrencyPicker = true }
             settingsLinkRow(title: "Categories", icon: "tag.fill", color: .pink) {
-                showingCategories = true
+                route = .categories
             }
-            settingsLinkRow(title: "Recurring", icon: "arrow.clockwise.circle.fill", color: .orange) {
-                showingRecurring = true
+            settingsLinkRow(title: "Recurring", icon: "repeat", color: .orange) {
+                route = .recurring
             }
             settingsLinkRow(title: "Daily deliveries", icon: "shippingbox.fill", color: .brown) { route = .deliveries }
             settingsLinkRow(title: "Renewals", icon: "shield.fill", color: .indigo) { route = .renewals }
         } header: {
             Text("General")
                 .font(.tula(.subheadline, weight: .medium))
+        } footer: {
+            SyncedSettingNote(subject: "Currency")
         }
     }
 
@@ -251,20 +242,20 @@ struct SettingsView: View {
             settingsLinkRow(title: "Reports", icon: "calendar.badge.checkmark", color: .teal) { route = .reports }
 
             settingsLinkRow(title: "Backup & sync", icon: "externaldrive.fill", color: .gray) {
-                showingBackup = true
+                route = .backup
             }
 
             settingsLinkRow(title: "Export", icon: "square.and.arrow.up.fill", color: .teal) {
-                showingExport = true
+                route = .export
             }
             settingsLinkRow(title: "Import", icon: "square.and.arrow.down.fill", color: .indigo) {
-                showingImport = true
+                route = .importCSV
             }
 
             settingsLinkRow(title: "Receipt Gallery", icon: "photo.on.rectangle", color: .orange) {
-                showingReceiptGallery = true
+                route = .receipts
             }
-            Picker(selection: $receiptAutoDeleteDays) {
+            Picker(selection: autoDeleteSelection) {
                 Text("Never").tag(0)
                 Text("30 days").tag(30)
                 Text("90 days").tag(90)
@@ -276,13 +267,25 @@ struct SettingsView: View {
             // Menu style keeps the selected value compact on the trailing edge
             // so a long label + value don't wrap to a second line.
             .pickerStyle(.menu)
+            .alert("Remove older receipt photos?", isPresented: Binding(
+                get: { pendingAutoDelete != nil },
+                set: { if !$0 { pendingAutoDelete = nil } }
+            ), presenting: pendingAutoDelete) { days in
+                Button("Remove", role: .destructive) { receiptAutoDeleteDays = days }
+                Button("Cancel", role: .cancel) {}
+            } message: { days in
+                Text("Photos older than \(Self.autoDeleteLabel(days).lowercased()) will be removed from \(CloudSyncCenter.shared.isEnabled ? "your phones" : "this phone") and the cloud. This can't be undone.")
+            }
         } header: {
             Text("Data")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
             if receiptAutoDeleteDays > 0 {
-                Text("Receipt images are removed from expenses older than \(receiptAutoDeleteLabel.lowercased()); the expenses themselves are kept.")
-                    .font(.tula(.footnote))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Receipt photos older than \(receiptAutoDeleteLabel.lowercased()) are removed from this phone and the cloud. The expenses themselves are kept.")
+                        .font(.tula(.footnote))
+                    SyncedSettingNote()
+                }
             }
         }
     }
@@ -291,8 +294,26 @@ struct SettingsView: View {
     /// 0 = never delete (default).
     @AppStorage("receiptAutoDeleteDays") private var receiptAutoDeleteDays: Int = 0
 
-    private var receiptAutoDeleteLabel: String {
-        switch receiptAutoDeleteDays {
+    /// Turning auto-delete on or shortening it removes photos for good, so it's confirmed first.
+    @State private var pendingAutoDelete: Int?
+
+    private var autoDeleteSelection: Binding<Int> {
+        Binding(
+            get: { receiptAutoDeleteDays },
+            set: { days in
+                if days > 0, receiptAutoDeleteDays == 0 || days < receiptAutoDeleteDays {
+                    pendingAutoDelete = days
+                } else {
+                    receiptAutoDeleteDays = days
+                }
+            }
+        )
+    }
+
+    private var receiptAutoDeleteLabel: String { Self.autoDeleteLabel(receiptAutoDeleteDays) }
+
+    private static func autoDeleteLabel(_ days: Int) -> String {
+        switch days {
         case 0:   return "Never"
         case 30:  return "30 Days"
         case 90:  return "90 Days"
@@ -759,4 +780,5 @@ struct GeminiAPIKeyTutorialView: View {
 
 private enum SettingsRoute: Hashable {
     case account, plan, deliveries, renewals, reports, ai, privacy, notifications, siri
+    case accounts, categories, recurring, backup, export, importCSV, receipts
 }

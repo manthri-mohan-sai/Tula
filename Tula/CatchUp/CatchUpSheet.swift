@@ -132,15 +132,9 @@ struct CatchUpSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.xxl) {
                     if !isAllCaughtUp {
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
+                        VStack(alignment: .leading, spacing: Spacing.md) {
                             LegacyNavigationSubtitle(text: daysLeftSummary)
-                            Text("Days with nothing logged. Add what you spent, or mark them no spend.")
-                                .font(.tula(.subheadline))
-                                .foregroundStyle(.secondary)
-                            Link("Learn more…", destination: TulaLegal.catchUpHelpURL)
-                                .font(.tula(.subheadline, weight: .semibold))
-                                .foregroundStyle(Color.tulaBrandFallback)
-                                .opensLegalPagesInApp()
+                            FeatureIntroCard(intro: .catchUp)
                         }
                     }
                     if isAllCaughtUp {
