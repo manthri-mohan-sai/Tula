@@ -9,6 +9,8 @@
 		<string>com.app.Tula.cloudBackup</string>
 		<string>com.app.tula-native.receiptZip</string>
 	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
