@@ -362,7 +362,7 @@ struct StatsView: View {
                 .padding(.top, Spacing.md)
                 .padding(.bottom, Spacing.lg)
             }
-            .restoresTabBarOnScrollUp()
+            .scrollsToTopOnReselect(.stats)
             .background {
                 VStack(spacing: 0) {
                     LinearGradient(

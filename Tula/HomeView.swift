@@ -933,7 +933,7 @@ struct HomeView: View {
             scrollContent
         }
         .pausesDecorativeMotionWhileScrolling()
-        .restoresTabBarOnScrollUp()
+        .scrollsToTopOnReselect(.home)
         .background { scrollBackground }
         .scrollDismissesKeyboard(.immediately)
         .refreshable {

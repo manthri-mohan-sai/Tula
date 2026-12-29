@@ -486,6 +486,8 @@ struct RootTabView: View {
                 if newValue == .add {
                     Haptics.impact()
                     addExpenseMode = .normal
+                } else if newValue == selectedTab {
+                    TabReselection.shared.reselect(newValue)
                 } else {
                     selectedTab = newValue
                 }
@@ -544,7 +546,7 @@ struct RootTabView: View {
             .accessibilityLabel("Add expense")
             .accessibilityHint("Opens the new expense form")
         }
-        .modifier(MinimizesTabBarOnScroll())
+        .minimizesTabBarOnScroll()
         .background {
             AddTabSelectionGuard(addTabTitle: Self.addTabTitle) {
                 Haptics.impact()
@@ -705,4 +707,16 @@ extension Notification.Name {
     /// this and opens the catch-up sheet, so the notification lands the user
     /// on the flow instead of on Home to go find it.
     static let tulaOpenCatchUp = Notification.Name("tula.openCatchUp")
+}
+
+private extension View {
+    /// iOS 26 shrinks the bar to the current tab while scrolling down; Add stays beside it.
+    @ViewBuilder
+    func minimizesTabBarOnScroll() -> some View {
+        if #available(iOS 26, *) {
+            tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+    }
 }

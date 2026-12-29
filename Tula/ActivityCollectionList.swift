@@ -305,20 +305,6 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    // MARK: Scrolling
-
-    private var lastOffset: CGFloat = 0
-
-    /// Scrolling towards the top brings the full tab bar back, as on the SwiftUI tabs.
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        let inset = scrollView.adjustedContentInset
-        let y = TabBarMinimizer.clampedOffset(y: scrollView.contentOffset.y, topInset: inset.top, bottomInset: inset.bottom,
-                                              contentHeight: scrollView.contentSize.height,
-                                              viewportHeight: scrollView.bounds.height)
-        TabBarMinimizer.shared.scrolled(by: y - lastOffset)
-        lastOffset = y
-    }
-
     // MARK: Selection
 
     func beginSelecting(with id: PersistentIdentifier? = nil) {

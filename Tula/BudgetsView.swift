@@ -293,7 +293,7 @@ struct BudgetsView: View {
             .padding(.top, Spacing.sm)
             .padding(.bottom, Spacing.lg)
         }
-        .restoresTabBarOnScrollUp()
+        .scrollsToTopOnReselect(.budgets)
         .background {
             VStack(spacing: 0) {
                 LinearGradient(
