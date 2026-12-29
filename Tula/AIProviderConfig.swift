@@ -91,8 +91,9 @@ enum AIProvider: String, CaseIterable, Identifiable {
 
 /// Stores cloud AI provider settings (endpoint, key, model).
 /// Endpoint and model live in the App Group's UserDefaults; the key lives in
-/// the Keychain group shared with the share extension, on this device only,
-/// so it never lands in a plist, a device backup or a jailbroken file dump.
+/// the Keychain group shared with the share extension, so it never lands in a
+/// plist, a device backup or a jailbroken file dump. It leaves this phone only
+/// inside encrypted sync (OwnKeyRecord).
 struct CloudAIConfig: Codable {
     var endpoint: String
     var apiKey: String
@@ -109,8 +110,12 @@ struct CloudAIConfig: Codable {
     static let geminiDefault = CloudAIConfig(
         endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         apiKey: "",
-        model: "gemini-2.5-flash"
+        model: "gemini-3.5-flash-lite"
     )
+
+    /// The earlier default. Google shut it down on 1 Dec 2026 and answers with
+    /// the default above, which refuses what 2.5 accepted.
+    static let retiredGeminiModel = "gemini-2.5-flash"
 
     // MARK: - Persistence
 
@@ -171,7 +176,7 @@ struct CloudAIConfig: Codable {
         // provider label "Google Gemini Key") in `model`, which forced a
         // per-request fallback and log noise. Reset to a valid default.
         let m = config.model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !(m.hasPrefix("gemini") || m.hasPrefix("gemma")) {
+        if m == retiredGeminiModel || !(m.hasPrefix("gemini") || m.hasPrefix("gemma")) {
             config.model = CloudAIConfig.geminiDefault.model
         }
         return config

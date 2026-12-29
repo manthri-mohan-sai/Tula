@@ -391,8 +391,12 @@ struct BalanceScale: View, Animatable {
     var stroke: Color = OB.ink
     var accent: Color = OB.accent
     var leftReceipt = true
+    /// A phone on the left pan in place of the receipt.
+    var leftPhone = false
     var leftCoins = 0
     var rightCoins = 3
+    /// Outlines where the right pan's missing coins go.
+    var showsMissingCoins = false
 
     var body: some View {
         Canvas { ctx, size in
@@ -409,13 +413,14 @@ struct BalanceScale: View, Animatable {
             let left = CGPoint(x: 150 - dx, y: 70 - dy), right = CGPoint(x: 150 + dx, y: 70 + dy)
             ctx.stroke(Path { p in p.move(to: left); p.addLine(to: right) }, with: .color(stroke), style: lineStyle)
             ctx.fill(Path(ellipseIn: CGRect(x: 143, y: 45, width: 14, height: 14)), with: .color(accent))
-            pan(ctx, hook: left, receipt: leftReceipt, coins: leftCoins)
-            pan(ctx, hook: right, receipt: false, coins: rightCoins)
+            pan(ctx, hook: left, receipt: leftReceipt && !leftPhone, phone: leftPhone, coins: leftCoins)
+            pan(ctx, hook: right, receipt: false, coins: rightCoins, outlinesMissing: showsMissingCoins)
         }
         .accessibilityHidden(true)
     }
 
-    private func pan(_ ctx: GraphicsContext, hook: CGPoint, receipt: Bool, coins: Int) {
+    private func pan(_ ctx: GraphicsContext, hook: CGPoint, receipt: Bool, phone: Bool = false, coins: Int,
+                     outlinesMissing: Bool = false) {
         let rim = hook.y + 74
         let cord = StrokeStyle(lineWidth: 1.5)
         ctx.stroke(Path { p in p.move(to: hook); p.addLine(to: .init(x: hook.x - 28, y: rim)) }, with: .color(stroke), style: cord)
@@ -433,11 +438,24 @@ struct BalanceScale: View, Animatable {
                            with: .color(c), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
+        if phone {
+            let body = Path(roundedRect: CGRect(x: hook.x - 14, y: rim - 52, width: 28, height: 50), cornerRadius: 6)
+            ctx.fill(body, with: .color(OB.surface))
+            ctx.stroke(body, with: .color(stroke), style: StrokeStyle(lineWidth: 1.8))
+            ctx.stroke(Path { p in p.move(to: .init(x: hook.x - 4, y: rim - 46)); p.addLine(to: .init(x: hook.x + 4, y: rim - 46)) },
+                       with: .color(stroke), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        }
         let spots: [CGPoint] = [.init(x: -10, y: -10), .init(x: 10, y: -10), .init(x: 0, y: -26)]
         for spot in spots.prefix(coins) {
             let c = CGRect(x: hook.x + spot.x - 10, y: rim + spot.y - 10, width: 20, height: 20)
             ctx.fill(Path(ellipseIn: c), with: .color(accent))
             ctx.stroke(Path(ellipseIn: c), with: .color(stroke), style: StrokeStyle(lineWidth: 1.5))
+        }
+        if outlinesMissing {
+            for spot in spots.dropFirst(coins) {
+                let c = CGRect(x: hook.x + spot.x - 9, y: rim + spot.y - 9, width: 18, height: 18)
+                ctx.stroke(Path(ellipseIn: c), with: .color(accent), style: StrokeStyle(lineWidth: 1.6, dash: [3, 3]))
+            }
         }
     }
 }

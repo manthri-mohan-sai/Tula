@@ -15,13 +15,18 @@ enum CatchUpDetector {
     struct Entry {
         let date: Date
         let amount: Double
+        /// When it was entered, as opposed to the day it's for.
+        let createdAt: Date?
 
-        init(date: Date, amount: Double) {
+        init(date: Date, amount: Double, createdAt: Date? = nil) {
             self.date = date
             self.amount = amount
+            self.createdAt = createdAt
         }
 
-        init(_ expense: Expense) { self.init(date: expense.date, amount: expense.amount) }
+        init(_ expense: Expense) {
+            self.init(date: expense.date, amount: expense.amount, createdAt: expense.createdAt)
+        }
     }
 
     /// - Parameters:
@@ -64,9 +69,13 @@ enum CatchUpDetector {
                 truncatedOlderDays: 0
             )
         }
-        // The floor is whichever is later: the user's first expense, or the
-        // horizon they explicitly dismissed to.
+        // The floor is whichever is latest: the user's first expense, the day
+        // they began using Tula (one old receipt or an import would otherwise
+        // count years of missed days), or the horizon they dismissed to.
         var firstDay = calendar.startOfDay(for: firstExpenseDate)
+        if let firstEntry = expenses.lazy.compactMap(\.createdAt).min() {
+            firstDay = max(firstDay, calendar.startOfDay(for: firstEntry))
+        }
         if let notBefore {
             firstDay = max(firstDay, calendar.startOfDay(for: notBefore))
         }

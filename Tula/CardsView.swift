@@ -299,6 +299,7 @@ struct CardsView: View {
             // Until this data's snapshot lands: no stale or zero balances.
             .redacted(reason: accountsSnapshot == nil && previousAccounts == nil ? .placeholder : [])
         }
+        .restoresTabBarOnScrollUp()
         .task(id: accountsKey) { await refreshAccounts() }
         .task(id: recentIDs) {
             if let recentIDs { loadRecentRows(recentIDs) }

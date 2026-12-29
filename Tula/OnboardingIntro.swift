@@ -44,7 +44,7 @@ struct OnboardingIntro: View {
                 .padding(.bottom, 8)
         }
         .background(OB.ground.ignoresSafeArea())
-        .sheet(isPresented: $showingRestore) { WelcomeBackView() }
+        .fullScreenCover(isPresented: $showingRestore) { WelcomeBackView(onStartFresh: onStart) }
     }
 
     private var header: some View {

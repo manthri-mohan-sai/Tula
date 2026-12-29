@@ -48,4 +48,28 @@ struct RecurringNotifyTests {
         #expect(!RecurringEngine.queuesOccurrenceNotices(auto))
         #expect(!RecurringEngine.queuesOccurrenceNotices(confirm))
     }
+
+    @Test("a monthly item plans its next 14 dates, each at 9:00")
+    func noticeDates() throws {
+        let calendar = Calendar.current
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 10)))
+        let netflix = rule(.monthly)
+        netflix.startDate = try #require(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 15)))
+        let dates = RecurringEngine.noticeDates(for: netflix, now: now, calendar: calendar)
+        #expect(dates.count == 14)
+        #expect(dates.first == calendar.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 9)))
+        #expect(Set(dates).count == dates.count)
+    }
+
+    @Test("opened before 9:00 on the due day, a bill still reminds that day")
+    func billOnTheDay() throws {
+        let calendar = Calendar.current
+        let early = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 7)))
+        let bill = rule(.monthly)
+        bill.isBill = true
+        bill.dueDayOfMonth = 28
+        bill.startDate = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        let planned = BillReminderEngine.notifications(for: [bill], now: early)
+        #expect(planned.contains { $0.fireAt == calendar.date(bySettingHour: 9, minute: 0, second: 0, of: early) })
+    }
 }

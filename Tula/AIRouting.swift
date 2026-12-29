@@ -481,9 +481,10 @@ nonisolated enum AIConsent {
 nonisolated enum ByokPreferences {
     private static let overrideKey = "byok.overridesTulaAI"
 
-    /// Pro only: prefer the user's own key over Tula AI.
+    /// Pro only: prefer the user's own key over Tula AI. On unless turned
+    /// off: adding a key means wanting it used.
     static var overridesTulaAI: Bool {
-        get { UserDefaults(suiteName: AIAppGroup.id)?.bool(forKey: overrideKey) ?? false }
+        get { UserDefaults(suiteName: AIAppGroup.id)?.object(forKey: overrideKey) as? Bool ?? true }
         set { UserDefaults(suiteName: AIAppGroup.id)?.set(newValue, forKey: overrideKey) }
     }
 }

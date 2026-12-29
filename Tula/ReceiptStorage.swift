@@ -247,6 +247,15 @@ enum ReceiptStorage {
         let rawTextLength: Int
         let keywordHits: Int
         let hasMoneyPattern: Bool
+        /// What the gate read. Enough to spot the paying account; amounts come from the AI.
+        let text: String
+    }
+
+    /// The image's text, read carefully. For a payment screenshot whose
+    /// account the AI and the gate's quick read both missed.
+    static func readText(from image: UIImage, extensionSafe: Bool = false) async -> String {
+        await quickOCRLinesForGate(image, extensionSafe: extensionSafe, recognitionLevel: .accurate)
+            .joined(separator: "\n")
     }
 
     /// Conservative local gate for direct-image mode.
@@ -357,7 +366,8 @@ enum ReceiptStorage {
             documentType: docType,
             rawTextLength: normalized.count,
             keywordHits: keywordHits,
-            hasMoneyPattern: hasMoneyPattern
+            hasMoneyPattern: hasMoneyPattern,
+            text: ocrLines.joined(separator: "\n")
         )
     }
 

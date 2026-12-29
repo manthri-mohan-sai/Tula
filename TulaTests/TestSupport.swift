@@ -32,10 +32,11 @@ enum TestCalendar {
 }
 
 extension Expense {
-    /// Minimal expense fixture — only `date` and `amount` are read by the
-    /// types these suites cover.
-    static func fixture(on date: Date, amount: Double = 100) -> Expense {
-        Expense(amount: amount, date: date)
+    /// Minimal expense fixture: entered on the day it's for unless `createdAt` says otherwise.
+    static func fixture(on date: Date, amount: Double = 100, createdAt: Date? = nil) -> Expense {
+        let expense = Expense(amount: amount, date: date)
+        expense.createdAt = createdAt ?? date
+        return expense
     }
 }
 

@@ -148,7 +148,7 @@ enum DeliveryBook {
     /// Applies `edit`, brings the expenses of `days` in line, saves, and re-plans the check-ins.
     static func change(_ supplier: Supplier, days: [Date], in context: ModelContext, edit: (Supplier) -> Void) {
         apply(to: supplier, days: days, in: context, edit: edit)
-        Task { await DeliveryCheckIns.rescheduleAll(context: context) }
+        NotificationPlanner.requestPlan()
     }
 
     static func apply(to supplier: Supplier, days: [Date], in context: ModelContext, edit: (Supplier) -> Void) {

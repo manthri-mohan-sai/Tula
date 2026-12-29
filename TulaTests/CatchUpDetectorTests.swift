@@ -215,6 +215,24 @@ struct CatchUpDetectorTests {
         #expect(dates == dates.sorted())
     }
 
+    // MARK: - Old receipts
+
+    @Test("an old receipt doesn't count years of missed days")
+    func oldReceipt() {
+        let recent = (1...7).map { Expense.fixture(on: TestCalendar.day(2026, 8, 25 - $0)) }
+        let old = Expense.fixture(on: TestCalendar.day(2021, 5, 1), createdAt: TestCalendar.day(2026, 8, 10))
+
+        #expect(detect(expenses: recent + [old]).truncatedOlderDays == 8)  // 10 to 17 August
+    }
+
+    @Test("a first day spent logging last week leaves nothing missed")
+    func backfilledFirstDay() {
+        let today = TestCalendar.day(2026, 8, 25)
+        let expenses = [18, 21, 25].map { Expense.fixture(on: TestCalendar.day(2026, 8, $0), createdAt: today) }
+
+        #expect(detect(expenses: expenses).unloggedCount == 0)
+    }
+
     // MARK: - Dismissal watermark
 
     @Test("newestUnloggedDate is the most recent missed day")

@@ -36,8 +36,7 @@ struct LoggedPayment: Identifiable {
         }
         context.safeSave()
         WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
-        for payment in payments { NotificationManager.cancelConfirmation(ruleID: rule.id, dueDate: payment.due) }
-        rescheduleBills(in: context)
+        NotificationPlanner.requestPlan()
         let last = payments.last ?? (due: .now, paidOn: .now)
         return LoggedPayment(
             rule: rule, name: rule.name, amount: amount ?? rule.amount, due: last.due, paidOn: last.paidOn,
@@ -76,7 +75,7 @@ struct LoggedPayment: Identifiable {
     private func finish(in context: ModelContext) {
         context.safeSave()
         WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
-        Self.rescheduleBills(in: context)
+        NotificationPlanner.requestPlan()
     }
 
     private func expense(_ recordID: UUID, in context: ModelContext) -> Expense? {
@@ -85,12 +84,6 @@ struct LoggedPayment: Identifiable {
 
     private func transfer(_ recordID: UUID, in context: ModelContext) -> Transfer? {
         try? context.fetch(FetchDescriptor<Transfer>(predicate: #Predicate { $0.id == recordID })).first
-    }
-
-    /// Drops the paid bill's leftover reminders and queues the next one's.
-    private static func rescheduleBills(in context: ModelContext) {
-        let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(predicate: #Predicate { $0.isBill == true }))) ?? []
-        BillReminderEngine.scheduleBillReminders(rules: bills)
     }
 }
 

@@ -42,9 +42,9 @@ enum ModelDeletion {
     }
 
     static func delete(_ rule: RecurringRule, in context: ModelContext) {
-        // Pending confirmations would still fire for a deleted rule.
-        NotificationManager.cancelConfirmations(for: rule.id)
         context.delete(rule)
+        // Its pending notifications go with it, once the caller has saved.
+        NotificationPlanner.requestPlan()
     }
 
     private static func all<T: PersistentModel>(_ type: T.Type, in context: ModelContext) -> [T] {

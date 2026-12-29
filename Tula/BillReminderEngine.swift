@@ -1,6 +1,5 @@
 import Foundation
 import SwiftData
-import UserNotifications
 
 /// Schedules advance-warning notifications for bill-type recurring rules.
 /// Bills get reminders at `reminderDaysBefore`, 1 day before, and on the
@@ -60,92 +59,35 @@ enum BillReminderEngine {
 
     // MARK: - Notification scheduling
 
-    /// Schedule bill reminder notifications for all active bill rules.
-    /// Called on app launch and whenever bill rules change.
-    static func scheduleBillReminders(rules: [RecurringRule]) {
-        // Cancel all existing bill notifications first
-        cancelAllBillNotifications()
-
-        let calendar = Calendar.current
-        let now = Date.now
+    /// Each bill's coming reminders at 9:00: some days before, the day before and on the day.
+    static func notifications(for rules: [RecurringRule], now: Date, calendar: Calendar = .current) -> [PlannedNotification] {
         let currencyCode = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
         let scope = PrivacyScopeStore.load()
 
-        for rule in rules where rule.isBill && !rule.isPaused {
-            guard let dueDate = RecurringEngine.reminderDate(for: rule, now: now) else { continue }
-            let dueStart = calendar.startOfDay(for: dueDate)
+        return rules.filter { $0.isBill && !$0.isPaused }.flatMap { rule -> [PlannedNotification] in
+            guard let dueDate = RecurringEngine.reminderDate(for: rule, now: now) else { return [] }
+            // "Notify me" off: only the due-day reminder; a missed bill costs money.
+            let offsets = rule.notify ? Set([0, 1, max(rule.reminderDaysBefore, 1)]) : [0]
+            let amount = Currency.format(rule.amount, code: currencyCode)
 
-            // Schedule reminders: N days before, 1 day before, and on due day
-            let reminderOffsets: [Int] = {
-                // "Notify me" off: only the due-day reminder; a missed bill costs money.
-                guard rule.notify else { return [0] }
-                var offsets = [0, 1]  // Due day and 1 day before
-                if rule.reminderDaysBefore > 1 {
-                    offsets.append(rule.reminderDaysBefore)
+            return offsets.compactMap { offset in
+                guard let day = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: dueDate)),
+                      let fireAt = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day),
+                      fireAt > now
+                else { return nil }
+                let copy = switch offset {
+                case 0: (title: "\(rule.name) is due today", body: "\(amount) · Tap to mark as paid.")
+                case 1: (title: "\(rule.name) due tomorrow", body: "\(amount) · Don't forget to pay.")
+                default: (title: "\(rule.name) due in \(offset) days", body: "\(amount) · Heads up on your upcoming bill.")
                 }
-                return Array(Set(offsets)).sorted(by: >)  // Deduplicate and sort
-            }()
-
-            for offset in reminderOffsets {
-                guard let reminderDate = calendar.date(byAdding: .day, value: -offset, to: dueStart) else { continue }
-                // Don't schedule past notifications
-                guard reminderDate > now else { continue }
-
-                let content = UNMutableNotificationContent()
-                content.sound = .default
-                content.categoryIdentifier = NotificationManager.billCategoryID
-
-                let amountStr = Currency.format(rule.amount, code: currencyCode)
-
-                if offset == 0 {
-                    content.title = "\(rule.name) is due today"
-                    content.body = "\(amountStr) · Tap to mark as paid."
-                } else if offset == 1 {
-                    content.title = "\(rule.name) due tomorrow"
-                    content.body = "\(amountStr) · Don't forget to pay."
-                } else {
-                    content.title = "\(rule.name) due in \(offset) days"
-                    content.body = "\(amountStr) · Heads up on your upcoming bill."
-                }
-
-                NotificationPrivacy.apply(to: content, kind: .bill, containsPrivate: scope.isPrivate(rule))
-
-                content.userInfo = [
-                    "ruleID": rule.id.uuidString,
-                    "type": "bill"
-                ]
-
-                // Schedule at 9 AM on the reminder day
-                var comps = calendar.dateComponents([.year, .month, .day], from: reminderDate)
-                comps.hour = 9
-                comps.minute = 0
-
-                let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-                let id = "\(billPrefix)\(rule.id.uuidString)-\(offset)"
-                let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-                UNUserNotificationCenter.current().add(request) { _ in }
-            }
-        }
-    }
-
-    /// Cancel all pending bill notification requests.
-    static func cancelAllBillNotifications() {
-        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
-            let ids = requests.filter { $0.identifier.hasPrefix(billPrefix) }.map(\.identifier)
-            if !ids.isEmpty {
-                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
-            }
-        }
-    }
-
-    /// Cancel pending bill notifications for a specific rule.
-    /// Called when a bill is skipped or paused so its reminders stop firing.
-    static func cancelBillNotifications(for ruleID: UUID) {
-        let prefix = "\(billPrefix)\(ruleID.uuidString)"
-        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
-            let ids = requests.filter { $0.identifier.hasPrefix(prefix) }.map(\.identifier)
-            if !ids.isEmpty {
-                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+                let text = NotificationPrivacy.resolve(title: copy.title, body: copy.body, kind: .bill,
+                                                       containsPrivate: scope.isPrivate(rule),
+                                                       detail: PrivacySettings.notificationDetail)
+                return PlannedNotification(
+                    id: "\(billPrefix)\(rule.id.uuidString)-\(offset)", kind: .bill, fireAt: fireAt,
+                    title: text.title, body: text.body, categoryID: NotificationManager.billCategoryID,
+                    info: ["ruleID": rule.id.uuidString, "type": "bill"]
+                )
             }
         }
     }

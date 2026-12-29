@@ -18,10 +18,8 @@ enum DeliveryCheckIns {
     static let cameActionID = "tula.checkin.came"
     static let missedActionID = "tula.checkin.missed"
     private static let identifierPrefix = "tula.checkin."
-    /// Days ahead to schedule; rescheduled at launch, on edits and on marks.
+    /// Days ahead to plan; `NotificationPlan` keeps the soonest that fit.
     static let daysAhead = 7
-    /// Leaves room under iOS's 64 pending requests for bills, renewals and reminders.
-    static let maxPending = 40
 
     static func handles(categoryID id: String) -> Bool {
         id == deliveryCategoryID || id == serviceCategoryID
@@ -66,46 +64,23 @@ enum DeliveryCheckIns {
         }
     }
 
-    /// Replaces every pending check-in with the next ones, earliest first,
-    /// up to `maxPending`. Asks for nothing: without permission it only clears.
-    static func rescheduleAll(context: ModelContext) async {
-        let center = UNUserNotificationCenter.current()
-        let stale = await center.pendingNotificationRequests()
-            .map(\.identifier)
-            .filter { $0.hasPrefix(identifierPrefix) }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
-
-        let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional || status == .ephemeral else { return }
-
-        let now = Date.now
-        let suppliers = (try? context.fetch(FetchDescriptor<Supplier>())) ?? []
-        let upcoming = suppliers
-            .flatMap { supplier in checkInDates(for: supplier, from: now).map { (supplier, $0) } }
-            .sorted { $0.1 < $1.1 }
-            .prefix(maxPending)
-        for (supplier, at) in upcoming {
-            try? await center.add(request(for: supplier, at: at))
+    static func notifications(for supplier: Supplier, from now: Date) -> [PlannedNotification] {
+        let isGeneric = NotificationPrivacy.mustBeGeneric(containsPrivate: false)
+        return checkInDates(for: supplier, from: now).map { date in
+            let dayKey = DayKey.string(from: date)
+            return PlannedNotification(
+                id: "\(identifierPrefix)\(supplier.id.uuidString).\(dayKey)", kind: .checkIn, fireAt: date,
+                title: isGeneric ? "Tula" : title(supplier),
+                body: isGeneric ? (supplier.isService ? "Did they come today?" : "Did today's delivery come?") : dueLine(supplier),
+                categoryID: supplier.isService ? serviceCategoryID : deliveryCategoryID,
+                threadID: "tula.checkin",
+                info: ["supplierID": supplier.id.uuidString, "day": dayKey]
+            )
         }
     }
 
-    private static func request(for supplier: Supplier, at date: Date) -> UNNotificationRequest {
-        let calendar = Calendar.current
-        let dayKey = DayKey.string(from: date)
-        let content = UNMutableNotificationContent()
-        if NotificationPrivacy.mustBeGeneric(containsPrivate: false) {
-            content.title = "Tula"
-            content.body = supplier.isService ? "Did they come today?" : "Did today's delivery come?"
-        } else {
-            content.title = supplier.isService ? "Is \(supplier.name) here today?" : "Did the \(supplier.shortTitle.lowercased()) come?"
-            content.body = dueLine(supplier)
-        }
-        content.categoryIdentifier = supplier.isService ? serviceCategoryID : deliveryCategoryID
-        content.threadIdentifier = "tula.checkin"
-        content.userInfo = ["supplierID": supplier.id.uuidString, "day": dayKey]
-        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-        return UNNotificationRequest(identifier: "\(identifierPrefix)\(supplier.id.uuidString).\(dayKey)", content: content,
-                                     trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+    private static func title(_ supplier: Supplier) -> String {
+        supplier.isService ? "Is \(supplier.name) here today?" : "Did the \(supplier.shortTitle.lowercased()) come?"
     }
 
     /// "Usually 8:00 AM" or "Due 9:00–10:00 AM".
@@ -144,6 +119,6 @@ enum DeliveryCheckIns {
         DeliveryBook.apply(to: supplier, days: [day], in: context) {
             $0.setQuantity(action == cameActionID ? max(1, $0.usualQuantity(on: day)) : 0, on: day)
         }
-        await rescheduleAll(context: context)
+        await NotificationPlanner.planNow()
     }
 }
