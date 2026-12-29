@@ -105,6 +105,48 @@ enum FMContextBuilder {
         )
     }
 
+    /// Prompt text for the user's own key: exactly what Tula AI receives (`cloudContext` plus the
+    /// time, which Tula AI sends as `now`). Recent expenses, spending pace and category habits stay
+    /// in `build(...)`, which only the on-device model sees.
+    nonisolated static func cloudContextText(_ context: TulaAICloudContext,
+                                             now: Date = .now,
+                                             calendar: Calendar = .current) -> String {
+        var sections = [timeContext(now: now, calendar: calendar)]
+        if !context.merchants.isEmpty {
+            sections.append("""
+            USER'S FREQUENT MERCHANTS (most-used first):
+            \(context.merchants.joined(separator: ", "))
+            """)
+        }
+        if !context.ranges.isEmpty {
+            let ranges = context.ranges.map { "\"\($0.merchant)\": \(Int($0.low))-\(Int($0.high))" }
+            sections.append("""
+            MERCHANT AMOUNT RANGES (typical spend at each place):
+            \(ranges.joined(separator: ", "))
+            If the parsed amount is wildly outside a merchant's range, the amount likely has a \
+            transcription error. Prefer the reading that falls within the typical range.
+            """)
+        }
+        if !context.corrections.isEmpty {
+            let entries = context.corrections.map { "\"\($0.from)\" → \"\($0.to)\"" }
+            sections.append("""
+            LEARNED CORRECTIONS (apply the same fix when you see the left side):
+            \(entries.joined(separator: ", "))
+            """)
+        }
+        let subcategories = context.subcategories
+            .filter { !$0.value.isEmpty }
+            .sorted { $0.key < $1.key }
+            .map { "- \($0.key): \($0.value.joined(separator: ", "))" }
+        if !subcategories.isEmpty {
+            sections.append("""
+            SUBCATEGORIES BY CATEGORY (sort items into these):
+            \(subcategories.joined(separator: "\n"))
+            """)
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
     /// Build a TIME-ONLY context block — no DB access. **Not MainActor-
     /// isolated**, so callers without a live ModelContext (share
     /// extension, tests, off-main-actor pipelines) can use this safely.

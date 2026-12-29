@@ -327,6 +327,7 @@ struct TulaApp: App {
     /// report, refreshed on each foreground.
     private func runForegroundRefresh() {
         let container = sharedContainer
+        AIReaderSettings.migrateIfNeeded()
         SettingsRecord.startObserving()
         NotificationPlanner.use(container)
         NotificationPlanner.requestPlan()

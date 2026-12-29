@@ -2,11 +2,10 @@
 //  UseYourOwnKeyView.swift
 //  Tula
 //
-//  Settings › AI › Your own AI key (Plus and Pro). Connect a Google Gemini
-//  or OpenAI key for unlimited receipt scans and AI entries, billed by the
-//  provider. The key is checked against the provider when it is added, kept in
-//  the Keychain and synced encrypted (OwnKeyRecord); requests go straight to
-//  the provider.
+//  Settings › Tula AI › Gemini or OpenAI API key (Plus and Pro), billed by the
+//  provider. A new key is checked, then saved only once the user allows sending
+//  entries to the provider. It's kept in the Keychain and synced encrypted
+//  (OwnKeyRecord); requests go straight to the provider.
 //
 
 import SwiftUI
@@ -20,7 +19,8 @@ struct UseYourOwnKeyView: View {
     @Environment(\.modelContext) private var context
     @State private var checker = ByokChecker.shared
     @State private var editing: ByokProvider?
-    @State private var pendingConsent: AIConsent.Subject?
+    /// A saved key not yet allowed (set up before consent moved into the key flow).
+    @State private var askingConsent = false
     @State private var confirmRemove = false
     @State private var showingGuide = false
     @State private var model = ""
@@ -30,130 +30,53 @@ struct UseYourOwnKeyView: View {
 
     private var checking: Bool { checker.running.contains(provider) }
     private var isSynced: Bool { CloudSyncCenter.shared.isEnabled && CloudSyncCenter.shared.pause == .none }
-    private var isPro: Bool { EntitlementsStore.shared.access(.tulaAi).isGranted }
     private var provider: ByokProvider { providerRaw == AIProvider.openAI.rawValue ? .openAI : .gemini }
     private var config: CloudAIConfig { _ = version; return ByokKeyStore.load(provider) }
     private var hasKey: Bool { !config.apiKey.isEmpty }
-    private var sharingAllowed: Bool { _ = version; return AIConsent.isGranted(.byok(provider)) }
+    private var allowed: Bool { _ = version; return AIConsent.isGranted(.byok(provider)) }
+
+    /// What reads entries once this key is gone: Tula AI if the plan has it and it's allowed.
+    private var removalNote: String {
+        let fallsBackToTulaAI = EntitlementsStore.shared.access(.tulaAi).isGranted && AIConsent.isGranted(.tulaAI)
+        return "Remove the key to stop sending entries to \(provider.companyName). "
+            + (fallsBackToTulaAI ? "Tula AI reads them instead, using your monthly allowance." : "This iPhone reads them instead.")
+    }
 
     var body: some View {
         List {
-            hero
             providerSection
             keySection
-            if isPro && hasKey { prioritySection }
-            if hasKey { sharingSection }
             if hasKey { advancedSection }
         }
-        .navigationTitle("Your own AI key")
+        .navigationTitle("\(provider.keyName) API key")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(provider.rawValue)-\(version)") { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: OwnKeyRecord.arrived)) { _ in version += 1 }
         .sheet(item: $editing) { p in
-            ByokKeySheet(provider: p) {
-                changed()
-                if !AIConsent.isGranted(.byok(p)) {
-                    Task { try? await Task.sleep(for: .seconds(0.6)); pendingConsent = .byok(p) }
-                }
-            }
+            ByokKeySheet(provider: p) { changed() }
         }
-        .sheet(item: $pendingConsent) { subject in
-            AIConsentSheet(subject: subject) { decision in
-                AIConsent.record(decision, for: subject)
-                pendingConsent = nil
+        .sheet(isPresented: $askingConsent) {
+            AIConsentSheet(subject: .byok(provider)) { decision in
+                if decision == .granted { AIConsent.record(.granted, for: .byok(provider)) }
+                askingConsent = false
                 changed()
             }
         }
         .sheet(isPresented: $showingGuide) { GeminiAPIKeyTutorialView() }
-        .confirmationDialog("Remove your \(provider.productName) key?", isPresented: $confirmRemove, titleVisibility: .visible) {
+        .confirmationDialog("Remove your \(provider.keyName) key?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove key", role: .destructive) {
                 ByokKeyStore.save(provider, key: "", model: config.model, endpoint: config.endpoint)
+                // The next key asks again before it's used.
+                AIConsent.reset(.byok(provider))
                 checker.forget(provider)
                 changed()
             }
         } message: {
-            Text((isSynced ? "It goes from your other phones too. " : "")
-                 + (isPro ? "Tula AI keeps working within your plan's limits." : "AI scans and entries go back to your plan's limits."))
+            Text(removalNote + (isSynced ? " It's removed from your other phones too." : ""))
         }
     }
 
     // MARK: Sections
-
-    private static let tileSize: CGFloat = 48
-
-    private var hero: some View {
-        Section {
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                HStack(spacing: Spacing.md) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(LinearGradient(colors: [Color.tulaBrandFallback, Color.tulaBrandFallback.opacity(0.7)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: Self.tileSize, height: Self.tileSize)
-                        Image(systemName: "key.horizontal.fill")
-                            .font(.tula(.title3, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Unlimited with your own key").font(.tula(.headline))
-                        statusLine
-                    }
-                }
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    benefit("infinity", "No scan or entry limits from Tula")
-                    benefit("creditcard", "Billed by your provider. Gemini has a free tier")
-                    benefit("lock.fill", "Encrypted, so only your phones can read it")
-                }
-            }
-            .padding(.vertical, Spacing.xs)
-        }
-    }
-
-    @ViewBuilder
-    private var statusLine: some View {
-        let result = checker.latest[provider]
-        Group {
-            if !hasKey {
-                Text("Not connected").foregroundStyle(.secondary)
-            } else if checking {
-                statusLabel("Checking…", icon: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
-            } else {
-                switch result?.outcome {
-                case .working, .none:
-                    statusLabel("Connected · \(provider.companyName) \(provider.productName)", icon: "checkmark.circle.fill").foregroundStyle(.green)
-                case .offline:
-                    statusLabel("Saved · couldn't check offline", icon: "wifi.slash").foregroundStyle(.secondary)
-                case .rejected:
-                    statusLabel("Key not accepted", icon: "exclamationmark.circle.fill").foregroundStyle(.red)
-                default:
-                    statusLabel(result?.summary ?? "", icon: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                }
-            }
-        }
-        .font(.tula(.subheadline))
-    }
-
-    /// Icon and text set tight together; a Label here takes the list's wide icon column.
-    private func statusLabel(_ text: String, icon: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: icon).accessibilityHidden(true)
-            Text(text)
-        }
-    }
-
-    private func benefit(_ icon: String, _ text: String) -> some View {
-        // Icons centred in a column as wide as the key tile, so each line's text starts where the title does.
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
-            Image(systemName: icon)
-                .font(.tula(.footnote, weight: .semibold))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .frame(width: Self.tileSize, alignment: .center)
-                .accessibilityHidden(true)
-            Text(text).font(.tula(.subheadline))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
 
     private var providerSection: some View {
         Section {
@@ -164,20 +87,10 @@ struct UseYourOwnKeyView: View {
                     changed()
                 } label: {
                     HStack(spacing: Spacing.md) {
-                        ProviderMark(provider: p)
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text("\(p.companyName) \(p.productName)").foregroundStyle(.primary)
-                                if p == .gemini {
-                                    Text("Recommended")
-                                        .font(.tula(.caption2, weight: .semibold))
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Color.tulaBrandFallback.opacity(0.15), in: Capsule())
-                                        .foregroundStyle(Color.tulaBrandFallback)
-                                }
-                            }
-                            Text(p == .gemini ? "Free tier, great with receipts" : "Pay as you go")
-                                .font(.tula(.caption)).foregroundStyle(.secondary)
+                            Text(p.keyName).foregroundStyle(.primary)
+                            Text(p == .gemini ? "Google · has a free tier" : "Pay as you go")
+                                .font(.tula(.footnote)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if p == provider {
@@ -205,6 +118,10 @@ struct UseYourOwnKeyView: View {
                     Text("•••• \(String(config.apiKey.suffix(4)))").monospaced().foregroundStyle(.secondary)
                 }
                 .accessibilityLabel("API key ending in \(String(config.apiKey.suffix(4)))")
+                if !allowed {
+                    // A key from before consent moved into the key flow, or synced from another phone.
+                    Button("Allow \(provider.keyName) to read entries") { askingConsent = true }
+                }
                 Button("Replace key") { editing = provider }
                 checkRow
                 checkFix
@@ -212,7 +129,9 @@ struct UseYourOwnKeyView: View {
             } header: {
                 keyHeader
             } footer: {
-                Text(isSynced ? "Encrypted, and synced to your other phones." : "Encrypted on this iPhone. With sync on, your other phones get it too.")
+                Text(allowed
+                     ? removalNote + " " + (isSynced ? "Encrypted, and synced to your other phones." : "Encrypted on this iPhone. With sync on, your other phones get it too.")
+                     : "This key isn't used until you allow it.")
                     .font(.tula(.footnote))
             }
         } else {
@@ -257,47 +176,6 @@ struct UseYourOwnKeyView: View {
     private var keyHeader: some View {
         Text("Key")
             .font(.tula(.subheadline, weight: .medium))
-    }
-
-    private var sharingSection: some View {
-        Section {
-            Toggle(isOn: Binding(
-                get: { sharingAllowed },
-                set: { allowed in
-                    if allowed { pendingConsent = .byok(provider) } else {
-                        AIConsent.record(.declined, for: .byok(provider))
-                        changed()
-                    }
-                }
-            )) {
-                Text("Send entries to \(provider.companyName)")
-            }
-            .tint(Color.tulaBrandFallback)
-        } footer: {
-            Group {
-                Text(sharingAllowed
-                     ? "What you type, say or scan goes straight from this iPhone to \(provider.companyName) under your account. Private items are never sent."
-                     : "Off: your key isn't used until you allow it.")
-            }
-            .font(.tula(.footnote))
-        }
-    }
-
-    private var prioritySection: some View {
-        Section {
-            Toggle("Use my key first", isOn: Binding(
-                get: { _ = version; return ByokPreferences.overridesTulaAI },
-                set: { ByokPreferences.overridesTulaAI = $0; changed() }
-            ))
-            .tint(Color.tulaBrandFallback)
-        } footer: {
-            Group {
-                Text(ByokPreferences.overridesTulaAI
-                     ? "Your key handles everything; Tula AI steps in if it fails."
-                     : "Tula AI handles everything within your plan; your key takes over at the limit.")
-            }
-            .font(.tula(.footnote))
-        }
     }
 
     private var advancedSection: some View {
@@ -431,24 +309,8 @@ struct UseYourOwnKeyView: View {
     }
 }
 
-/// A coloured initial for each provider; brand logos aren't bundled.
-private struct ProviderMark: View {
-    let provider: ByokProvider
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(provider == .gemini ? Color.blue : Color(white: 0.15))
-                .frame(width: 32, height: 32)
-            Image(systemName: provider == .gemini ? "sparkle" : "circle.hexagongrid.fill")
-                .font(.tula(.subheadline, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Add key
-
+/// Paste a key: it's checked with the provider, then saved only once the user allows
+/// sending entries to it. Declining throws the key away and changes nothing.
 struct ByokKeySheet: View {
     let provider: ByokProvider
     let onSaved: () -> Void
@@ -458,6 +320,8 @@ struct ByokKeySheet: View {
     @State private var reveal = false
     @State private var verifying = false
     @State private var problem: String?
+    @State private var askingConsent = false
+    @State private var consent: AIConsent.Decision?
     @FocusState private var focused: Bool
 
     private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -518,9 +382,15 @@ struct ByokKeySheet: View {
                 }
             }
             .onAppear { focused = true }
-            .interactiveDismissDisabled(verifying)
+            .interactiveDismissDisabled(verifying || askingConsent)
         }
         .presentationDetents([.medium, .large])
+        .sheet(isPresented: $askingConsent, onDismiss: finishConsent) {
+            AIConsentSheet(subject: .byok(provider), context: .keyFlow) { decision in
+                consent = decision
+                askingConsent = false
+            }
+        }
     }
 
     private var placeholder: String { provider == .gemini ? "AIza…" : "sk-…" }
@@ -539,12 +409,36 @@ struct ByokKeySheet: View {
                 problem = "\(provider.companyName) didn't accept this key. Check that you copied all of it."
                 Haptics.warning()
             default:
-                // Offline, out of credit or busy: keep the key; the screen shows its state.
-                ByokKeyStore.save(provider, key: trimmed, model: current.model, endpoint: current.endpoint)
-                Haptics.success()
-                onSaved()
-                dismiss()
+                // Offline, out of credit or busy still keeps the key; the screen shows its state.
+                // A first key asks before it's saved; replacing an allowed key doesn't ask again.
+                if AIConsent.isGranted(.byok(provider)) {
+                    save()
+                } else {
+                    focused = false
+                    askingConsent = true
+                }
             }
+        }
+    }
+
+    private func save() {
+        let current = ByokKeyStore.load(provider)
+        ByokKeyStore.save(provider, key: trimmed, model: current.model, endpoint: current.endpoint)
+        Haptics.success()
+        onSaved()
+        dismiss()
+    }
+
+    /// After the consent sheet is gone: allowed saves the key, declined discards it untouched.
+    private func finishConsent() {
+        defer { consent = nil }
+        guard let consent else { return }
+        if AIConsentOutcome.savesKey(consent) {
+            AIConsent.record(.granted, for: .byok(provider))
+            save()
+        } else {
+            ByokChecker.shared.forget(provider)
+            dismiss()
         }
     }
 }

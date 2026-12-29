@@ -150,14 +150,13 @@ struct PlansPaywallView: View {
     private var benefits: [Benefit] {
         switch plan {
         case .pro:
-            let pro = PlanLimits.pro
             return [
                 Benefit(icon: "arrow.triangle.2.circlepath", title: "Sync across your phones",
                         detail: "iPhone and Android, end-to-end encrypted, receipt photos included (up to 1 GB)"),
-                Benefit(icon: "doc.text.viewfinder", title: "Up to \(pro.scanPerMonth) receipt scans a month",
-                        detail: "\(pro.scanPerDay) a day, with line items"),
-                Benefit(icon: "sparkles", title: "Up to \(pro.aiCreditsPerMonth) AI entries a month",
-                        detail: "\"chai 40, auto 120 yesterday\" typed or spoken, \(pro.aiPerDay) a day"),
+                Benefit(icon: "doc.text.viewfinder", title: "Receipt scans with line items",
+                        detail: "Within a monthly fair-use allowance"),
+                Benefit(icon: "sparkles", title: "Tula AI entries",
+                        detail: "\"chai 40, auto 120 yesterday\" typed or spoken, within a monthly fair-use allowance"),
                 Benefit(icon: "eye.slash.fill", title: "Private expenses and merchants",
                         detail: "Hidden from lists, widgets, reports and AI"),
                 Benefit(icon: "lock.fill", title: "Private vault",

@@ -327,7 +327,7 @@ struct SettingsView: View {
 
     private var aiPrivacySection: some View {
         Section {
-            settingsLinkRow(title: "AI", icon: "sparkles", color: .indigo) { route = .ai }
+            settingsLinkRow(title: "Tula AI", icon: "sparkles", color: Color.tulaBrandFallback, trailing: AIReaderUsage.summary) { route = .ai }
             settingsLinkRow(title: "Privacy & App Lock", icon: "hand.raised.fill", color: .blue, trailing: privacySummary) {
                 route = .privacy
             }

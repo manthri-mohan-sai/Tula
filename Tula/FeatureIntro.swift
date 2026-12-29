@@ -65,7 +65,7 @@ struct FeatureIntro {
     /// Learn more opens What's shared inside the app (see `FeatureIntroCard.learnMore`), so the URL is only a marker.
     static let tulaAI = FeatureIntro(
         icon: "sparkles", tint: Color.tulaBrandFallback, title: "Tula AI",
-        text: "Log a spend the way you'd say it, or snap a receipt. Tula AI fills in the amount, shop, category and account. When it's off, your phone still reads entries on its own.",
+        text: "Log a spend the way you'd say it, or snap a receipt, and the amount, shop, category and account are filled in for you.",
         url: URL(string: "tula://learn-more")!)
 }
 

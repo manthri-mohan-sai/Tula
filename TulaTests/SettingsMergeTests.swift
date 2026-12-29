@@ -17,6 +17,17 @@ struct SettingsMergeTests {
         #expect(r.sendBack)
     }
 
+    @Test func aiReaderAndBackupMergeLikeAnyField() {
+        let local = ["aiReader": f(.string("onDevice"), 400), "aiBackup": f(.bool(true), SettingsMerge.legacy)]
+        let remote = ["aiReader": f(.string("ownKey"), 300), "aiBackup": f(.bool(false), 350)]
+        let r = SettingsMerge.merge(local: local, remote: remote)
+        #expect(r.merged["aiReader"]?.value == .string("onDevice"))
+        #expect(r.merged["aiBackup"]?.value == .bool(false))
+        #expect(r.taken == ["aiBackup"])
+        // The raw values both apps write.
+        #expect(AIReader.allCases.map(\.rawValue) == ["tulaAI", "ownKey", "onDevice"])
+    }
+
     @Test func unknownRemoteFieldsAreKept() {
         let remote = ["futureSetting": f(.object(["a": .number(1)]), 50)]
         let r = SettingsMerge.merge(local: [:], remote: remote)

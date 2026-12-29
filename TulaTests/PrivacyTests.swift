@@ -280,7 +280,7 @@ struct PrivateAIRoutingTests {
         var context = AIRoutingContext(
             plan: .pro, features: Entitlements.defaultFeatures(for: .pro), tulaAIReachable: true,
             tulaAIConsented: true, quotaExhausted: false, byokProvider: .gemini,
-            byokOverridesTulaAI: false, onDeviceModelAvailable: onDevice)
+            onDeviceModelAvailable: onDevice)
         context.onDeviceOnly = onDeviceOnly
         return context
     }

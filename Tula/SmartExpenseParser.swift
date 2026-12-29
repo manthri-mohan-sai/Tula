@@ -75,7 +75,7 @@ enum SmartExpenseParser {
         return "[AIRouting] task=\(task.rawValue) plan=\(context.plan) features=[\(features)] "
             + "tulaAIReachable=\(context.tulaAIReachable) consented=\(context.tulaAIConsented) "
             + "quotaExhausted=\(context.quotaExhausted) byok=\(context.byokProvider.map { "\($0)" } ?? "none") "
-            + "byokFirst=\(context.byokOverridesTulaAI) onDevice=\(context.onDeviceModelAvailable) "
+            + "reader=\(context.reader.rawValue) backup=\(context.backup) onDevice=\(context.onDeviceModelAvailable) "
             + "routes=\(chain)"
     }
     #endif
@@ -89,7 +89,8 @@ enum SmartExpenseParser {
             tulaAIConsented: AIConsent.isGranted(.tulaAI),
             quotaExhausted: TulaAIQuota.isExhausted(task.quotaBucket),
             byokProvider: configuredByokProvider(),
-            byokOverridesTulaAI: ByokPreferences.overridesTulaAI,
+            reader: AIReaderSettings.reader,
+            backup: AIReaderSettings.backup,
             onDeviceModelAvailable: isFMAvailable
         )
         context.onDeviceOnly = PrivateAIGuard.requiresOnDevice(for: input)
@@ -194,9 +195,9 @@ enum SmartExpenseParser {
             let result: SmartParseResult?
             switch route {
             case .tulaAI:
-                result = await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: false))
+                result = await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, backend: .tulaAI(includeReceiptItems: false))
             case .byok(let provider):
-                result = await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, contextBlock: contextBlock, config: byokConfig(provider))
+                result = await CloudAIParser.parse(input, categories: categories, accounts: [], isVoice: false, config: byokConfig(provider))
             case .onDeviceModel:
                 result = await parse(input, categories: categories, accounts: [], contextBlock: contextBlock, isVoice: false)
             }
@@ -229,9 +230,9 @@ enum SmartExpenseParser {
             let result: SmartParseResult?
             switch route {
             case .tulaAI:
-                result = await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: false))
+                result = await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, backend: .tulaAI(includeReceiptItems: false))
             case .byok(let provider):
-                result = await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, contextBlock: contextBlock, config: byokConfig(provider))
+                result = await CloudAIParser.parse(input, categories: categories, accounts: accounts, isVoice: true, config: byokConfig(provider))
             case .onDeviceModel:
                 result = await parse(input, categories: categories,
                                      accounts: accounts, contextBlock: contextBlock, isVoice: true)
@@ -260,12 +261,12 @@ enum SmartExpenseParser {
             case .tulaAI:
                 result = await CloudAIParser.parseVoiceMulti(
                     input, categories: categories, accounts: accounts,
-                    contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: false)
+                    backend: .tulaAI(includeReceiptItems: false)
                 )
             case .byok(let provider):
                 result = await CloudAIParser.parseVoiceMulti(
                     input, categories: categories, accounts: accounts,
-                    contextBlock: contextBlock, config: byokConfig(provider)
+                    config: byokConfig(provider)
                 )
             case .onDeviceModel:
                 result = await parseMulti(input, categories: categories,
@@ -309,7 +310,7 @@ enum SmartExpenseParser {
                 // Tula AI and goes to the next route.
                 continue
             case .byok(let provider):
-                if let result = await CloudAIParser.parseReceipt(trimmed, categories: categories, documentType: documentType, contextBlock: contextBlock, config: byokConfig(provider)) {
+                if let result = await CloudAIParser.parseReceipt(trimmed, categories: categories, documentType: documentType, config: byokConfig(provider)) {
                     return result
                 }
             case .onDeviceModel:
@@ -586,11 +587,11 @@ enum SmartExpenseParser {
         for route in routes(for: .receipt) {
             switch route {
             case .tulaAI:
-                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, skipResize: skipResize, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed), pages: pages) {
+                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, skipResize: skipResize, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed), pages: pages) {
                     return result
                 }
             case .byok(let provider):
-                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, contextBlock: contextBlock, config: byokConfig(provider), skipResize: skipResize) {
+                if let result = await CloudAIParser.parseReceiptImage(imageData, categories: categories, config: byokConfig(provider), skipResize: skipResize) {
                     return result
                 }
             case .onDeviceModel:
@@ -613,11 +614,11 @@ enum SmartExpenseParser {
         for route in routes(for: .receipt) {
             switch route {
             case .tulaAI:
-                if let result = await CloudAIParser.parseReceiptDocument(trimmed, categories: categories, contextBlock: contextBlock, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed)) {
+                if let result = await CloudAIParser.parseReceiptDocument(trimmed, categories: categories, backend: .tulaAI(includeReceiptItems: tulaAIReceiptItemsAllowed)) {
                     return result
                 }
             case .byok(let provider):
-                if let result = await CloudAIParser.parseReceiptDocument(trimmed, categories: categories, contextBlock: contextBlock, backend: .byok(byokConfig(provider))) {
+                if let result = await CloudAIParser.parseReceiptDocument(trimmed, categories: categories, backend: .byok(byokConfig(provider))) {
                     return result
                 }
             case .onDeviceModel:

@@ -58,6 +58,14 @@ nonisolated enum ByokProvider: String, Sendable, CaseIterable {
         case .openAI: return "ChatGPT"
         }
     }
+
+    /// The name people know the API key by: "Gemini" or "OpenAI".
+    var keyName: String {
+        switch self {
+        case .gemini: return "Gemini"
+        case .openAI: return "OpenAI"
+        }
+    }
 }
 
 nonisolated enum AIRoute: Equatable, Sendable {
@@ -77,8 +85,10 @@ nonisolated struct AIRoutingContext: Equatable, Sendable {
     var quotaExhausted: Bool
     /// Provider with a saved key and the user's consent, if any.
     var byokProvider: ByokProvider?
-    /// Pro only: the user prefers their own key over Tula AI.
-    var byokOverridesTulaAI: Bool
+    /// Who reads entries, chosen in Settings › Tula AI.
+    var reader: AIReader = .tulaAI
+    /// The other cloud reader steps in when the chosen one fails or runs out.
+    var backup: Bool = true
     /// Apple's on-device model is enabled by the user and ready.
     var onDeviceModelAvailable: Bool
     /// Private expense, vault item, or text naming a private merchant: never
@@ -104,10 +114,10 @@ nonisolated enum AIRouter {
             : nil
 
         var chain: [AIRoute]
-        if context.plan == .pro && context.byokOverridesTulaAI {
-            chain = [byok, tulaAI].compactMap { $0 }
-        } else {
-            chain = [tulaAI, byok].compactMap { $0 }
+        switch context.reader {
+        case .tulaAI: chain = [tulaAI, context.backup ? byok : nil].compactMap { $0 }
+        case .ownKey: chain = [byok, context.backup ? tulaAI : nil].compactMap { $0 }
+        case .onDevice: chain = []
         }
         // Apple's model only as an on-device fallback on paid plans.
         if context.onDeviceModelAvailable {
@@ -477,7 +487,101 @@ nonisolated enum AIConsent {
     }
 }
 
-/// User preferences for "Use your own key".
+/// What a consent answer changes. Not now changes nothing: the reader, the backup and
+/// a key waiting to be saved all stay as they were.
+nonisolated enum AIConsentOutcome {
+    static func apply(_ decision: AIConsent.Decision, pendingReader: AIReader?,
+                      pendingBackup: Bool) -> (reader: AIReader?, backup: Bool?) {
+        guard decision == .granted else { return (nil, nil) }
+        return (pendingReader, pendingBackup ? true : nil)
+    }
+
+    static func savesKey(_ decision: AIConsent.Decision?) -> Bool { decision == .granted }
+}
+
+/// Who reads entries: Tula AI, the user's own API key, or nothing that leaves the phone.
+/// Same raw values as Android's, so the synced settings record carries one choice.
+nonisolated enum AIReader: String, Sendable, CaseIterable {
+    case tulaAI, ownKey, onDevice
+}
+
+/// Settings › Tula AI: the reader and backup choices. In the App Group, so the
+/// share extension routes the same way.
+enum AIReaderSettings {
+    static let readerKey = "ai.reader"
+    static let backupKey = "ai.backup"
+    private static let migratedKey = "ai.reader.migrated"
+
+    private static var defaults: UserDefaults? { UserDefaults(suiteName: AIAppGroup.id) }
+
+    /// The stored choice, falling back when its reader can't work, so what's ticked is
+    /// what reads: Tula AI needs its consent, the own key a saved key the user allowed.
+    static var reader: AIReader {
+        get { effective(stored: storedReader, hasKey: hasUsableKey, tulaAIConsented: AIConsent.isGranted(.tulaAI)) }
+        set { defaults?.set(newValue.rawValue, forKey: readerKey) }
+    }
+
+    static var storedReader: AIReader {
+        defaults?.string(forKey: readerKey).flatMap(AIReader.init(rawValue:)) ?? .tulaAI
+    }
+
+    static var backup: Bool {
+        get { defaults?.object(forKey: backupKey) as? Bool ?? true }
+        set { defaults?.set(newValue, forKey: backupKey) }
+    }
+
+    static var hasAnyKey: Bool {
+        !CloudAIConfig.loadGemini().apiKey.isEmpty || !CloudAIConfig.load().apiKey.isEmpty
+    }
+
+    /// A saved key the user allowed to read entries. A key without that consent is never used.
+    static var hasUsableKey: Bool {
+        ByokProvider.allCases.contains { provider in
+            let config = provider == .gemini ? CloudAIConfig.loadGemini() : CloudAIConfig.load()
+            return !config.apiKey.isEmpty && AIConsent.isGranted(.byok(provider))
+        }
+    }
+
+    nonisolated static func effective(stored: AIReader, hasKey: Bool, tulaAIConsented: Bool) -> AIReader {
+        switch stored {
+        case .tulaAI: return tulaAIConsented ? .tulaAI : .onDevice
+        case .ownKey: return hasKey ? .ownKey : (tulaAIConsented ? .tulaAI : .onDevice)
+        case .onDevice: return .onDevice
+        }
+    }
+
+    /// Maps the old switches to the new choice once, before settings start syncing,
+    /// so it counts as set before sync and a synced choice wins.
+    static func migrateIfNeeded() {
+        guard let defaults, !defaults.bool(forKey: migratedKey) else { return }
+        defer { defaults.set(true, forKey: migratedKey) }
+        guard defaults.object(forKey: readerKey) == nil else { return }
+        let choice = migratedChoice(consent: AIConsent.decision(for: .tulaAI),
+                                    keyFirst: ByokPreferences.overridesTulaAI,
+                                    hasKey: hasAnyKey)
+        defaults.set(choice.reader.rawValue, forKey: readerKey)
+        defaults.set(choice.backup, forKey: backupKey)
+    }
+
+    nonisolated static func migratedChoice(consent: AIConsent.Decision?, keyFirst: Bool,
+                                           hasKey: Bool) -> (reader: AIReader, backup: Bool) {
+        switch consent {
+        case .granted:
+            if keyFirst && hasKey { return (.ownKey, true) }
+            return (.tulaAI, hasKey)
+        case .declined:
+            return hasKey ? (.ownKey, false) : (.onDevice, true)
+        case nil:
+            if hasKey { return (.ownKey, false) }
+            // Never asked: Tula AI, so first use asks for consent as before. Free routes
+            // nothing to the cloud whatever is stored, and gets Tula AI on upgrade.
+            return (.tulaAI, true)
+        }
+    }
+}
+
+/// User preferences for "Use your own key". Kept only to migrate the old
+/// "Use my key first" switch and for older phones' synced key records.
 nonisolated enum ByokPreferences {
     private static let overrideKey = "byok.overridesTulaAI"
 

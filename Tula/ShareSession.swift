@@ -1032,15 +1032,19 @@ final class ShareSession: ObservableObject {
         }
     }
 
-    /// Build FM context including merchant history from the shared DB.
-    /// Falls back to time-only context if the shared container can't be
-    /// opened. Uses the same `FMContextBuilder.build(modelContext:)` as
-    /// the main app so the Gemini prompt includes frequent merchants,
-    /// category patterns, and recent activity.
+    /// Build the on-device model's context from the shared DB (time-only if the shared container
+    /// can't be opened), and make sure cloud prompts get only the Tula AI context.
     private static func loadFMContext() async -> String {
         return await MainActor.run {
             guard let container = SharedStorage.makeSharedContainer() else {
                 return FMContextBuilder.buildTimeOnly()
+            }
+            // Cloud prompts (your own key) carry only what Tula AI gets; the main app installs
+            // this at launch, the extension here.
+            if TulaAIBridge.cloudContext == nil {
+                TulaAIBridge.cloudContext = {
+                    await MainActor.run { FMContextBuilder.cloudContext(modelContext: ModelContext(container)) }
+                }
             }
             let context = ModelContext(container)
             return FMContextBuilder.build(modelContext: context)

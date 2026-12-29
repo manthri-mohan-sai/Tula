@@ -11,7 +11,8 @@ struct AIRoutingTests {
         consented: Bool = true,
         exhausted: Bool = false,
         byok: ByokProvider? = nil,
-        override: Bool = false,
+        reader: AIReader = .tulaAI,
+        backup: Bool = true,
         onDevice: Bool = false
     ) -> AIRoutingContext {
         AIRoutingContext(
@@ -21,7 +22,8 @@ struct AIRoutingTests {
             tulaAIConsented: consented,
             quotaExhausted: exhausted,
             byokProvider: byok,
-            byokOverridesTulaAI: override,
+            reader: reader,
+            backup: backup,
             onDeviceModelAvailable: onDevice
         )
     }
@@ -42,12 +44,100 @@ struct AIRoutingTests {
         #expect(AIRouter.routes(for: .parseText, context: context(plan: .plus)) == [.tulaAI])
     }
 
-    @Test("Pro: Tula AI first unless the user prefers their own key")
-    func proRouting() {
-        #expect(AIRouter.routes(for: .parseVoice, context: context(plan: .pro, byok: .openAI))
-                == [.tulaAI, .byok(.openAI)])
-        #expect(AIRouter.routes(for: .parseVoice, context: context(plan: .pro, byok: .openAI, override: true))
-                == [.byok(.openAI), .tulaAI])
+    @Test("The chosen reader goes first; the other cloud reader only as backup")
+    func readerChains() {
+        for plan in [PlanTier.plus, .pro] {
+            #expect(AIRouter.routes(for: .parseVoice, context: context(plan: plan, byok: .openAI))
+                    == [.tulaAI, .byok(.openAI)])
+            #expect(AIRouter.routes(for: .parseVoice, context: context(plan: plan, byok: .openAI, backup: false))
+                    == [.tulaAI])
+            #expect(AIRouter.routes(for: .receipt, context: context(plan: plan, byok: .gemini, reader: .ownKey))
+                    == [.byok(.gemini), .tulaAI])
+            #expect(AIRouter.routes(for: .receipt, context: context(plan: plan, byok: .gemini, reader: .ownKey, backup: false))
+                    == [.byok(.gemini)])
+            // Backup to Tula AI needs its consent.
+            #expect(AIRouter.routes(for: .parseText, context: context(plan: plan, consented: false, byok: .gemini, reader: .ownKey))
+                    == [.byok(.gemini)])
+        }
+    }
+
+    @Test("This iPhone only sends nothing; Apple's model still reads text")
+    func onDeviceReader() {
+        let ctx = context(plan: .pro, byok: .gemini, reader: .onDevice)
+        for task in TulaAITask.allCases {
+            #expect(AIRouter.routes(for: task, context: ctx).isEmpty)
+        }
+        #expect(AIRouter.routes(for: .parseText, context: context(plan: .pro, byok: .gemini, reader: .onDevice, onDevice: true))
+                == [.onDeviceModel])
+    }
+
+    @Test("Free stays rules-only whatever reader is stored")
+    func freeIgnoresReader() {
+        for reader in AIReader.allCases {
+            #expect(AIRouter.routes(for: .parseText, context: context(plan: .free, byok: .gemini, reader: reader)).isEmpty)
+        }
+    }
+
+    private func migrated(consent: AIConsent.Decision?, keyFirst: Bool, hasKey: Bool) -> String {
+        let choice = AIReaderSettings.migratedChoice(consent: consent, keyFirst: keyFirst, hasKey: hasKey)
+        return "\(choice.reader.rawValue)-\(choice.backup)"
+    }
+
+    @Test("old switches map to one reader choice")
+    func migration() {
+        #expect(migrated(consent: .granted, keyFirst: true, hasKey: true) == "ownKey-true")
+        #expect(migrated(consent: .granted, keyFirst: true, hasKey: false) == "tulaAI-false")
+        #expect(migrated(consent: .granted, keyFirst: false, hasKey: true) == "tulaAI-true")
+        #expect(migrated(consent: .declined, keyFirst: true, hasKey: true) == "ownKey-false")
+        #expect(migrated(consent: .declined, keyFirst: false, hasKey: false) == "onDevice-true")
+        #expect(migrated(consent: nil, keyFirst: true, hasKey: true) == "ownKey-false")
+        #expect(migrated(consent: nil, keyFirst: true, hasKey: false) == "tulaAI-true")
+    }
+
+    @Test("a reader without its key or consent falls back")
+    func effectiveReader() {
+        #expect(AIReaderSettings.effective(stored: .ownKey, hasKey: false, tulaAIConsented: true) == .tulaAI)
+        #expect(AIReaderSettings.effective(stored: .ownKey, hasKey: false, tulaAIConsented: false) == .onDevice)
+        #expect(AIReaderSettings.effective(stored: .ownKey, hasKey: true, tulaAIConsented: false) == .ownKey)
+        #expect(AIReaderSettings.effective(stored: .onDevice, hasKey: true, tulaAIConsented: true) == .onDevice)
+        // Tula AI without its consent never shows as ticked: nothing reads in the cloud.
+        #expect(AIReaderSettings.effective(stored: .tulaAI, hasKey: true, tulaAIConsented: false) == .onDevice)
+        #expect(AIReaderSettings.effective(stored: .tulaAI, hasKey: false, tulaAIConsented: true) == .tulaAI)
+    }
+
+    @Test("Not now changes nothing; allowing applies what was waiting")
+    func consentOutcome() {
+        let declined = AIConsentOutcome.apply(.declined, pendingReader: .ownKey, pendingBackup: true)
+        #expect(declined.reader == nil && declined.backup == nil)
+        let granted = AIConsentOutcome.apply(.granted, pendingReader: .tulaAI, pendingBackup: false)
+        #expect(granted.reader == .tulaAI && granted.backup == nil)
+        let backup = AIConsentOutcome.apply(.granted, pendingReader: nil, pendingBackup: true)
+        #expect(backup.reader == nil && backup.backup == true)
+    }
+
+    @Test("a new key is saved only when allowed")
+    func keyFlowConsent() {
+        #expect(AIConsentOutcome.savesKey(.granted))
+        #expect(!AIConsentOutcome.savesKey(.declined))
+        #expect(!AIConsentOutcome.savesKey(nil))
+    }
+
+    @Test("Pro's bar shows whichever is furthest along, capped at full")
+    func proBarFill() {
+        #expect(AIReaderUsage.proFill(fairUsePct: 30, credits: 50, creditCap: 100, scans: 10, scanCap: 100) == 0.5)
+        #expect(AIReaderUsage.proFill(fairUsePct: 80, credits: 50, creditCap: 100, scans: 10, scanCap: 100) == 0.8)
+        #expect(AIReaderUsage.proFill(fairUsePct: 0, credits: 120, creditCap: 100, scans: 0, scanCap: 0) == 1)
+        #expect(AIReaderUsage.proFill(fairUsePct: 0, credits: 0, creditCap: -1, scans: 0, scanCap: -1) == 0)
+    }
+
+    @Test("today's line sits at the share of the UTC month gone")
+    func monthElapsed() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let start = utc.date(from: DateComponents(year: 2026, month: 4, day: 1))!
+        let mid = utc.date(from: DateComponents(year: 2026, month: 4, day: 16))!
+        #expect(AIReaderUsage.monthElapsed(now: start) == 0)
+        #expect(abs(AIReaderUsage.monthElapsed(now: mid) - 0.5) < 0.001)
     }
 
     @Test("Tula AI is skipped without consent, transport or quota")

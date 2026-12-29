@@ -2,305 +2,417 @@
 //  AISettingsView.swift
 //  Tula
 //
-//  Settings › AI (variant C): a hero, the plan's usage, the Tula AI controls,
-//  then your own key, on-phone reading and What's shared.
+//  Settings › Tula AI: who reads entries (Tula AI, the user's own API key or
+//  this iPhone only), the backup between the two cloud readers, this month's
+//  allowance, the key and What's shared.
 //
 
 import SwiftUI
 
 struct AISettingsView: View {
     @State private var showingPaywall = false
-    @State private var paywallPlan: PlanTier = .pro
     @State private var consentSubject: AIConsent.Subject?
-    /// Re-reads consent and key settings (UserDefaults isn't observable) after a change.
+    /// The reader to switch to once its consent is given.
+    @State private var pendingReader: AIReader?
+    /// The backup to turn on once its consent is given.
+    @State private var pendingBackup = false
+    /// Re-reads the reader, consent and key (UserDefaults and the Keychain aren't observable).
     @State private var version = 0
     @State private var showingShared = false
 
     private var store: EntitlementsStore { EntitlementsStore.shared }
-
-    private var tulaAIAccess: PlanAccess { store.access(.tulaAi) }
-    private var scanAccess: PlanAccess { store.access(.scanCloud) }
-    private var byokAccess: PlanAccess { store.access(.byok) }
-    private var usesTulaAI: Bool { tulaAIAccess.isGranted || scanAccess.isGranted }
+    private var isPaid: Bool { store.access(.tulaAi).isGranted || store.access(.scanCloud).isGranted }
+    private var reader: AIReader { _ = version; return AIReaderSettings.reader }
+    private var keyProvider: ByokProvider? { _ = version; return AIReaderUsage.keyProvider }
+    private var tulaAIAvailable: Bool { AppServices.shared.isOnlineServicesAvailable }
 
     var body: some View {
         List {
             Section {
-                hero
+                FeatureIntroCard(intro: .tulaAI, framed: false, learnMore: { showingShared = true })
             }
-
-            if usesTulaAI {
-                Section {
-                    usageCard
-                } footer: {
-                    Text("Used up? Your own key or this iPhone takes over.").font(.tula(.footnote))
-                }
-                if AppServices.shared.isOnlineServicesAvailable { tulaAISection }
+            if isPaid {
+                readerSection
+                backupSection
+                AIUsageSection()
+                keySection
             } else {
-                Section {
-                    freeCard
-                } footer: {
-                    Text("Without a plan, this iPhone still reads your entries.").font(.tula(.footnote))
-                }
-            }
-
-            Section {
-                ownKeyRow
-                onPhoneRow
-                NavigationLink {
-                    AIDataDisclosureView()
-                } label: {
-                    rowLabel("What's shared", icon: "shield.lefthalf.filled", tint: .green)
-                }
-            } footer: {
-                Text("On this iPhone, nothing leaves your phone.").font(.tula(.footnote))
+                freeSection
+                Section { sharedLink }
             }
         }
-        .navigationTitle("AI")
+        .navigationTitle("Tula AI")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showingShared) { AIDataDisclosureView() }
-        .paywallSheet(isPresented: $showingPaywall, highlight: paywallPlan)
+        .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
+        .task { await store.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: OwnKeyRecord.arrived)) { _ in version += 1 }
         .sheet(item: $consentSubject) { subject in
+            // Not now changes nothing: the tick and the switch stay where they were.
             AIConsentSheet(subject: subject) { decision in
-                AIConsent.record(decision, for: subject)
+                if decision == .granted { AIConsent.record(.granted, for: subject) }
+                let outcome = AIConsentOutcome.apply(decision, pendingReader: pendingReader, pendingBackup: pendingBackup)
+                if let reader = outcome.reader { AIReaderSettings.reader = reader }
+                if let backup = outcome.backup { AIReaderSettings.backup = backup }
+                pendingReader = nil
+                pendingBackup = false
                 consentSubject = nil
                 version += 1
             }
         }
     }
 
-    // MARK: Hero
+    // MARK: Reader
 
-    private var hero: some View {
-        FeatureIntroCard(intro: .tulaAI, framed: false, learnMore: { showingShared = true })
-    }
-
-    // MARK: Usage
-
-    private var usageCard: some View {
-        let e = store.current
-        return VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack {
-                Text(e.plan.displayName).font(.tula(.subheadline, weight: .semibold))
-                Spacer()
-                Text("Resets \(Self.resetDay)")
-                    .font(.tula(.footnote))
-                    .foregroundStyle(.secondary)
+    private var readerSection: some View {
+        Section {
+            if tulaAIAvailable {
+                choice(.tulaAI, title: "Tula AI", subtitle: nil)
             }
-            meter("Entries", used: e.usage.aiCredits, cap: e.limits.aiCreditsPerMonth)
-            meter("Receipt scans", used: e.usage.scans, cap: e.limits.scanPerMonth)
-            if let today = Self.todayLine(e) {
-                Text(today)
-                    .font(.tula(.footnote))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+            if let keyProvider {
+                choice(.ownKey, title: keyProvider.keyName, subtitle: "Your API key, billed by \(keyProvider.companyName)")
             }
-            if let fairUse = AILimitCopy.fairUseLine(e) {
-                ProgressView(value: Double(e.usage.fairUsePct), total: 100)
-                    .tint(Self.meterColor(Double(e.usage.fairUsePct) / 100))
-                Text(fairUse)
-                    .font(.tula(.footnote))
-                    .foregroundStyle(.secondary)
+            choice(.onDevice, title: "This iPhone only", subtitle: "Less accurate. Nothing is sent.")
+        } header: {
+            Text("Read entries with").font(.tula(.subheadline, weight: .medium))
+        } footer: {
+            if reader == .onDevice {
+                Text("Voice is still turned into text by Apple.").font(.tula(.footnote))
+            } else if SmartExpenseParser.isFMAvailable {
+                Text("Without a connection, Apple Intelligence reads typed and spoken entries.").font(.tula(.footnote))
             }
         }
-        .padding(.vertical, Spacing.xs)
     }
 
-    /// iCloud-style legend row: a dot, the name, "12 of 40", and a thin bar. No bar without a monthly cap.
+    private func choice(_ option: AIReader, title: String, subtitle: String?) -> some View {
+        Button {
+            select(option)
+        } label: {
+            HStack(spacing: Spacing.md) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary)
+                    if let subtitle {
+                        Text(subtitle).font(.tula(.footnote)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if reader == option {
+                    Image(systemName: "checkmark")
+                        .font(.tula(.body, weight: .semibold))
+                        .foregroundStyle(Color.tulaBrandFallback)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(reader == option ? .isSelected : [])
+    }
+
+    /// Tula AI and the own key each ask for consent the first time; declining keeps the current choice.
+    private func select(_ option: AIReader) {
+        guard option != reader else { return }
+        Haptics.selection()
+        let needsConsent: AIConsent.Subject? = switch option {
+        case .tulaAI: AIConsent.isGranted(.tulaAI) ? nil : .tulaAI
+        case .ownKey: keyProvider.flatMap { p -> AIConsent.Subject? in AIConsent.isGranted(.byok(p)) ? nil : .byok(p) }
+        case .onDevice: nil
+        }
+        if let needsConsent {
+            pendingReader = option
+            consentSubject = needsConsent
+        } else {
+            AIReaderSettings.reader = option
+            version += 1
+        }
+    }
+
+    // MARK: Backup
+
+    /// The consent the backup still needs: the key's when Tula AI reads, Tula AI's when the key does.
+    private var backupConsent: AIConsent.Subject? {
+        _ = version
+        guard let keyProvider else { return nil }
+        if reader == .tulaAI { return AIConsent.isGranted(.byok(keyProvider)) ? nil : .byok(keyProvider) }
+        return AIConsent.isGranted(.tulaAI) ? nil : .tulaAI
+    }
+
+    @ViewBuilder private var backupSection: some View {
+        if let keyProvider, tulaAIAvailable, reader != .onDevice {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { _ = version; return AIReaderSettings.backup && backupConsent == nil },
+                    set: { on in
+                        if on, let backupConsent {
+                            pendingBackup = true
+                            consentSubject = backupConsent
+                        } else {
+                            AIReaderSettings.backup = on
+                            version += 1
+                        }
+                    }
+                )) {
+                    Text(reader == .tulaAI
+                         ? "Use \(keyProvider.keyName) when Tula AI runs out"
+                         : "Use Tula AI when \(keyProvider.keyName) fails")
+                }
+                .tint(Color.tulaBrandFallback)
+            }
+        }
+    }
+
+    // MARK: Key and What's shared
+
+    private var keySection: some View {
+        Section {
+            NavigationLink {
+                UseYourOwnKeyView()
+            } label: {
+                if let keyProvider {
+                    LabeledContent("\(keyProvider.keyName) API key") {
+                        Text("••••\(AIReaderUsage.keySuffix(keyProvider))")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Add a Gemini or OpenAI API key").foregroundStyle(Color.tulaBrandFallback)
+                }
+            }
+            sharedLink
+        }
+    }
+
+    private var sharedLink: some View {
+        NavigationLink("What's shared") { AIDataDisclosureView() }
+    }
+
+    // MARK: Free
+
+    @ViewBuilder private var freeSection: some View {
+        Section {
+            lockedRow("Tula AI")
+            lockedRow("Your API key")
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("This iPhone only")
+                    Text("Typed entries. Receipts are kept, not read.")
+                        .font(.tula(.footnote)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "checkmark")
+                    .font(.tula(.body, weight: .semibold))
+                    .foregroundStyle(Color.tulaBrandFallback)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isSelected)
+        } header: {
+            Text("Read entries with").font(.tula(.subheadline, weight: .medium))
+        }
+        Section {
+            Button {
+                showingPaywall = true
+            } label: {
+                Text("See Plus")
+                    .font(.tula(.body, weight: .bold))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(Color.onBrand)
+                    .background(Capsule().fill(Color.tulaBrandFallback))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
+    private func lockedRow(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).foregroundStyle(.tertiary)
+            Text("Included with Plus").font(.tula(.footnote)).foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "This month": real counts on Plus and the trial; on Pro one bar without numbers,
+/// since its hidden fair-use budget can end it before the counts would.
+struct AIUsageSection: View {
+    private var store: EntitlementsStore { EntitlementsStore.shared }
+
+    var body: some View {
+        let e = store.current
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                if AIReaderUsage.isPaidPro(e) {
+                    proBar(e)
+                } else {
+                    meter("Entries", used: e.usage.aiCredits, cap: e.limits.aiCreditsPerMonth)
+                    meter("Receipts", used: e.usage.scans, cap: e.limits.scanPerMonth)
+                    if let note = AIReaderUsage.countsNote(e) {
+                        Text(note).font(.tula(.footnote)).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+            }
+            .padding(.vertical, Spacing.xs)
+        } header: {
+            Text("This month").font(.tula(.subheadline, weight: .medium))
+        }
+    }
+
     private func meter(_ title: String, used: Int, cap: Int) -> some View {
-        let fraction = cap > 0 ? min(Double(used) / Double(cap), 1) : 0
-        let color = Self.meterColor(fraction)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: Spacing.sm) {
-                Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
                 Text(title).font(.tula(.subheadline))
                 Spacer()
-                Text(cap > 0 ? "\(used) of \(cap)" : "\(used) this month")
+                Text(cap > 0 ? "\(used) of \(cap)" : "\(used)")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
             if cap > 0 {
-                ProgressView(value: fraction).tint(color)
+                UsageBar(fraction: Double(used) / Double(cap), marker: nil)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private static func meterColor(_ fraction: Double) -> Color {
-        if fraction >= 1 { return .red }
-        if fraction >= 0.8 { return .orange }
-        return Color.tulaBrandFallback
-    }
-
-    private static func todayLine(_ e: Entitlements) -> String? {
-        var parts: [String] = []
-        if e.limits.aiPerDay > 0 { parts.append("\(e.usage.today.aiCredits) of \(e.limits.aiPerDay) entries") }
-        if e.limits.scanPerDay > 0 { parts.append("\(e.usage.today.scans) of \(e.limits.scanPerDay) scans") }
-        return parts.isEmpty ? nil : "Today: " + parts.joined(separator: " · ")
-    }
-
-    /// Limits reset on the 1st of each month.
-    private static var resetDay: String {
-        let calendar = Calendar.current
-        let start = calendar.dateInterval(of: .month, for: .now)?.end ?? .now
-        return start.formatted(.dateTime.day().month(.abbreviated))
-    }
-
-    // MARK: Tula AI controls
-
-    private var tulaAISection: some View {
-        Section {
-            let _ = version
-            Toggle(isOn: Binding(
-                get: { AIConsent.isGranted(.tulaAI) },
-                set: { allowed in
-                    if allowed {
-                        consentSubject = .tulaAI
-                    } else {
-                        AIConsent.record(.declined, for: .tulaAI)
-                        version += 1
-                    }
-                }
-            )) {
-                rowLabel("Tula AI", icon: "sparkles", tint: Color.tulaBrandFallback,
-                         subtitle: "Reads entries and receipts on Google's servers.")
-            }
-            .tint(Color.tulaBrandFallback)
-            if tulaAIAccess.isGranted && hasOwnKey {
-                Toggle(isOn: Binding(
-                    get: { _ = version; return ByokPreferences.overridesTulaAI },
-                    set: { ByokPreferences.overridesTulaAI = $0; version += 1 }
-                )) {
-                    rowLabel("Use my key first", icon: "key.fill", tint: .orange,
-                             subtitle: "Your key reads entries before Tula AI.")
-                }
-                .tint(Color.tulaBrandFallback)
-            }
-            Button("Review what you agreed to…") { consentSubject = .tulaAI }
-                .buttonStyle(.borderless)
-                .font(.tula(.subheadline, weight: .semibold))
-                .foregroundStyle(Color.tulaBrandFallback)
-        } footer: {
-            Text("Turn Tula AI off to stop sending right away.").font(.tula(.footnote))
-        }
-    }
-
-    // MARK: Free
-
-    private var freeCard: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("You type")
-                    .font(.tula(.caption2, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text("chai 40 and auto 120 yesterday")
-                    .font(.tula(.subheadline))
-                Text("Tula AI logs")
-                    .font(.tula(.caption2, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, Spacing.xs)
-                Text("Chai · Food · ₹40 · Yesterday").font(.tula(.subheadline))
-                Text("Auto · Transport · ₹120 · Yesterday").font(.tula(.subheadline))
-            }
-            .padding(Spacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous).fill(Color.tulaBackground))
-            Text("Tula AI comes with Plus and Pro.")
-                .font(.tula(.subheadline))
-                .foregroundStyle(.secondary)
-            Button {
-                paywallPlan = .plus
-                showingPaywall = true
-            } label: {
-                Text("See plans")
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .foregroundStyle(Color.onBrand)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Color.tulaBrandFallback,
-                                in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
-            }
-            .buttonStyle(PressableScaleStyle(scale: 0.98))
-        }
-        .padding(.vertical, Spacing.xs)
-    }
-
-    // MARK: Rows
-
-    @ViewBuilder private var ownKeyRow: some View {
-        if byokAccess.isGranted {
-            NavigationLink {
-                UseYourOwnKeyView()
-            } label: {
-                rowLabel("Your own key", icon: "key.fill", tint: .orange, value: ownKeyValue)
-            }
-        } else {
-            Button {
-                paywallPlan = .plus
-                showingPaywall = true
-            } label: {
-                HStack {
-                    rowLabel("Your own key", icon: "key.fill", tint: .orange)
-                    Spacer()
-                    LockedPlanPill(plan: .plus)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var onPhoneRow: some View {
-        HStack {
-            rowLabel("On this iPhone", icon: "iphone", tint: .gray)
-            Spacer()
-            if SmartExpenseParser.isAppleIntelligenceDownloading {
-                ProgressView().controlSize(.small)
-                Text("Getting ready").font(.tula(.subheadline)).foregroundStyle(.secondary)
-            } else {
-                Text("Always on").font(.tula(.subheadline)).foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var hasOwnKey: Bool { _ = version; return ByokProvider.allCases.contains(where: ByokKeyStore.hasKey) }
-
-    private var ownKeyValue: String {
-        _ = version
-        let selected: ByokProvider = AIProviderStorage.selected == .openAI ? .openAI : .gemini
-        if ByokKeyStore.hasKey(selected) { return selected.productName }
-        if let other = ByokProvider.allCases.first(where: ByokKeyStore.hasKey) { return other.productName }
-        return "Not added"
-    }
-
-    private func rowLabel(_ title: String, icon: String, tint: Color, subtitle: String? = nil, value: String? = nil) -> some View {
-        HStack(spacing: Spacing.md) {
-            iconTile(icon, tint: tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(.primary)
-                if let subtitle {
-                    Text(subtitle).font(.tula(.footnote)).foregroundStyle(.secondary)
-                }
-            }
-            if let value {
+    private func proBar(_ e: Entitlements) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Tula AI allowance").font(.tula(.subheadline))
                 Spacer()
-                Text(value).font(.tula(.subheadline)).foregroundStyle(.secondary)
+                Text("Resets \(AIReaderUsage.resetDay)").font(.tula(.subheadline)).foregroundStyle(.secondary)
+            }
+            UsageBar(fraction: AIReaderUsage.proFill(e), marker: AIReaderUsage.monthElapsed())
+            Text("Fills as you use Tula AI. The line marks today.")
+                .font(.tula(.footnote))
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Tula AI allowance, \(Int((AIReaderUsage.proFill(e) * 100).rounded())) percent used. Resets \(AIReaderUsage.resetDay).")
+    }
+}
+
+/// A thin bar; `marker` draws today's point in the month.
+private struct UsageBar: View {
+    let fraction: Double
+    let marker: Double?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                Capsule()
+                    .fill(fraction >= 1 ? Color.red : Color.tulaBrandFallback)
+                    .frame(width: width * min(max(fraction, 0), 1))
+                if let marker {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.primary.opacity(0.7))
+                        .frame(width: 2, height: 14)
+                        .offset(x: width * min(max(marker, 0), 1) - 1)
+                }
             }
         }
-    }
-
-    private func iconTile(_ systemName: String, tint: Color) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(tint)
-                .frame(width: 28, height: 28)
-            Image(systemName: systemName)
-                .font(.tula(.subheadline, weight: .medium))
-                .foregroundStyle(.white)
-        }
+        .frame(height: 8)
         .accessibilityHidden(true)
     }
+}
+
+/// Usage numbers and the Settings row's summary, shared by Settings and Settings › Tula AI.
+enum AIReaderUsage {
+    /// The own-key provider with a saved key: the selected one first.
+    static var keyProvider: ByokProvider? {
+        let order: [ByokProvider] = AIProviderStorage.selected == .openAI ? [.openAI, .gemini] : [.gemini, .openAI]
+        return order.first(where: ByokKeyStore.hasKey)
+    }
+
+    static func keySuffix(_ provider: ByokProvider) -> String {
+        String(ByokKeyStore.load(provider).apiKey.suffix(4))
+    }
+
+    /// Paid Pro, not the trial: the trial has counted limits.
+    static func isPaidPro(_ e: Entitlements) -> Bool { e.plan == .pro && e.source != .trial }
+
+    nonisolated static func fraction(used: Int, cap: Int) -> Double {
+        cap > 0 ? Double(used) / Double(cap) : 0
+    }
+
+    /// Pro's single bar: whichever is furthest along, the fair-use budget or either count.
+    nonisolated static func proFill(fairUsePct: Int, credits: Int, creditCap: Int, scans: Int, scanCap: Int) -> Double {
+        min(max(Double(fairUsePct) / 100, fraction(used: credits, cap: creditCap), fraction(used: scans, cap: scanCap)), 1)
+    }
+
+    static func proFill(_ e: Entitlements) -> Double {
+        proFill(fairUsePct: e.usage.fairUsePct, credits: e.usage.aiCredits, creditCap: e.limits.aiCreditsPerMonth,
+                scans: e.usage.scans, scanCap: e.limits.scanPerMonth)
+    }
+
+    /// How far along the allowance is, for the Settings row.
+    static func used(_ e: Entitlements) -> Double {
+        if isPaidPro(e) { return proFill(e) }
+        return max(fraction(used: e.usage.aiCredits, cap: e.limits.aiCreditsPerMonth),
+                   fraction(used: e.usage.scans, cap: e.limits.scanPerMonth))
+    }
+
+    static func isUsedUp(_ e: Entitlements) -> Bool {
+        used(e) >= 1 || (TulaAIQuota.isExhausted(.credits) && TulaAIQuota.isExhausted(.scans))
+    }
+
+    /// "Up to 5 entries and 3 receipts a day. Resets 1 Jan."
+    static func countsNote(_ e: Entitlements) -> String? {
+        var parts: [String] = []
+        if e.limits.aiPerDay > 0 && e.limits.scanPerDay > 0 {
+            parts.append("Up to \(e.limits.aiPerDay) entries and \(e.limits.scanPerDay) receipts a day.")
+        }
+        parts.append(e.source == .trial ? "For your trial." : "Resets \(resetDay).")
+        return parts.joined(separator: " ")
+    }
+
+    /// The first of next month, when the server's counts reset (UTC).
+    static var resetDay: String {
+        let utc = TulaAIQuota.utcCalendar
+        let next = utc.dateInterval(of: .month, for: .now)?.end ?? .now
+        var style = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        style.timeZone = utc.timeZone
+        return next.formatted(style)
+    }
+
+    /// Share of the current UTC month gone, for the today line.
+    nonisolated static func monthElapsed(now: Date = .now) -> Double {
+        let utc = TulaAIQuota.utcCalendar
+        guard let month = utc.dateInterval(of: .month, for: now) else { return 0 }
+        return now.timeIntervalSince(month.start) / month.duration
+    }
+
+    /// Settings › Tula AI row value.
+    static var summary: String {
+        let e = EntitlementsStore.shared.current
+        guard e.plan > .free else { return "This iPhone only" }
+        switch AIReaderSettings.reader {
+        case .tulaAI:
+            if isUsedUp(e) { return "Used up until \(resetDay)" }
+            if used(e) >= 0.8 { return "Almost used up" }
+            return "Tula AI"
+        case .ownKey: return keyProvider?.keyName ?? "Tula AI"
+        case .onDevice: return "This iPhone only"
+        }
+    }
+}
+
+/// What reaches Tula AI or the user's own key, for What's shared and the consent sheet,
+/// so the two can't drift. Both readers get the context `FMContextBuilder.cloudContext` builds.
+enum AISharing {
+    static let sent = [
+        "What you type or say, or the receipt photo",
+        "Category and account names, last 4 digits only",
+        "Shops you use often and usual amounts",
+        "Today's date and time",
+    ]
+    static let notSent = [
+        "Private expenses and private categories",
+        "Balances and your list of expenses",
+        "Contacts, location and your Tula ID",
+    ]
 }
 
 /// "What's shared": a privacy label per path, matching what the apps and the server actually send.
@@ -328,45 +440,24 @@ struct AIDataDisclosureView: View {
             .listRowBackground(Color.clear)
 
             Section {
-                label(title: "Tula AI", detail: "Goes to Google Vertex AI · Plus and Pro", icon: "sparkles", tint: Color.tulaBrandFallback)
-                group("Sent", sent: true, [
-                    "What you type or say, or the receipt",
-                    "Names of your categories and accounts (last 4 digits only)",
-                    "Shops you use often and what you usually spend there",
-                ])
-                group("Not sent", sent: false, [
-                    "Private expenses and private categories",
-                    "Balances and your list of expenses",
-                    "Contacts, location and your Tula ID",
-                ])
+                label(title: "Tula AI", detail: "Google Vertex AI", icon: "sparkles", tint: Color.tulaBrandFallback)
+                group("Sent", sent: true, AISharing.sent)
+                group("Not sent", sent: false, AISharing.notSent)
                 kept("Tula doesn't store it. Only the number of entries and scans you used is kept.")
             }
 
             Section {
-                label(title: "Your own key", detail: "Goes to Google or OpenAI, with your key", icon: "key.fill", tint: .orange)
-                group("Sent", sent: true, [
-                    "What you type or say, or the receipt",
-                    "Your category names",
-                    "Your account names, type and last 4 digits",
-                    "Today's date",
-                ])
-                group("Not sent", sent: false, [
-                    "Your shops and usual amounts",
-                    "Private expenses, balances and contacts",
-                ])
+                label(title: AIReaderUsage.keyProvider?.keyName ?? "Your API key",
+                      detail: AIReaderUsage.keyProvider.map { "\($0.companyName), with your key" } ?? "Google or OpenAI, with your key",
+                      icon: "key.fill", tint: .orange)
+                group("Sent", sent: true, AISharing.sent)
+                group("Not sent", sent: false, AISharing.notSent)
                 kept("Your provider's terms apply. Tula never sees it.")
             }
 
             Section {
-                label(title: "On this iPhone", detail: "Always on, works offline", icon: "iphone", tint: .gray)
+                label(title: "This iPhone only", detail: "Works offline", icon: "iphone", tint: .gray)
                 group(nil, sent: true, ["Nothing leaves your iPhone"])
-            }
-
-            Section {
-                example("You say", "Lunch at Paradise 450 from SBI")
-                example("Comes back", "Food · ₹450 · Paradise · SBI Bank · Today")
-            } header: {
-                Text("Example with Tula AI").font(.tula(.subheadline, weight: .medium))
             }
 
             Section {
@@ -418,13 +509,5 @@ struct AIDataDisclosureView: View {
             Text("Kept").font(.tula(.footnote, weight: .semibold)).foregroundStyle(.secondary)
             Text(text).font(.tula(.subheadline))
         }
-    }
-
-    private func example(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.tula(.caption2, weight: .semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-            Text(value).font(.tula(.subheadline))
-        }
-        .padding(.vertical, 2)
     }
 }

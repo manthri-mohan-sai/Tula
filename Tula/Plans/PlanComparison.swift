@@ -58,7 +58,7 @@ struct PlanComparisonView: View {
     ]
 
     private var groups: [RowGroup] {
-        let free = PlanLimits.free, plus = PlanLimits.plus, pro = PlanLimits.pro
+        let free = PlanLimits.free, plus = PlanLimits.plus
         let freeAccountsAndBudgets = free.accounts == free.budgets
             ? "\(free.accounts)"
             : "\(free.accounts)/\(free.budgets)"
@@ -73,10 +73,10 @@ struct PlanComparisonView: View {
             RowGroup(title: "Tula AI, each month", rows: [
                 Row(title: "Receipt scans", free: .no,
                     plus: .value("\(plus.scanPerMonth)", detail: "\(plus.scanPerDay)/day"),
-                    pro: .value("\(pro.scanPerMonth)", detail: "\(pro.scanPerDay)/day")),
+                    pro: .value("Fair use")),
                 Row(title: "Typed & spoken", free: .no,
                     plus: .value("\(plus.aiCreditsPerMonth)", detail: "\(plus.aiPerDay)/day"),
-                    pro: .value("\(pro.aiCreditsPerMonth)", detail: "\(pro.aiPerDay)/day")),
+                    pro: .value("Fair use")),
                 Row(title: "Own AI key", free: .no, plus: .unlimited, pro: .unlimited),
             ]),
             RowGroup(title: "Backup & sync", rows: [

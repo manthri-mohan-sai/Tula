@@ -48,13 +48,21 @@ enum CloudAIParser {
         case tulaAI(includeReceiptItems: Bool)
     }
 
+    /// The context every cloud prompt carries: exactly what Tula AI receives (CONTRACT.md v2), so
+    /// your own key sees no more than Tula AI does. The richer on-device block (recent expenses,
+    /// spending pace) is only for Apple's model, which never leaves the phone.
+    /// Tula AI requests carry it as structured `v2.context` instead, so it's built only for your key.
+    private static func cloudContextBlock(for backend: Backend) async -> String {
+        guard case .byok = backend else { return "" }
+        return FMContextBuilder.cloudContextText(await TulaAIBridge.cloudContext?() ?? .empty)
+    }
+
     // MARK: - Text / Voice Parse
 
     static func parse(_ input: String,
                       categories: [CategoryEntry],
                       accounts: [AccountEntry] = [],
                       isVoice: Bool = false,
-                      contextBlock: String = "",
                       config: CloudAIConfig? = nil,
                       backend: Backend? = nil) async -> SmartParseResult? {
         let categories = cloudSafe(categories)
@@ -65,6 +73,7 @@ enum CloudAIParser {
             return nil
         }
         aiLog.info("parse: starting, voice=\(isVoice), input=\(input.prefix(80))")
+        let contextBlock = await cloudContextBlock(for: resolved)
 
         let categoryList = CategoryHint.formatList(
             categories.map { (name: $0.name, iconKey: $0.iconKey) }
@@ -343,7 +352,6 @@ enum CloudAIParser {
         _ input: String,
         categories: [CategoryEntry],
         accounts: [AccountEntry] = [],
-        contextBlock: String = "",
         config: CloudAIConfig? = nil,
         backend: Backend? = nil
     ) async -> [SmartParseResult]? {
@@ -352,6 +360,7 @@ enum CloudAIParser {
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
         if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty { return nil }
         aiLog.info("parseVoiceMulti: starting, input=\(input.prefix(80))")
+        let contextBlock = await cloudContextBlock(for: resolved)
 
         let categoryList = CategoryHint.formatList(
             categories.map { (name: $0.name, iconKey: $0.iconKey) }
@@ -473,12 +482,12 @@ enum CloudAIParser {
     static func parseReceipt(_ rawText: String,
                               categories: [CategoryEntry],
                               documentType: ReceiptStorage.DocumentType = .generic,
-                              contextBlock: String = "",
                               config: CloudAIConfig? = nil,
                               backend: Backend? = nil) async -> ReceiptSmartParseResult? {
         let categories = cloudSafe(categories)
         let resolved = backend ?? .byok(config ?? CloudAIConfig.load())
         if case .byok(let cfg) = resolved, cfg.apiKey.isEmpty { return nil }
+        let contextBlock = await cloudContextBlock(for: resolved)
 
         let systemPrompt = buildReceiptSystemPrompt(
             categories: categories,
@@ -524,7 +533,6 @@ enum CloudAIParser {
     /// the text receipt prompt.
     static func parseReceiptDocument(_ markdown: String,
                                      categories: [CategoryEntry],
-                                     contextBlock: String = "",
                                      backend: Backend) async -> ReceiptSmartParseResult? {
         let categories = cloudSafe(categories)
         switch backend {
@@ -541,7 +549,7 @@ enum CloudAIParser {
             return validateReceiptResult(decodeReceiptJSON(json))
         case .byok(let config):
             return await parseReceipt(markdown, categories: categories, documentType: .generic,
-                                      contextBlock: contextBlock, backend: .byok(config))
+                                      backend: .byok(config))
         }
     }
 
@@ -549,7 +557,6 @@ enum CloudAIParser {
 
     static func parseReceiptImage(_ imageData: Data,
                                    categories: [CategoryEntry],
-                                   contextBlock: String = "",
                                    config: CloudAIConfig? = nil,
                                    skipResize: Bool = false,
                                    backend: Backend? = nil,
@@ -562,6 +569,7 @@ enum CloudAIParser {
             await MainActor.run { lastParseError = "AI provider not configured. Add your API key in Settings." }
             return nil
         }
+        let contextBlock = await cloudContextBlock(for: resolved)
         aiLog.info("parseReceiptImage: starting, imageSize=\(imageData.count / 1024)KB, contextLen=\(contextBlock.count)")
 
         // skipResize = true → caller already produced an optimised JPEG

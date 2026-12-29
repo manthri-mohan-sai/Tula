@@ -125,102 +125,131 @@ struct TrialEndingSheet: View {
 
 // MARK: - AI consent
 
-/// Names the processor and the data sent before the first Tula AI or
-/// own-key request. Declining keeps AI on device; it can be changed later
-/// in Settings › AI.
+/// Asks before Tula AI or the user's own key first reads entries, listing what's sent
+/// and what never is (the same lists as What's shared). From the key flow it's the last
+/// step before the key is saved; elsewhere declining keeps the current choice.
 struct AIConsentSheet: View {
-    let subject: AIConsent.Subject
-    let onDecision: (AIConsent.Decision) -> Void
+    enum Context { case choice, keyFlow }
 
-    private var processor: String {
-        switch subject {
-        case .tulaAI:
-            return "Google (Vertex AI) on Tula's behalf"
-        case .byok(let provider):
-            return "\(provider.companyName) (\(provider.productName)) with your own key"
-        }
-    }
+    let subject: AIConsent.Subject
+    var context: Context = .choice
+    let onDecision: (AIConsent.Decision) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var title: String {
         switch subject {
         case .tulaAI: return "Use Tula AI?"
-        case .byok(let provider): return "Send data to \(provider.companyName)?"
+        case .byok(let provider): return "Send entries to \(provider.companyName)?"
         }
     }
 
+    private var lead: String {
+        switch subject {
+        case .tulaAI:
+            return "Tula AI reads your entries using Google Vertex AI. Nothing is stored; only the number of entries and scans is counted."
+        case .byok(let provider):
+            return "\(provider.keyName) reads your entries using your API key. \(provider.companyName)'s terms apply, and Tula never sees what's sent."
+        }
+    }
+
+    private var allowTitle: String {
+        switch (subject, context) {
+        case (.tulaAI, _): return "Use Tula AI"
+        case (.byok, .keyFlow): return "Allow and save key"
+        case (.byok, .choice): return "Allow"
+        }
+    }
+
+    private var declineTitle: String { context == .keyFlow ? "Don't save key" : "Not now" }
+
     var body: some View {
-        VStack(spacing: Spacing.xl) {
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView { content }
+                .presentationDetents([.large])
+                .presentationBackground(Color.tulaCardSurface)
+                .interactiveDismissDisabled()
+        } else {
+            content
+                .fittedSheet()
+                .interactiveDismissDisabled()
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: Spacing.lg) {
             VStack(spacing: Spacing.sm) {
-                Image(systemName: "sparkles")
-                    .font(.tula(.title2, weight: .semibold))
-                    .foregroundStyle(Color.tulaBrandFallback)
-                    .frame(width: 56, height: 56)
-                    .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
-                    .accessibilityHidden(true)
                 Text(title)
                     .font(.tula(.title3, weight: .bold))
                     .multilineTextAlignment(.center)
-                Text("To read what you type, say or photograph, Tula sends it to \(processor). It's used only to fill in your expense.")
+                Text(lead)
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                bullet("text.bubble", "What you type or dictate to log an expense")
-                bullet("doc.text.viewfinder", "Receipt images and their text")
-                bullet("tag", "Your category and account names")
-                bullet("lock.shield", SensitiveDataCopy.short)
-            }
-            .padding(Spacing.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.tulaBackground,
-                        in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
-
             VStack(spacing: Spacing.sm) {
+                card("Sent", sent: true, AISharing.sent)
+                card("Never sent", sent: false, AISharing.notSent)
+            }
+
+            VStack(spacing: Spacing.xs) {
                 Button {
                     onDecision(.granted)
                 } label: {
-                    Text("Allow")
-                        .font(.tula(.body, weight: .semibold))
+                    Text(allowTitle)
+                        .font(.tula(.body, weight: .bold))
                         .foregroundStyle(Color.onBrand)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color.tulaBrandFallback,
-                                    in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(Capsule().fill(Color.tulaBrandFallback))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(PressableScaleStyle(scale: 0.98))
 
-                Button("Not now — keep AI on this iPhone") {
+                Button(declineTitle) {
                     onDecision(.declined)
                 }
-                .font(.tula(.subheadline, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.tula(.body, weight: .semibold))
+                .foregroundStyle(Color.tulaBrandFallback)
                 .frame(maxWidth: .infinity, minHeight: 44)
 
-                Text("You can change this any time in Settings › AI.")
-                    .font(.tula(.caption))
-                    .foregroundStyle(.tertiary)
+                if case .tulaAI = subject, context == .choice {
+                    Text("Not now keeps your current choice.")
+                        .font(.tula(.caption))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
         }
         .padding(.horizontal, Spacing.xl)
         .padding(.top, Spacing.xxl)
         .padding(.bottom, Spacing.lg)
-        .fittedSheet()
-        .interactiveDismissDisabled()
     }
 
-    private func bullet(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.md) {
-            Image(systemName: icon)
-                .font(.tula(.subheadline))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.tula(.subheadline))
-                .fixedSize(horizontal: false, vertical: true)
+    private func card(_ heading: String, sent: Bool, _ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text(heading)
+                .font(.tula(.caption, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            ForEach(lines, id: \.self) { line in
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                    Image(systemName: sent ? "checkmark" : "xmark")
+                        .font(.tula(.caption, weight: .bold))
+                        .foregroundStyle(sent ? Color.green : Color.red)
+                        .frame(width: 16)
+                        .accessibilityHidden(true)
+                    Text(line)
+                        .font(.tula(.subheadline))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel((sent ? "Sent: " : "Never sent: ") + line)
+            }
         }
+        .padding(Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.tulaBackground, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
     }
 }
 
