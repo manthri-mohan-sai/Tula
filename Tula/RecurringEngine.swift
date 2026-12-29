@@ -50,6 +50,7 @@ enum RecurringEngine {
             }
             if !again { break }
         }
+        NotificationPlanner.requestPlan()
     }
 
     nonisolated private static func generateMissingPass(in context: ModelContext) {
@@ -61,11 +62,6 @@ enum RecurringEngine {
         let calendar = Calendar.current
         var didGenerateAnything = false
 
-        // Count the rules that queue per-occurrence notifications (Log/Skip
-        // questions and "added for you" notes) to compute a per-rule cap that
-        // stays within iOS's 64-notification limit.
-        let confirmRuleCount = rules.filter { !$0.isPaused && $0.amount > 0 && queuesOccurrenceNotices($0) }.count
-
         for rule in rules {
             // Auto-resume: if rule is paused but its `pausedUntil` has
             // elapsed, clear both flags here so downstream logic treats
@@ -75,6 +71,7 @@ enum RecurringEngine {
             if rule.isPaused, let until = rule.pausedUntil, until <= now {
                 rule.isPaused = false
                 rule.pausedUntil = nil
+                didGenerateAnything = true   // the notification plan reads the saved rule
             }
             if rule.isPaused { continue }
 
@@ -91,32 +88,9 @@ enum RecurringEngine {
                 }
             }
 
-            // Rules requiring confirmation don't auto-log. Schedule
-            // notifications for upcoming due dates instead — user
-            // taps Log/Skip on the notification banner. We pre-queue
-            // upcoming occurrences so iOS can fire them even when
-            // the app is closed.
-            if rule.confirmationRequired {
-                // Zero-amount rules have nothing meaningful to confirm —
-                // the alert would read "₹0 · Did you have this?". Skip
-                // scheduling and clear any alerts queued before the
-                // amount was zeroed out.
-                // "Notify me" off: no alerts; the Home card still asks.
-                if rule.amount <= 0 || !rule.notify {
-                    NotificationManager.cancelConfirmations(for: rule.id)
-                    continue
-                }
-                scheduleUpcomingConfirmations(for: rule, calendar: calendar, totalConfirmRules: confirmRuleCount)
-                continue
-            }
-
-            // Auto-logged items with "Notify me" on get an "added for you"
-            // note at each occurrence. Bills have their own reminders.
-            if queuesOccurrenceNotices(rule), rule.amount > 0 {
-                scheduleUpcomingConfirmations(for: rule, calendar: calendar, totalConfirmRules: confirmRuleCount)
-            } else {
-                NotificationManager.cancelConfirmations(for: rule.id)
-            }
+            // Rules requiring confirmation don't auto-log: the user answers
+            // their notification (`upcomingNotices`) or the Home card.
+            if rule.confirmationRequired { continue }
 
             let startFrom = handledUpTo(rule, calendar: calendar)
             var currentTarget = nextOccurrence(
@@ -145,14 +119,6 @@ enum RecurringEngine {
         }
     }
 
-    /// For confirmation-required rules, schedules the next N occurrences
-    /// as interactive notifications. iOS dedupes by request identifier,
-    /// so re-running on every app launch is safe — already-scheduled
-    /// notifications are simply replaced in place.
-    ///
-    /// The per-rule cap is dynamic: 60 (leaving headroom from iOS's 64
-    /// limit) divided among all active confirmation rules, with a floor
-    /// of 7 (one week of daily notifications minimum).
     /// Rules from before "Notify me" existed keep notifying, except daily
     /// ones (milk, the mess), which start quiet. Runs once per install.
     nonisolated private static func applyNotifyDefaultsOnce(_ rules: [RecurringRule], in context: ModelContext) {
@@ -175,92 +141,55 @@ enum RecurringEngine {
         return rule.confirmationRequired || !rule.isBill
     }
 
-    nonisolated private static func scheduleUpcomingConfirmations(
-        for rule: RecurringRule,
-        calendar: Calendar,
-        totalConfirmRules: Int
-    ) {
-        // Need a sensible account+currency to format the body line.
-        // For expense rules we use the linked account; for transfers
-        // (which also support recurrence) we use the fromAccount.
-        let code = rule.account?.currencyCode
-            ?? rule.fromAccount?.currencyCode
-            ?? UserDefaults.standard.string(forKey: "primaryCurrencyCode")
-            ?? "INR"
+    /// Occurrences to plan per item; the plan keeps the soonest that fit.
+    nonisolated private static let noticesPerRule = 14
 
-        let now = Date.now
+    /// The coming occurrences of every item that notifies, for `NotificationPlanner`.
+    nonisolated static func upcomingNotices(in context: ModelContext, now: Date = .now,
+                                            calendar: Calendar = .current) -> [RecurringNotice] {
+        let rules = (try? context.fetch(FetchDescriptor<RecurringRule>())) ?? []
+        let scope = PrivacyScopeStore.load()
+        let primaryCode = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
+        return rules.flatMap { rule -> [RecurringNotice] in
+            // A ₹0 item has nothing meaningful to say.
+            guard !rule.isPaused, rule.amount > 0, queuesOccurrenceNotices(rule) else { return [] }
+            if let until = rule.pausedUntil, until > now { return [] }
+            let code = rule.account?.currencyCode ?? rule.fromAccount?.currencyCode ?? primaryCode
+            let amount = Currency.format(rule.amount, code: code)
+            let isPrivate = scope.isPrivate(rule)
+            return noticeDates(for: rule, now: now, calendar: calendar).enumerated().map { rank, due in
+                RecurringNotice(ruleID: rule.id, name: rule.name, amount: amount, due: due, isBill: rule.isBill,
+                                isPrivate: isPrivate, autoLogged: !rule.confirmationRequired, rank: rank)
+            }
+        }
+    }
 
-        // For rules without a specific time, we override the time-of-day
-        // to 9:00 AM on each computed occurrence. This prevents
-        // notifications firing at 2:43 AM just because the user happened
-        // to create the rule at that hour.
+    /// When the next occurrences notify: at the item's own time, or 9:00.
+    nonisolated static func noticeDates(for rule: RecurringRule, now: Date, calendar: Calendar) -> [Date] {
+        func noticeTime(_ date: Date) -> Date {
+            rule.hasSpecificTime ? date : overrideTime(of: date, hour: 9, minute: 0, calendar: calendar)
+        }
 
         // Never ask about a day that's already handled (paid early, or before the first due date).
-        let anchor = rule.lastGeneratedDate == nil
-            ? calendar.startOfDay(for: now)
-            : max(calendar.startOfDay(for: now), handledUpTo(rule, calendar: calendar))
-        var nextDate = nextOccurrence(strictlyAfter: anchor, rule: rule, calendar: calendar)
+        let today = calendar.startOfDay(for: now)
+        let anchor = rule.lastGeneratedDate == nil ? today : max(today, handledUpTo(rule, calendar: calendar))
+        var next = noticeTime(nextOccurrence(strictlyAfter: anchor, rule: rule, calendar: calendar))
+        var dates: [Date] = []
+        // Bounded in case a schedule ever fails to move forward.
+        for _ in 0..<500 where dates.count < noticesPerRule {
+            if let endDate = rule.endDate, next > endDate { break }
+            if next > now { dates.append(next) }
 
-        // Override time-of-day for rules without a specific time.
-        if !rule.hasSpecificTime {
-            nextDate = overrideTime(of: nextDate, hour: 9, minute: 0, calendar: calendar)
-        }
-
-        // Dynamic cap: divide 60 notification slots among all
-        // confirmation rules. Floor at 7 (one week for daily rules).
-        let perRuleCap = max(7, totalConfirmRules > 0 ? 60 / totalConfirmRules : 14)
-        var scheduled = 0
-        // Safety cap: prevents runaway loops when overrideTime regresses
-        // the date (see below). 500 iterations is far more than any real
-        // schedule needs — perRuleCap is at most 60.
-        var loopGuard = 0
-
-        while scheduled < perRuleCap, loopGuard < 500 {
-            loopGuard += 1
-            if let endDate = rule.endDate, nextDate > endDate { break }
-
-            // Skip past-due occurrences (today's 9am at 3pm). iOS would
-            // either drop them or fire them immediately as a stale alert,
-            // both undesirable.
-            if nextDate > now {
-                NotificationManager.scheduleConfirmation(
-                    ruleID: rule.id,
-                    ruleName: rule.name,
-                    amount: rule.amount,
-                    currencyCode: code,
-                    dueDate: nextDate,
-                    isBill: rule.isBill,
-                    isPrivate: PrivacyScopeStore.load().isPrivate(rule),
-                    autoLogged: !rule.confirmationRequired
-                )
-                scheduled += 1
-            }
-
-            let prevDate = nextDate
-            nextDate = nextOccurrence(
-                strictlyAfter: nextDate,
-                rule: rule,
-                calendar: calendar
-            )
-            // Override time again for the next candidate.
-            if !rule.hasSpecificTime {
-                nextDate = overrideTime(of: nextDate, hour: 9, minute: 0, calendar: calendar)
-
-                // Fix: overrideTime can regress the date when the rule's
-                // anchor time differs from 9am. Example: nextOccurrence
-                // returns Mon 10am (anchor time), overrideTime snaps to
-                // Mon 9am — which is <= prevDate (also Mon 9am). The
-                // next nextOccurrence call returns Mon 10am again, and
-                // the loop spins forever. Break the cycle by jumping to
-                // the next calendar day.
-                if nextDate <= prevDate {
-                    let tomorrow = calendar.date(byAdding: .day, value: 1, to: prevDate)
-                        ?? calendar.startOfDay(for: prevDate).addingTimeInterval(86400)
-                    nextDate = nextOccurrence(strictlyAfter: tomorrow, rule: rule, calendar: calendar)
-                    nextDate = overrideTime(of: nextDate, hour: 9, minute: 0, calendar: calendar)
-                }
+            let previous = next
+            next = noticeTime(nextOccurrence(strictlyAfter: previous, rule: rule, calendar: calendar))
+            // An item created at 10:00 has its next occurrence today at 10:00,
+            // which 9:00 pulls back to `previous`: go on from the next day.
+            if next <= previous {
+                let tomorrow = calendar.date(byAdding: .day, value: 1, to: previous) ?? previous.addingTimeInterval(86_400)
+                next = noticeTime(nextOccurrence(strictlyAfter: tomorrow, rule: rule, calendar: calendar))
             }
         }
+        return dates
     }
 
     /// Replaces the hour and minute of a date, preserving year/month/day.
@@ -512,6 +441,11 @@ enum RecurringEngine {
             )
             expense.id = id
             expense.recurringRule = rule
+            if RecurringRule.emiInstallmentTotal(isEMI: rule.isEMI, installmentTotal: rule.installmentTotal, note: rule.note) > 0 {
+                // Stored so emiLabel needn't walk generatedExpenses on every row render.
+                // Same count emiLabel used to compute; own row excluded in case the inverse is already linked.
+                expense.emiInstallment = rule.generatedExpenses.filter { $0.id != id && $0.date <= date }.count + 1
+            }
             context.insert(expense)
 
         case .transfer, .cardPayment:

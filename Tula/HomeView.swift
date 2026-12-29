@@ -932,6 +932,8 @@ struct HomeView: View {
         ScrollView {
             scrollContent
         }
+        .pausesDecorativeMotionWhileScrolling()
+        .restoresTabBarOnScrollUp()
         .background { scrollBackground }
         .scrollDismissesKeyboard(.immediately)
         .refreshable {
@@ -3145,7 +3147,7 @@ struct HomeView: View {
             expense.rawInput = rawInput
             expense.tax = tax
             expense.discount = discount
-            expense.receiptImageData = receiptImageData
+            expense.setReceipt(receiptImageData)
             expense.createdAt = createdAt
             expense.recurringRule = recurringRule
             context.insert(expense)

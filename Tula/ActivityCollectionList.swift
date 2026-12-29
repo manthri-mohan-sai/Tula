@@ -56,16 +56,19 @@ struct ActivityCollectionList: UIViewControllerRepresentable {
     let selection: ActivitySelection
     let actions: ActivityListActions
     let currencyCode: String
+    /// Shown above the first day and scrolled with the list, so it moves with the large title
+    /// and search bar when the list is pulled down.
+    var header: AnyView? = nil
     @Environment(\.modelContext) private var context
 
     func makeUIViewController(context: Context) -> ActivityListController {
         let controller = ActivityListController(selection: selection, modelContext: self.context)
-        controller.update(data: data, actions: actions, currencyCode: currencyCode)
+        controller.update(data: data, actions: actions, currencyCode: currencyCode, header: header)
         return controller
     }
 
     func updateUIViewController(_ controller: ActivityListController, context: Context) {
-        controller.update(data: data, actions: actions, currencyCode: currencyCode)
+        controller.update(data: data, actions: actions, currencyCode: currencyCode, header: header)
     }
 }
 
@@ -78,9 +81,19 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
 
     private let selection: ActivitySelection
     private let modelContext: ModelContext
-    private var data = ActivityListData()
+    private var data = ActivityListData() {
+        didSet {
+            if data.generation != oldValue.generation || data.sections.count != oldValue.sections.count {
+                sectionsByDay = Dictionary(data.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            }
+        }
+    }
+    /// Headers are configured on every scroll-in; a dictionary keeps that O(1).
+    private var sectionsByDay: [Date: ActivityListData.Section] = [:]
     private var actions = ActivityListActions(open: { _ in }, delete: { _ in }, duplicate: { _ in }, deleteSelection: {})
     private var currencyCode = ""
+    private var header: AnyView?
+    private static let topHeaderKind = "activity-top-header"
     private var appliedGeneration: Int?
     private var appliedMatches: [PersistentIdentifier: ItemMatch] = [:]
 
@@ -111,25 +124,81 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
         applyIfNeeded()
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        // The navigation bar collapses its large title and search drawer with this scroll view.
-        var host: UIViewController? = parent
-        while let current = host, !(current.parent is UINavigationController) { host = current.parent }
-        host?.setContentScrollView(collectionView, for: .top)
+    // Before the push animates, not after it lands: until the bar knows this scroll view it lays out
+    // the large title and search drawer without it, then redraws them a beat after the screen appears.
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        attachToNavigationBar()
     }
 
-    func update(data: ActivityListData, actions: ActivityListActions, currencyCode: String) {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        attachToNavigationBar()
+    }
+
+    /// The navigation bar collapses its large title and search drawer with this scroll view.
+    private func attachToNavigationBar() {
+        var host: UIViewController? = parent
+        while let current = host, !(current.parent is UINavigationController) { host = current.parent }
+        guard let host, host.contentScrollView(for: .top) !== collectionView else { return }
+        host.setContentScrollView(collectionView, for: .top)
+    }
+
+    func update(data: ActivityListData, actions: ActivityListActions, currencyCode: String, header: AnyView?) {
+        let headerToggled = (header == nil) != (self.header == nil)
         self.data = data
         self.actions = actions
         self.currencyCode = currencyCode
-        if isViewLoaded { applyIfNeeded() }
+        self.header = header
+        guard isViewLoaded else { return }
+        if headerToggled { applyHeaderLayout(animated: true) } else { refreshTopHeader() }
+        applyIfNeeded()
     }
 
     // MARK: Layout and data
 
+    private func layoutConfiguration() -> UICollectionViewCompositionalLayoutConfiguration {
+        let config = UICollectionViewCompositionalLayoutConfiguration()
+        guard header != nil else { return config }
+        let item = NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(52)),
+            elementKind: Self.topHeaderKind,
+            alignment: .top
+        )
+        config.boundarySupplementaryItems = [item]
+        return config
+    }
+
+    /// Adds or removes the header row; the list slides to make room rather than jumping.
+    private func applyHeaderLayout(animated: Bool) {
+        guard let layout = collectionView.collectionViewLayout as? UICollectionViewCompositionalLayout else { return }
+        let change = { [self] in
+            layout.configuration = layoutConfiguration()
+            collectionView.layoutIfNeeded()
+        }
+        if animated, !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: change)
+        } else {
+            change()
+        }
+    }
+
+    private func refreshTopHeader() {
+        for path in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: Self.topHeaderKind) {
+            if let view = collectionView.supplementaryView(forElementKind: Self.topHeaderKind, at: path) as? UICollectionViewListCell {
+                configure(topHeader: view)
+            }
+        }
+    }
+
+    private func configure(topHeader: UICollectionViewListCell) {
+        let content = header ?? AnyView(EmptyView())
+        topHeader.contentConfiguration = UIHostingConfiguration { content }.margins(.all, 0)
+        topHeader.backgroundConfiguration = .clear()
+    }
+
     private func makeLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { [weak self] index, environment in
+        UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
             config.backgroundColor = .clear
             let isHidden = self?.dataSource?.sectionIdentifier(for: index) == .hidden
@@ -140,7 +209,7 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
             section.contentInsets.top = isHidden ? 8 : 0
             section.contentInsets.bottom = 8
             return section
-        }
+        }, configuration: layoutConfiguration())
     }
 
     private func makeDataSource() {
@@ -181,14 +250,21 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
         ) { [weak self] header, _, path in
             self?.configure(header: header, at: path)
         }
-        dataSource.supplementaryViewProvider = { (view: UICollectionView, _: String, path: IndexPath) -> UICollectionReusableView? in
-            view.dequeueConfiguredReusableSupplementary(using: header, for: path)
+        let topHeader = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+            elementKind: Self.topHeaderKind
+        ) { [weak self] view, _, _ in
+            self?.configure(topHeader: view)
+        }
+        dataSource.supplementaryViewProvider = { (view: UICollectionView, kind: String, path: IndexPath) -> UICollectionReusableView? in
+            kind == Self.topHeaderKind
+                ? view.dequeueConfiguredReusableSupplementary(using: topHeader, for: path)
+                : view.dequeueConfiguredReusableSupplementary(using: header, for: path)
         }
     }
 
     private func configure(header: UICollectionViewListCell, at path: IndexPath) {
         guard case .day(let day) = dataSource.sectionIdentifier(for: path.section),
-              let section = data.sections.first(where: { $0.id == day }) else { return }
+              let section = sectionsByDay[day] else { return }
         header.contentConfiguration = UIHostingConfiguration {
             ActivitySectionHeader(label: section.label, total: section.total, currencyCode: currencyCode)
         }
@@ -227,6 +303,20 @@ final class ActivityListController: UIViewController, UICollectionViewDelegate {
             }
             if self.data.sections.isEmpty { self.endSelecting() } else { self.publishSelection() }
         }
+    }
+
+    // MARK: Scrolling
+
+    private var lastOffset: CGFloat = 0
+
+    /// Scrolling towards the top brings the full tab bar back, as on the SwiftUI tabs.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let inset = scrollView.adjustedContentInset
+        let y = TabBarMinimizer.clampedOffset(y: scrollView.contentOffset.y, topInset: inset.top, bottomInset: inset.bottom,
+                                              contentHeight: scrollView.contentSize.height,
+                                              viewportHeight: scrollView.bounds.height)
+        TabBarMinimizer.shared.scrolled(by: y - lastOffset)
+        lastOffset = y
     }
 
     // MARK: Selection

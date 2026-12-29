@@ -18,12 +18,13 @@ struct AllExpensesView: View {
     private let privacy = PrivacySession.shared
 
     /// Search and filters only ever see what may be itemised.
-    private var allExpenses: [Expense] { privacy.visible(queriedExpenses) }
     private var allCategories: [Category] { privacy.visibleCategories(queriedCategories) }
     private var allAccounts: [Account] { privacy.visibleAccounts(queriedAccounts) }
     @PrimaryCurrency private var currencyCode
 
     @State private var searchText: String = ""
+    /// `searchText` after typing settles; the list filters on this so a fast typist doesn't rescan every expense per keystroke.
+    @State private var appliedSearch: String = ""
     @State private var showingMoneyBack = false
     @State private var editingExpense: Expense?
     @State private var expenseToDelete: Expense?
@@ -92,6 +93,7 @@ struct AllExpensesView: View {
     private struct SnapshotKey: Equatable {
         var dataVersion: Int
         var expenseCount: Int
+        var namesToken: Int
         var search: String
         var filter: ExpenseFilter
         var sort: SortOrder
@@ -102,10 +104,28 @@ struct AllExpensesView: View {
         var key: SnapshotKey?
         var value: Snapshot?
         var generation = 0
-        /// Every bill's items, kept while the data is the same, so typing doesn't sort them
-        /// all again on each letter.
-        var searchable: [PersistentIdentifier: [SearchableItem]] = [:]
-        var searchableVersion: Int?
+        /// Every bill's searchable text, kept while the data is the same, so typing doesn't
+        /// rebuild it on each letter and the scan can run off-main on plain values.
+        var docs: [ActivitySearch.Doc] = []
+        var docsKey: DocsKey?
+        /// The last background search, valid only for its query and data.
+        var search: (query: String, docsKey: DocsKey, result: ActivitySearch.Result)?
+    }
+
+    private struct DocsKey: Equatable {
+        var dataVersion: Int
+        var expenseCount: Int
+        /// Category and account names; renaming one doesn't touch any expense.
+        var namesToken: Int
+    }
+
+    private var currentNamesToken: Int {
+        ActivitySearch.namesToken(categories: queriedCategories.map { ($0.id, $0.name) },
+                                  accounts: queriedAccounts.map { ($0.id, $0.name) })
+    }
+
+    private var currentDocsKey: DocsKey {
+        DocsKey(dataVersion: SpendingIndex.shared.version, expenseCount: queriedExpenses.count, namesToken: currentNamesToken)
     }
 
     @State private var snapshotCache = SnapshotCache()
@@ -114,14 +134,16 @@ struct AllExpensesView: View {
         let key = SnapshotKey(
             dataVersion: SpendingIndex.shared.version,
             expenseCount: queriedExpenses.count,
-            search: searchText,
+            namesToken: currentNamesToken,
+            search: appliedSearch,
             filter: filter,
             sort: sortOrder,
             revealed: privacy.privateRevealed
         )
         if key == snapshotCache.key, let cached = snapshotCache.value { return cached }
-        var snapshot = makeSnapshot()
-        let hidden = privacy.privateAggregate(queriedExpenses.filter { filter.matches($0) })
+        let pass = filterPass()
+        var snapshot = makeSnapshot(from: pass.visible)
+        let hidden = pass.hidden
         snapshotCache.generation += 1
         snapshot.list = ActivityListData(
             generation: snapshotCache.generation,
@@ -137,15 +159,6 @@ struct AllExpensesView: View {
         return snapshot
     }
 
-    /// One item on a bill, ready to search.
-    fileprivate struct SearchableItem {
-        let name: String
-        let quantity: Int
-        let price: Double?
-        /// Its name, own category and subcategory, lowercased.
-        let terms: [String]
-    }
-
     private struct SearchResult {
         var expenses: [Expense]
         /// At least one bill was found only through its items.
@@ -153,64 +166,92 @@ struct AllExpensesView: View {
         var itemMatches: [PersistentIdentifier: ItemMatch] = [:]
     }
 
-    /// Combined search + filter pipeline. Filter clauses are ANDed; search
+    /// What the filters keep, split into what the list shows and the "Private" line.
+    /// The query is newest first, so a date filter (Home's hero opens this month) reads
+    /// only its window instead of every expense ever logged.
+    private func filterPass() -> (visible: [Expense], hidden: PrivateAggregate) {
+        let window: ArraySlice<Expense>
+        if filter.dateRange == .anytime {
+            window = queriedExpenses[...]
+        } else {
+            let (start, end) = filter.dateRange.interval()
+            window = NewestFirst.slice(queriedExpenses, from: start, to: end, date: \.date)
+        }
+        return privacy.split(window.lazy.filter { filter.matches($0) })
+    }
+
+    /// Search over what the filters kept. Filter clauses are ANDed; search
     /// is the final fuzzy pass over what filters left behind.
-    private func applyFilters() -> SearchResult {
-        let afterFilters = allExpenses.filter { filter.matches($0) }
-        let trimmed = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+    private func applySearch(to afterFilters: [Expense]) -> SearchResult {
+        let trimmed = ActivitySearch.normalize(appliedSearch)
         guard !trimmed.isEmpty else { return SearchResult(expenses: afterFilters) }
-        let queryAmount = Double(trimmed)
-        let searchable = searchableItems()
+        let match = searchMatch(for: trimmed)
         var result = SearchResult(expenses: [])
-        for expense in afterFilters {
-            let items = (searchable[expense.persistentModelID] ?? []).filter { item in
-                item.terms.contains { FuzzyMatcher.searchContains($0, query: trimmed) }
-            }
-            let matchesBill = matches(expense, query: trimmed, amount: queryAmount)
-            guard matchesBill || !items.isEmpty else { continue }
+        for expense in afterFilters where match.matched.contains(expense.persistentModelID) {
+            let id = expense.persistentModelID
             result.expenses.append(expense)
-            if !matchesBill { result.matchedByItem = true }
-            if !items.isEmpty {
-                let found = items.map { item in (name: item.name, quantity: item.quantity, price: item.price) }
-                result.itemMatches[expense.persistentModelID] = ItemMatch(items: found)
+            if match.itemOnly.contains(id) { result.matchedByItem = true }
+            if let items = match.items[id] {
+                result.itemMatches[id] = ItemMatch(items: items.map { (name: $0.name, quantity: $0.quantity, price: $0.price) })
             }
         }
         return result
     }
 
-    /// The bill itself, leaving its items aside.
-    private func matches(_ expense: Expense, query: String, amount: Double?) -> Bool {
-        if let m = expense.merchant?.lowercased(), FuzzyMatcher.searchContains(m, query: query) { return true }
-        if let n = expense.note?.lowercased(), FuzzyMatcher.searchContains(n, query: query) { return true }
-        if let c = expense.category?.name.lowercased(), FuzzyMatcher.searchContains(c, query: query) { return true }
-        if let a = expense.account?.name.lowercased(), FuzzyMatcher.searchContains(a, query: query) { return true }
-        if let amount, abs(expense.amount - amount) < 0.01 { return true }
-        return false
+    /// The background result when it's for this query and data; otherwise the same scan inline
+    /// (data changed under an active search), so results never depend on timing.
+    private func searchMatch(for query: String) -> ActivitySearch.Result {
+        let key = currentDocsKey
+        if let cached = snapshotCache.search, cached.query == query, cached.docsKey == key { return cached.result }
+        let result = ActivitySearch.run(docs: searchDocs(), query: query)
+        snapshotCache.search = (query, key, result)
+        return result
     }
 
-    /// An item without a saved subcategory is searched under the one Stats counts it in.
-    private func searchableItems() -> [PersistentIdentifier: [SearchableItem]] {
-        let version = SpendingIndex.shared.version
-        if snapshotCache.searchableVersion == version { return snapshotCache.searchable }
+    /// Debounced query, scanned off-main. A newer keystroke cancels this task and the scan with it.
+    private func runSearch(_ text: String) async {
+        let query = ActivitySearch.normalize(text)
+        let key = currentDocsKey
+        let docs = searchDocs()
+        let work = Task.detached(priority: .userInitiated) { ActivitySearch.run(docs: docs, query: query) }
+        let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled else { return }
+        snapshotCache.search = (query, key, result)
+        appliedSearch = text
+    }
+
+    /// Value snapshot of every expense for searching. An item without a saved subcategory
+    /// is searched under the one Stats counts it in.
+    private func searchDocs() -> [ActivitySearch.Doc] {
+        let key = currentDocsKey
+        if snapshotCache.docsKey == key { return snapshotCache.docs }
         let categoryNames = Dictionary(queriedCategories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        var searchable: [PersistentIdentifier: [SearchableItem]] = [:]
-        for expense in queriedExpenses where !expense.items.isEmpty {
-            searchable[expense.persistentModelID] = expense.orderedItems.map { item in
+        let docs = queriedExpenses.map { expense in
+            let items: [ActivitySearch.Item] = expense.items.isEmpty ? [] : expense.orderedItems.map { item in
                 let category = item.categoryID.flatMap { categoryNames[$0] }
                 let subcategory = item.subcategory ?? (item.categoryID == nil
                     ? ItemTaxonomy.classify(item.name, billCategory: expense.category?.name, available: [])?.subcategory
                     : nil)
-                return SearchableItem(name: item.name.capitalized, quantity: item.quantity, price: item.price,
-                                      terms: [item.name, category, subcategory].compactMap { $0?.lowercased() })
+                return ActivitySearch.Item(name: item.name.capitalized, quantity: item.quantity, price: item.price,
+                                           terms: [item.name, category, subcategory].compactMap { $0?.lowercased() })
             }
+            return ActivitySearch.Doc(
+                id: expense.persistentModelID,
+                merchant: expense.merchant?.lowercased(),
+                note: expense.note?.lowercased(),
+                category: expense.category?.name.lowercased(),
+                account: expense.account?.name.lowercased(),
+                amount: expense.amount,
+                items: items
+            )
         }
-        snapshotCache.searchable = searchable
-        snapshotCache.searchableVersion = version
-        return searchable
+        snapshotCache.docs = docs
+        snapshotCache.docsKey = key
+        return docs
     }
 
-    private func makeSnapshot() -> Snapshot {
-        let result = applyFilters()
+    private func makeSnapshot(from afterFilters: [Expense]) -> Snapshot {
+        let result = applySearch(to: afterFilters)
         let filtered = result.expenses
         // With a subcategory filter a bill counts only its matching items' share.
         let grandTotal = filtered.reduce(0) { $0 + filter.amount(of: $1) }
@@ -226,12 +267,11 @@ struct AllExpensesView: View {
             let sorted = filtered.sorted { $0.amount < $1.amount }
             sections = sorted.isEmpty ? [] : [DaySection(id: .distantPast, label: "By Amount", expenses: sorted, total: grandTotal)]
         case .dateNewest, .dateOldest:
-            let dateAscending = sortOrder == .dateOldest
-            let groupedByDay = Dictionary(grouping: filtered) { cal.startOfDay(for: $0.date) }
-            sections = groupedByDay.keys.sorted(by: dateAscending ? (<) : (>)).map { day in
-                let dayExpenses = (groupedByDay[day] ?? []).sorted {
-                    dateAscending ? $0.date < $1.date : $0.date > $1.date
-                }
+            // `filtered` keeps the query's newest-first order, so days are already contiguous.
+            let ordered: [Expense] = sortOrder == .dateOldest ? filtered.reversed() : filtered
+            sections = NewestFirst.runs(ordered) { cal.startOfDay(for: $0.date) }.map { run in
+                let day = run.key
+                let dayExpenses = run.items
                 let label: String
                 if cal.isDateInToday(day) {
                     label = "Today"
@@ -260,26 +300,28 @@ struct AllExpensesView: View {
     // Wrapping ourselves caused nested-stack runtime warnings and a
     // blank "destination" page when navigated to as a push.
 
+    /// Active filters with one-tap removal. In the list they're its first row, so they scroll
+    /// and stretch with the title and search bar. The bigger gap below keeps them attached to
+    /// the search bar rather than the first day.
+    private var filterChips: some View {
+        ActiveFilterChipBar(
+            filter: $filter,
+            currencyCode: currencyCode,
+            allCategories: allCategories,
+            allAccounts: allAccounts
+        )
+        .padding(.horizontal, Spacing.lg)
+        .padding(.top, Spacing.sm)
+        .padding(.bottom, Spacing.md)
+    }
+
     var body: some View {
         let snapshot = currentSnapshot()
         VStack(spacing: 0) {
-            // Active filter chips — only visible when filters are set.
-            // Sits above the list to make it obvious what's narrowing
-            // the results and to provide one-tap removal. Bottom gap
-            // larger than top so the chips visually attach to the
-            // search bar above them, with breathing room before the
-            // first day-section header below.
-            if filter.hasAnyFilter {
-                ActiveFilterChipBar(
-                    filter: $filter,
-                    currencyCode: currencyCode,
-                    allCategories: allCategories,
-                    allAccounts: allAccounts
-                )
-                .padding(.horizontal, Spacing.lg)
-                .padding(.top, Spacing.sm)
-                .padding(.bottom, Spacing.md)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            // With no results there's no list to scroll, so the chips sit above the empty state.
+            if filter.hasAnyFilter && snapshot.isEmpty {
+                filterChips
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Group {
@@ -287,7 +329,6 @@ struct AllExpensesView: View {
                     emptyState
                         .frame(maxHeight: .infinity)
                         .background(Color(uiColor: .systemGroupedBackground))
-                        .tulaNavigationSubtitle("")
                 } else {
                     ActivityCollectionList(
                         data: snapshot.list,
@@ -298,14 +339,14 @@ struct AllExpensesView: View {
                             duplicate: duplicate,
                             deleteSelection: { confirmingBulkDelete = true }
                         ),
-                        currencyCode: currencyCode
+                        currencyCode: currencyCode,
+                        header: filter.hasAnyFilter ? AnyView(filterChips) : nil
                     )
                     // Runs under the bars so UIKit, which animates the bar,
                     // also insets the list. Sized by SwiftUI inside the safe
                     // area, the list trailed the bar by a frame when search
                     // closed and the large title was left undrawn.
                     .ignoresSafeArea()
-                    .tulaNavigationSubtitle(subtitleText(for: snapshot))
                 }
             }
         }
@@ -323,6 +364,8 @@ struct AllExpensesView: View {
             .ignoresSafeArea()
         }
         .navigationTitle("Activity")
+        // On the root, not the list: set with the title in the first frame, not once the UIKit list reports in.
+        .tulaNavigationSubtitle(subtitleText(for: snapshot))
         .navigationBarTitleDisplayMode(.large)
         .searchable(
             text: $searchText,
@@ -330,6 +373,13 @@ struct AllExpensesView: View {
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: "Search merchant, item, category, amount"
         )
+        .task(id: searchText) {
+            // Clearing applies at once; typing waits for a short pause.
+            guard !searchText.isEmpty else { appliedSearch = ""; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await runSearch(searchText)
+        }
         .task {
             guard startSearchFocused else { return }
             try? await Task.sleep(for: .milliseconds(300))
@@ -538,7 +588,7 @@ struct AllExpensesView: View {
 
     private var emptyState: some View {
         VStack(spacing: Spacing.md) {
-            if searchText.isEmpty {
+            if appliedSearch.isEmpty {
                 // Branded empty state — breathing balance animation
                 TulaBalanceView(tilt: 0, breathing: true, scale: 0.7, showLabel: true)
                     .frame(height: 60)
@@ -553,9 +603,9 @@ struct AllExpensesView: View {
                 }
             }
             VStack(spacing: 4) {
-                Text(searchText.isEmpty ? "Nothing here yet" : "No matches")
+                Text(appliedSearch.isEmpty ? "Nothing here yet" : "No matches")
                     .font(.tula(.subheadline, weight: .semibold))
-                Text(searchText.isEmpty
+                Text(appliedSearch.isEmpty
                      ? "Logged expenses will appear here"
                      : "Try a different merchant, item, category, or amount")
                     .font(.tula(.caption))
@@ -566,6 +616,6 @@ struct AllExpensesView: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(searchText.isEmpty ? "No expenses found" : "No matching expenses")
+        .accessibilityLabel(appliedSearch.isEmpty ? "No expenses found" : "No matching expenses")
     }
 }

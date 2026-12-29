@@ -80,6 +80,8 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
     let categoryID: UUID?
     let accountID: UUID?
     let merchant: String?
+    /// When it was entered, as opposed to the day it's for.
+    var createdAt: Date? = nil
     /// Private by any rule: the expense, its category, its merchant.
     var isPrivate: Bool
     /// In a vault account: never itemised in main screens.
@@ -145,6 +147,7 @@ nonisolated struct ExpenseRecord: Sendable, Hashable {
             reviewPendingSince: categoryID == nil && expense.reviewedAt == nil
                 ? expense.createdAt : nil
         )
+        createdAt = expense.createdAt
         shares = CategoryShare.split(expense)
         if expense.reimburseKind != nil {
             paidAmount = expense.amount

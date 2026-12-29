@@ -29,6 +29,8 @@ import CoreMotion
 @Observable
 @MainActor
 final class MotionManager {
+    /// 30 Hz: cheap on battery; views interpolate between samples.
+    nonisolated static let sampleInterval: TimeInterval = 1.0 / 30.0
 
     static let shared = MotionManager()
 
@@ -36,22 +38,28 @@ final class MotionManager {
     private var refCount = 0
 
     /// Roll (left/right tilt), normalized to roughly -1…1 for typical
-    /// hand-held device orientations. Smoothed.
-    var rollOffset: Double = 0
+    /// hand-held device orientations. Smoothed. Not observed: views read
+    /// only the published deltas, so filtering never invalidates them.
+    @ObservationIgnored private var rollOffset: Double = 0
 
     /// Pitch (forward/back tilt), normalized. Smoothed.
-    var pitchOffset: Double = 0
+    @ObservationIgnored private var pitchOffset: Double = 0
 
     /// Change in roll/pitch relative to how the phone is being held right
     /// now. The baseline drifts slowly toward the current attitude, so a
     /// card tilts when the phone moves and settles flat when it's held
     /// still — at any reading angle — instead of staying tipped.
-    var rollDelta: Double { rollOffset - rollBaseline }
-    var pitchDelta: Double { pitchOffset - pitchBaseline }
+    private(set) var rollDelta: Double = 0
+    private(set) var pitchDelta: Double = 0
 
-    private var rollBaseline: Double = 0
-    private var pitchBaseline: Double = 0
-    private var hasBaseline = false
+    @ObservationIgnored private var rollBaseline: Double = 0
+    @ObservationIgnored private var pitchBaseline: Double = 0
+    @ObservationIgnored private var hasBaseline = false
+
+    /// While true (a carousel swipe), sensors and filtering keep running but the
+    /// deltas aren't published, so tilting views don't redraw at 30 Hz on top of
+    /// the scroll. Clearing it publishes the current value on the next sample.
+    @ObservationIgnored var isPaused = false
 
     private init() {}
 
@@ -63,7 +71,7 @@ final class MotionManager {
         if refCount > 1 { return }
 
         guard manager.isDeviceMotionAvailable else { return }
-        manager.deviceMotionUpdateInterval = 1.0 / 30.0   // 30Hz — smooth, cheap
+        manager.deviceMotionUpdateInterval = Self.sampleInterval
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let self, let motion else { return }
             // Radians → ~unit range. attitude.roll/pitch ∈ ±π.
@@ -85,6 +93,9 @@ final class MotionManager {
                 self.rollBaseline = self.rollBaseline * 0.978 + self.rollOffset * 0.022
                 self.pitchBaseline = self.pitchBaseline * 0.978 + self.pitchOffset * 0.022
             }
+            guard !self.isPaused else { return }
+            self.rollDelta = self.rollOffset - self.rollBaseline
+            self.pitchDelta = self.pitchOffset - self.pitchBaseline
         }
     }
 
@@ -100,7 +111,10 @@ final class MotionManager {
             pitchOffset = 0
             rollBaseline = 0
             pitchBaseline = 0
+            rollDelta = 0
+            pitchDelta = 0
             hasBaseline = false
+            isPaused = false
         }
     }
 }

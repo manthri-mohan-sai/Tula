@@ -30,6 +30,7 @@ struct TulaSpendWave: View {
     var surface: Color = Color(uiColor: .secondarySystemGroupedBackground)
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.decorativeMotionPaused) private var motionPaused
     @State private var drawn = false
     @State private var haloPulse = false
 
@@ -161,6 +162,20 @@ struct TulaSpendWave: View {
         // A repeat-forever animation keeps rendering while Home is off
         // screen in the tab view; stop it there and resume on return.
         .onDisappear { haloPulse = false }
+        // The halo sits inside a composited glass hero, so every pulse frame re-renders the whole hero.
+        // Hold it still while the user scrolls and let the frame budget go to scrolling.
+        .onChange(of: motionPaused) { _, paused in
+            guard isDrawn, animated, !reduceMotion else { return }
+            if paused {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { haloPulse = false }
+            } else {
+                withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
+                    haloPulse = true
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -260,5 +275,33 @@ private struct WaveShape: Shape {
             path.closeSubpath()
         }
         return path
+    }
+}
+
+// MARK: - Pausing decorative motion while scrolling
+
+extension EnvironmentValues {
+    /// True while the enclosing scroll view is moving. Looping decorative animations read it and hold still,
+    /// so their frames don't compete with scrolling.
+    @Entry var decorativeMotionPaused: Bool = false
+}
+
+private struct PausesDecorativeMotionWhileScrolling: ViewModifier {
+    // State lives here, not in the screen, so a scroll phase change only touches views that read the flag.
+    @State private var isScrolling = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, phase in
+                if isScrolling != phase.isScrolling { isScrolling = phase.isScrolling }
+            }
+            .environment(\.decorativeMotionPaused, isScrolling)
+    }
+}
+
+extension View {
+    /// Apply to a `ScrollView` to pause looping decorative animations inside it while it scrolls.
+    func pausesDecorativeMotionWhileScrolling() -> some View {
+        modifier(PausesDecorativeMotionWhileScrolling())
     }
 }

@@ -191,7 +191,7 @@ struct DiscardedExpense {
         expense.tax = tax
         expense.discount = discount
         expense.isPrivate = isPrivate
-        expense.receiptImageData = receiptImageData
+        expense.setReceipt(receiptImageData)
         expense.createdAt = createdAt
         expense.reviewedAt = reviewedAt
         expense.recurringRule = recurringRule

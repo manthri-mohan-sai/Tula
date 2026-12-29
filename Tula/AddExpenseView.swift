@@ -3110,7 +3110,7 @@ struct AddExpenseView: View {
                 expense.tax = nil
                 expense.discount = nil
                 // Attach receipt to first split only — avoids N copies of same blob.
-                if i == 0 { expense.receiptImageData = receiptData }
+                if i == 0 { expense.setReceipt(receiptData) }
                 context.insert(expense)
                 if i == 0 { recordReceiptFingerprint(for: expense) }
                 UserLearningEngine.learn(
@@ -3161,10 +3161,10 @@ struct AddExpenseView: View {
             if let receiptImage, receiptImage === originalReceiptImage {
                 // Unchanged photo: keep the stored bytes.
             } else if receiptImage != nil {
-                existingExpense.receiptImageData = receiptData
+                existingExpense.setReceipt(receiptData)
                 recordReceiptFingerprint(for: existingExpense)
             } else {
-                existingExpense.receiptImageData = nil
+                existingExpense.setReceipt(nil)
             }
         } else {
             let expense = Expense(
@@ -3176,7 +3176,7 @@ struct AddExpenseView: View {
             )
             expense.tax = tax > 0 ? tax : nil
             expense.discount = discount > 0 ? discount : nil
-            expense.receiptImageData = receiptData
+            expense.setReceipt(receiptData)
             context.insert(expense)
             if reimburse.isSet { reimburse.apply(to: expense) }
             expense.items = savedItems()

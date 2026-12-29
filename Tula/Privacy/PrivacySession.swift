@@ -314,6 +314,16 @@ final class PrivacySession {
         return PrivacyFilter.aggregate(hidden, amount: \.spendAmount)
     }
 
+    /// `visible` and `privateAggregate` of an already filtered list, in one pass.
+    func split(_ expenses: some Sequence<Expense>) -> (visible: [Expense], hidden: PrivateAggregate) {
+        var visible: [Expense] = []
+        var hidden: [Expense] = []
+        for expense in expenses {
+            if isHiddenFromMainViews(expense) { hidden.append(expense) } else { visible.append(expense) }
+        }
+        return (visible, hidden.isEmpty ? .none : PrivacyFilter.aggregate(hidden, amount: \.spendAmount))
+    }
+
     func visibleAccounts(_ accounts: [Account]) -> [Account] {
         accounts.filter { !$0.isVault }
     }

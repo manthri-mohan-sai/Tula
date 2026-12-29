@@ -224,6 +224,16 @@ final class Expense {
     @Attribute(.externalStorage)
     var receiptImageData: Data? = nil
 
+    /// Mirrors `receiptImageData != nil`, so lists and filters can tell a bill has a photo without loading it
+    /// from external storage. Always written through `setReceipt(_:)`; old stores are backfilled at launch
+    /// (`ExpenseDerivedFields`).
+    var hasReceipt: Bool = false
+
+    /// This bill's place in its EMI plan (1-based), saved when the installment is created so rows don't count
+    /// the plan's other expenses to label it. Nil for anything that isn't an EMI installment, and for old rows
+    /// until the launch backfill reaches them (`emiLabel` then works it out).
+    var emiInstallment: Int? = nil
+
     var category: Category?
     var account: Account?
 
@@ -255,8 +265,18 @@ final class Expense {
         guard let rule = recurringRule else { return nil }
         let total = rule.emiInstallmentTotal
         guard total > 0 else { return nil }
-        let index = rule.generatedExpenses.filter { $0.date <= date }.count
-        return RecurringRule.emiLabel(index: index, total: total)
+        return RecurringRule.emiLabel(index: emiInstallment ?? computedEMIInstallment(in: rule), total: total)
+    }
+
+    /// The installment number by date among the plan's expenses: what `emiInstallment` stores.
+    func computedEMIInstallment(in rule: RecurringRule) -> Int {
+        rule.generatedExpenses.filter { $0.date <= date }.count
+    }
+
+    /// Sets or clears the receipt photo and keeps `hasReceipt` in step.
+    func setReceipt(_ data: Data?) {
+        receiptImageData = data
+        hasReceipt = data != nil
     }
 
     init(amount: Double, date: Date = .now, merchant: String? = nil,

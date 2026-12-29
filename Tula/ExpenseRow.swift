@@ -83,36 +83,6 @@ struct ExpenseRow: View {
             .joined(separator: ", ")
     }
 
-    /// Subtitle stack. When the title is the merchant, the subtitle leads
-    /// with the item (so the user still sees what was bought at a glance),
-    /// then category, then account. When the title is the item (no merchant),
-    /// the subtitle drops the item prefix to avoid showing it twice.
-    private var subtitleParts: [String] {
-        var parts: [String] = []
-        let titleIsMerchant = !(expense.merchant ?? "").isEmpty
-
-        if titleIsMerchant {
-            // Item(s) appear in the subtitle when the title is the merchant —
-            // surfaces "Milk, Curd" alongside "Raithu Kendra" in one glance.
-            // Prefer the structured items; fall back to a freehand note.
-            if !expense.items.isEmpty {
-                parts.append(itemsSummary)
-            } else if let note = expense.note, !note.isEmpty,
-                      note.lowercased() != expense.merchant?.lowercased() {
-                parts.append(note)
-            }
-        }
-        if let category = expense.category {
-            // "Groceries · Groceries": an item or note that just repeats the category.
-            if parts.last?.caseInsensitiveCompare(category.name) == .orderedSame { parts.removeLast() }
-            parts.append(category.name)
-        }
-        if let account = expense.account {
-            parts.append(account.name)
-        }
-        return parts
-    }
-
     private var needsReview: Bool {
         expense.needsReview
     }
@@ -123,15 +93,6 @@ struct ExpenseRow: View {
     /// cheap parse (~microseconds), no need to cache.
     private var parsedItems: (items: [ExpenseItem], total: Double?) {
         ExpenseItemParser.parse(expense.note)
-    }
-
-    /// Items to display: the structured `items` relationship when present,
-    /// otherwise items parsed from an older receipt note.
-    private var displayItems: [ExpenseItem] {
-        if !expense.items.isEmpty {
-            return expense.orderedItems.map { ExpenseItem(name: $0.name, price: $0.price ?? 0, quantity: $0.quantity) }
-        }
-        return parsedItems.items
     }
 
     /// The sheet's items with where each was sorted, worked out the way Stats
@@ -169,11 +130,6 @@ struct ExpenseRow: View {
         return expense.items.contains { ($0.price ?? 0) > 0 } ? expense.amount : nil
     }
 
-    /// Whether this expense has enough items to be worth a sheet.
-    private var hasItemsBreakdown: Bool {
-        displayItems.count >= 2
-    }
-
     /// Controls presentation of the items breakdown sheet. Triggered by
     /// tapping the items chip on the row title line, or via the row's
     /// "Show items" accessibility action.
@@ -205,7 +161,62 @@ struct ExpenseRow: View {
     /// nothing is squeezed into a single clipped line.
     private var isAccessibilitySize: Bool { dynamicTypeSize.isAccessibilitySize }
 
+    /// Everything the row shows that costs work (sorting items, parsing the note, the EMI count, checking
+    /// for a receipt), worked out once per render instead of once per use. A list cell renders on every reuse
+    /// while scrolling, so repeats here were paid on the main thread at scroll rate.
+    private struct RowFacts {
+        let primaryLabel: String
+        let subtitle: String
+        let itemCount: Int
+        let hasReceipt: Bool
+        let emiLabel: String?
+        let isRecurring: Bool
+        let isPrivate: Bool
+        var hasItemsBreakdown: Bool { itemCount >= 2 }
+    }
+
+    private func makeFacts() -> RowFacts {
+        let hasItems = !expense.items.isEmpty
+        let summary = hasItems ? itemsSummary : nil
+        let merchant = expense.merchant ?? ""
+        let note = expense.note ?? ""
+        let category = expense.category
+
+        let primary: String
+        if !merchant.isEmpty { primary = merchant }
+        else if !note.isEmpty { primary = note }
+        else if let summary { primary = summary }
+        else if let category { primary = category.name }
+        else { primary = "Uncategorized" }
+
+        var parts: [String] = []
+        if !merchant.isEmpty {
+            if let summary {
+                parts.append(summary)
+            } else if !note.isEmpty, note.lowercased() != merchant.lowercased() {
+                parts.append(note)
+            }
+        }
+        if let category {
+            if parts.last?.caseInsensitiveCompare(category.name) == .orderedSame { parts.removeLast() }
+            parts.append(category.name)
+        }
+        if let account = expense.account { parts.append(account.name) }
+
+        let emi = expense.emiLabel
+        return RowFacts(
+            primaryLabel: primary,
+            subtitle: parts.joined(separator: " · "),
+            itemCount: hasItems ? expense.items.count : parsedItems.items.count,
+            hasReceipt: expense.hasReceipt,
+            emiLabel: emi,
+            isRecurring: emi == nil && expense.recurringRule != nil,
+            isPrivate: PrivacySession.shared.isPrivate(expense)
+        )
+    }
+
     private var rowContent: some View {
+        let facts = makeFacts()
         let rowLayout = isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.sm))
             : AnyLayout(HStackLayout(spacing: Spacing.md))
@@ -229,13 +240,13 @@ struct ExpenseRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     chipLayout {
-                        Text(primaryLabel)
+                        Text(facts.primaryLabel)
                             .font(.tula(.subheadline, weight: .semibold))
                             .lineLimit(isAccessibilitySize ? 2 : 1)
-                        statusChips
+                        statusChips(facts)
                     }
-                    if !subtitleParts.isEmpty {
-                        Text(subtitleParts.joined(separator: " · "))
+                    if !facts.subtitle.isEmpty {
+                        Text(facts.subtitle)
                             .font(.tula(.footnote))
                             .foregroundStyle(.secondary)
                             .lineLimit(isAccessibilitySize ? 3 : 1)
@@ -289,9 +300,9 @@ struct ExpenseRow: View {
         .padding(.vertical, Spacing.md)
         .frame(minHeight: 64)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilitySummary)
+        .accessibilityLabel(accessibilitySummary(facts))
         .modifier(
-            ItemsAccessibilityAction(count: displayItems.count, enabled: hasItemsBreakdown) {
+            ItemsAccessibilityAction(count: facts.itemCount, enabled: facts.hasItemsBreakdown) {
                 showingItemsSheet = true
             }
         )
@@ -316,16 +327,16 @@ struct ExpenseRow: View {
     /// don't reliably receive taps). The items chip gets a tap gesture with
     /// a 44pt hit area instead.
     @ViewBuilder
-    private var statusChips: some View {
+    private func statusChips(_ facts: RowFacts) -> some View {
         // Only reachable while revealed (or inside the vault): private rows
         // are filtered out of lists otherwise.
-        if PrivacySession.shared.isPrivate(expense) {
+        if facts.isPrivate {
             Image(systemName: "lock.fill")
                 .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Private")
         }
-        if let emi = expense.emiLabel {
+        if let emi = facts.emiLabel {
             Text(emi)
                 .font(.tula(.caption2, weight: .semibold))
                 .padding(.horizontal, 6)
@@ -335,8 +346,8 @@ struct ExpenseRow: View {
                 .clipShape(Capsule())
                 .fixedSize()
                 .accessibilityLabel(emi)
-        } else if expense.recurringRule != nil {
-            Image(systemName: "arrow.triangle.2.circlepath")
+        } else if facts.isRecurring {
+            Image(systemName: "repeat")
                 .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Recurring")
@@ -347,17 +358,17 @@ struct ExpenseRow: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .accessibilityLabel("Parsed by Apple Intelligence")
         }
-        if expense.receiptImageData != nil {
+        if facts.hasReceipt {
             Image(systemName: "paperclip")
                 .font(.tula(.caption2, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Receipt attached")
         }
-        if hasItemsBreakdown {
+        if facts.hasItemsBreakdown {
             HStack(spacing: 3) {
                 Image(systemName: "list.bullet.rectangle.portrait.fill")
                     .font(.tula(.caption2, weight: .semibold))
-                Text("\(displayItems.count)")
+                Text("\(facts.itemCount)")
                     .font(.tula(.caption2, weight: .semibold))
                     .monospacedDigit()
             }
@@ -379,7 +390,7 @@ struct ExpenseRow: View {
             }
             .padding(.vertical, -14)
             .padding(.horizontal, -Spacing.sm)
-            .accessibilityLabel("\(displayItems.count) items")
+            .accessibilityLabel("\(facts.itemCount) items")
         }
         if needsReview {
             Text("Review")
@@ -396,8 +407,8 @@ struct ExpenseRow: View {
 
     /// Complete VoiceOver summary — everything the sighted user sees,
     /// including the status chips the previous override dropped.
-    private var accessibilitySummary: String {
-        var parts: [String] = [primaryLabel]
+    private func accessibilitySummary(_ facts: RowFacts) -> String {
+        var parts: [String] = [facts.primaryLabel]
         parts.append(Currency.format(expense.amount, code: currencyCode))
         if let itemMatch { parts.append("Found \(itemMatch.text(currencyCode: currencyCode))") }
         if let tax = expense.tax, tax > 0 {
@@ -413,14 +424,14 @@ struct ExpenseRow: View {
         }
         if let cat = expense.category { parts.append(cat.name) } else { parts.append("Needs review") }
         if let acc = expense.account { parts.append(acc.name) }
-        if let emi = expense.emiLabel {
+        if let emi = facts.emiLabel {
             parts.append(emi)
-        } else if expense.recurringRule != nil {
+        } else if facts.isRecurring {
             parts.append("Recurring")
         }
         if expense.source == .smartParsed { parts.append("Parsed by Apple Intelligence") }
-        if expense.receiptImageData != nil { parts.append("Receipt attached") }
-        if hasItemsBreakdown { parts.append("\(displayItems.count) items") }
+        if facts.hasReceipt { parts.append("Receipt attached") }
+        if facts.hasItemsBreakdown { parts.append("\(facts.itemCount) items") }
         parts.append(relativeDateString(for: expense.date))
         return parts.joined(separator: ", ")
     }

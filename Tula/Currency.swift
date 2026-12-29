@@ -130,11 +130,6 @@ enum Currency {
 
     /// `format` without the Hide numbers mask, for data rather than display.
     nonisolated static func plainFormat(_ amount: Double, code: String, showDecimals: Bool = false) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .currency
-        f.currencyCode = code
-        f.locale = locale(for: code)
-
         // A floating-point amount carries fractional precision when the
         // remainder isn't (effectively) zero. We use a small epsilon
         // because `Double` arithmetic on user-entered "250.50" can yield
@@ -143,9 +138,26 @@ enum Currency {
         let hasFraction = Swift.abs(fractional) > 0.005
 
         let useDecimals = showDecimals || hasFraction
-        f.maximumFractionDigits = useDecimals ? 2 : 0
-        f.minimumFractionDigits = useDecimals ? 2 : 0
-        return f.string(from: NSNumber(value: amount)) ?? "\(symbol(for: code))\(amount)"
+        return formatter(code: code, decimals: useDecimals).string(from: NSNumber(value: amount))
+            ?? "\(symbol(for: code))\(amount)"
+    }
+
+    /// One configured formatter per currency and decimal setting. Building a NumberFormatter loads locale data,
+    /// which cost more than the formatting itself when every visible row did it on every render. A configured
+    /// formatter is safe to share across threads as long as nothing changes it afterwards; NSCache is thread-safe.
+    nonisolated(unsafe) private static let formatters = NSCache<NSString, NumberFormatter>()
+
+    nonisolated private static func formatter(code: String, decimals: Bool) -> NumberFormatter {
+        let key = "\(code)|\(decimals ? 2 : 0)" as NSString
+        if let cached = formatters.object(forKey: key) { return cached }
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = code
+        f.locale = locale(for: code)
+        f.maximumFractionDigits = decimals ? 2 : 0
+        f.minimumFractionDigits = decimals ? 2 : 0
+        formatters.setObject(f, forKey: key)
+        return f
     }
 
     /// Compact format for tight spaces. Uses Indian Lakh/Crore for INR,

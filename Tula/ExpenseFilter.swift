@@ -128,7 +128,7 @@ struct ExpenseFilter: Equatable, Hashable {
                   m.contains(needle) else { return false }
         }
         if !addedBy.isEmpty, !addedBy.contains(AddedBy(expense.source)) { return false }
-        if hasReceipt, expense.receiptImageData == nil { return false }
+        if hasReceipt, !expense.hasReceipt { return false }
         if let subcategory, subcategory.parts(of: expense).isEmpty { return false }
         if awaitingReimbursement, !expense.isAwaitingReimbursement { return false }
         return true

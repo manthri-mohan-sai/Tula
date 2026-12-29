@@ -151,7 +151,7 @@ enum FuzzyMatcher {
     /// or "levis" against "levi's". Lowercased input expected.
     /// Strip everything except letters and digits. "D Mart" → "dmart",
     /// "ice-cream" → "icecream", "levi's" → "levis".
-    static func normalize(_ s: String) -> String {
+    nonisolated static func normalize(_ s: String) -> String {
         s.unicodeScalars
             .filter { CharacterSet.alphanumerics.contains($0) }
             .reduce(into: "") { $0.append(Character($1)) }
@@ -163,7 +163,7 @@ enum FuzzyMatcher {
     ///
     ///     searchContains("d mart", query: "dmart")  // true
     ///     searchContains("d mart", query: "mart")   // true
-    static func searchContains(_ target: String, query: String) -> Bool {
+    nonisolated static func searchContains(_ target: String, query: String) -> Bool {
         if target.contains(query) { return true }
         let nq = normalize(query)
         guard !nq.isEmpty else { return false }

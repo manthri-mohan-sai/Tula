@@ -15,3 +15,18 @@ struct SheetOrPushed<Content: View>: View {
         }
     }
 }
+
+/// A screen's container: its own stack when it opens as a sheet, none when pushed onto another stack (such as
+/// Settings), where the system back button replaces its Done.
+struct StackUnlessPushed<Content: View>: View {
+    let pushed: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if pushed {
+            content
+        } else {
+            NavigationStack { content }
+        }
+    }
+}

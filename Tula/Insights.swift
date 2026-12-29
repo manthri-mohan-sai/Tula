@@ -731,6 +731,8 @@ struct InsightsCarousel: View {
 
     @State private var index: Int = 0
     @State private var autoRotateTask: Task<Void, Never>?
+    /// Read in the view, not the Task: the timer stops while the page scrolls and restarts after.
+    @Environment(\.decorativeMotionPaused) private var motionPaused
 
     /// Tappable target on a dot — taps animate the page change.
     private func go(to i: Int) {
@@ -765,6 +767,10 @@ struct InsightsCarousel: View {
                 stopAutoRotate()
                 startAutoRotate()
             }
+            .onChange(of: motionPaused) { _, _ in
+                stopAutoRotate()
+                startAutoRotate()
+            }
         }
     }
 
@@ -788,7 +794,7 @@ struct InsightsCarousel: View {
     }
 
     private func startAutoRotate() {
-        guard insights.count > 1 else { return }
+        guard insights.count > 1, !motionPaused else { return }
         autoRotateTask = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 7_000_000_000)

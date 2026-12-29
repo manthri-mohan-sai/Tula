@@ -855,7 +855,7 @@ final class ShareSession: ObservableObject {
         switch attachPhoto ? content : .empty {
         case .image(let image), .pdf(preview: .some(let image), _):
             if let data = ReceiptStorage.compress(image) {
-                expense.receiptImageData = data
+                expense.setReceipt(data)
             }
         default:
             break

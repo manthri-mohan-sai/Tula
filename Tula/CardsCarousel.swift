@@ -156,6 +156,8 @@ struct CardsCarousel: View {
         .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
         .scrollPosition(id: $activeID, anchor: .center)
         .onScrollPhaseChange { _, newPhase in
+            // Hold the tilt still mid-swipe: 30 Hz tilt redraws on every card compete with the scroll.
+            MotionManager.shared.isPaused = newPhase != .idle
             onMoving(newPhase != .idle)
             if newPhase == .idle { onSettle(activeID) }
         }
@@ -181,6 +183,7 @@ struct CardsCarousel: View {
             // Balanced against our own start(), even if Reduce Motion was
             // toggled while the carousel was visible.
             guard motionStarted else { return }
+            MotionManager.shared.isPaused = false
             MotionManager.shared.stop()
             motionStarted = false
         }
@@ -657,6 +660,7 @@ private struct CardSheen: View {
                 endPoint: .bottomTrailing
             )
             .opacity(Double(strength))
+            .animation(.linear(duration: MotionManager.sampleInterval), value: motion.rollDelta)
             .blendMode(.plusLighter)
             .allowsHitTesting(false)
         }
@@ -693,10 +697,14 @@ private struct CardMotionTilt: ViewModifier {
         // reading angle and only tilts as the phone moves.
         let roll = enabled ? max(-6, min(6, motion.rollDelta * 40)) : 0
         let pitch = enabled ? max(-5, min(5, motion.pitchDelta * 30)) : 0
+        // Motion arrives at 30 Hz; a linear ramp over one sample lets a 120 Hz
+        // display draw the in-between frames instead of stepping. Scoped to the
+        // transform so the card's content never animates with it.
         content
-            .rotation3DEffect(.degrees(roll), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
-            .rotation3DEffect(.degrees(-pitch), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
-            // Ease back to flat when the card leaves the centre.
-            .animation(.smooth(duration: 0.25), value: enabled)
+            .animation(enabled ? .linear(duration: MotionManager.sampleInterval) : .smooth(duration: 0.25)) {
+                $0
+                    .rotation3DEffect(.degrees(roll), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                    .rotation3DEffect(.degrees(-pitch), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
+            }
     }
 }
