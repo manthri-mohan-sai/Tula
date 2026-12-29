@@ -108,6 +108,8 @@ final class ReceiptSyncCenter {
 
     private init() {
         rows = (try? JSONDecoder().decode([String: Row].self, from: Data(contentsOf: Self.url))) ?? [:]
+        // Auto-deleted photos used to be kept in the cloud; that list is no longer used.
+        defaults.removeObject(forKey: Self.purgedKey)
     }
 
     // MARK: Records
@@ -135,7 +137,7 @@ final class ReceiptSyncCenter {
         }
         guard let row, !row.removePending else { return }
         if let data = expense.receiptImageData, let local = row.localSha, local == row.cloudSha, Self.sha256(data) == local {
-            expense.receiptImageData = nil
+            expense.setReceipt(nil)
         }
         rows[key] = nil
         save()
@@ -162,12 +164,22 @@ final class ReceiptSyncCenter {
         }
     }
 
-    /// Called by `cleanupOldReceipts`: photos removed to save space here stay in the cloud.
-    nonisolated static func markPurged(_ ids: [UUID]) {
-        guard !ids.isEmpty else { return }
-        var set = Set(UserDefaults.standard.stringArray(forKey: purgedKey) ?? [])
-        ids.forEach { set.insert($0.uuidString.lowercased()) }
-        UserDefaults.standard.set(Array(set), forKey: purgedKey)
+    /// Auto-delete removes old photos everywhere. Photos here are cleared by `cleanupOldReceipts` and
+    /// leave the cloud like any removed photo; this handles the ones only in the cloud (another phone's,
+    /// or ones auto-deleted here when the cloud copy was kept). They drop out of the gallery now and are
+    /// deleted from the cloud at the next sync, which also tells other phones to drop their copy.
+    func removeExpiredCloudCopies(before cutoff: Date, context: ModelContext) {
+        let cloudOnly = cloudPhotoIDs()
+        guard !cloudOnly.isEmpty else { return }
+        let old = (try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate {
+            cloudOnly.contains($0.id) && $0.date < cutoff && $0.receiptImageData == nil
+        }))) ?? []
+        guard !old.isEmpty else { return }
+        let ids = old.map { $0.id.uuidString.lowercased() }
+        for id in ids { rows[id]?.removePending = true }
+        save()
+        revision += 1
+        CloudSyncCenter.shared.markChanged(expenseIDs: ids)
     }
 
     // MARK: Before each push
@@ -197,8 +209,7 @@ final class ReceiptSyncCenter {
             let blocked = usage.blockedUntil.map { until in until > .now } ?? false
             uploadsAllowed = !usage.full && !blocked
         }
-        var purged = Set(defaults.stringArray(forKey: Self.purgedKey) ?? [])
-        defer { defaults.set(Array(purged), forKey: Self.purgedKey); save() }
+        defer { save() }
 
         for (id, deleted) in work {
             let row = rows[id]
@@ -227,15 +238,8 @@ final class ReceiptSyncCenter {
                     } catch ReceiptSyncError.refused {
                         uploadsAllowed = false
                     }
-                } else if let row, row.localSha != nil {
-                    if purged.remove(id) != nil {
-                        // Freed space here: the cloud copy stays and downloads when opened.
-                        var kept = row
-                        kept.localSha = nil
-                        rows[id] = kept
-                        continue
-                    }
-                    // The user removed the photo: it leaves the cloud too.
+                } else if let row, row.localSha != nil || row.removePending {
+                    // Removed here, by the user or by auto-delete: it leaves the cloud too.
                     if row.cloudSha != nil, row.inCloud { try await Self.remove(uid: uid, id: id) }
                     rows[id] = nil
                     touch.insert(id)
@@ -264,7 +268,7 @@ final class ReceiptSyncCenter {
             row.localSha = cloud
             rows[id] = row
             save()
-            expense.receiptImageData = jpeg
+            expense.setReceipt(jpeg)
             try? context.save()
             revision += 1
             return true

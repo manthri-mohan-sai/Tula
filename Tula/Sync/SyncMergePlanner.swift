@@ -36,12 +36,16 @@ nonisolated struct SyncMergeSummary: Equatable, Sendable {
     let matched: Int
     let uploaded: Int
     let downloaded: Int
+    /// Synced expenses this phone had no copy of.
+    var newExpenses = 0
 }
 
 nonisolated enum SyncMergePlanner {
     /// Parents before children. Synced records are applied in this order too.
     static let order = ["account", "category", "recurringRule", "merchantRule", "itemRule", "supplier", "budget",
                         "expense", "transfer", "balanceAdjustment", "debt", "renewal"]
+    /// Things that can honestly happen twice, unlike a category's name.
+    private static let events: Set<String> = ["expense", "transfer", "balanceAdjustment"]
     private static let refs = ["categoryID", "accountID", "fromAccountID", "toAccountID", "recurringRuleID"]
     private static let namedTypes: Set<String> = ["account", "category", "merchantRule", "recurringRule", "debt", "supplier", "renewal"]
 
@@ -54,8 +58,11 @@ nonisolated enum SyncMergePlanner {
         for type in order {
             let remotes = (remoteByType[type] ?? []).sorted { $0.id.lowercased() < $1.id.lowercased() }
             let remoteIDs = Set(remotes.map { $0.id.lowercased() })
+            // A spend both phones already have under one id is paired: matching it again would fold a second,
+            // identical coffee into the first.
+            let paired = events.contains(type) ? Set((localByType[type] ?? []).map { $0.id.lowercased() }) : []
             var pool: [String: [SyncMergeRecord]] = [:]
-            for r in remotes {
+            for r in remotes where !paired.contains(r.id.lowercased()) {
                 if let k = key(type, r.json, calendar) { pool[k, default: []].append(r) }
             }
             for l in (localByType[type] ?? []).sorted(by: { $0.id.lowercased() < $1.id.lowercased() }) {

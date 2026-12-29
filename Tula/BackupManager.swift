@@ -798,7 +798,7 @@ enum BackupManager {
             expense.rawInput = dto.rawInput
             expense.createdAt = dto.createdAt
             expense.recurringRule = dto.recurringRuleID.flatMap { ruleByID[$0] }
-            expense.receiptImageData = dto.receiptImageData
+            expense.setReceipt(dto.receiptImageData)
             expense.isPrivate = dto.isPrivate ?? false
             expense.reviewedAt = dto.reviewedAt
             expense.tax = dto.tax

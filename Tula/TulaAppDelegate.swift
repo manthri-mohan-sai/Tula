@@ -66,18 +66,6 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             launchedFromDeepLink = true
         }
 
-        // Schedule bill reminders on launch
-        Task { @MainActor in
-            guard let container = RecurringConfirmationHandler.sharedContainer() else { return }
-            let context = ModelContext(container)
-            let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(
-                predicate: #Predicate { $0.isBill == true }
-            ))) ?? []
-            if !bills.isEmpty {
-                BillReminderEngine.scheduleBillReminders(rules: bills)
-            }
-        }
-
         return true
     }
 
@@ -110,6 +98,7 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             // wake. Without this the queue drains after a week for a user who
             // never opens the app.
             NotificationManager.refreshDailyReminder(using: context)
+            await NotificationPlanner.planNow()
             task.setTaskCompleted(success: true)
         }
     }
@@ -232,6 +221,15 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             return
         }
 
+        // Several recurring items at once: Home has each one's Log and Skip.
+        if info["route"] as? String == NotificationPlan.recurringGroupRoute,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            await MainActor.run {
+                if let url = URL(string: "tula://home") { QuickActionRouter.open(url) }
+            }
+            return
+        }
+
         // Handle bill reminder "Pay Now" action
         if categoryID == NotificationManager.billCategoryID,
            response.actionIdentifier == NotificationManager.billPayActionID,
@@ -290,11 +288,7 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
 
         BillReminderEngine.markAsPaid(rule: rule, in: context)
 
-        // Reschedule remaining bill reminders
-        let bills = (try? context.fetch(FetchDescriptor<RecurringRule>(
-            predicate: #Predicate { $0.isBill == true }
-        ))) ?? []
-        BillReminderEngine.scheduleBillReminders(rules: bills)
+        await NotificationPlanner.planNow()
     }
 }
 
@@ -361,6 +355,7 @@ enum RecurringConfirmationHandler {
         // With bills paid this way, bills still due stay on the Upcoming widget.
         context.safeSave(); WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
         NotificationManager.refreshDailyReminder(using: context)
+        await NotificationPlanner.planNow()
     }
 
     /// Marks an occurrence as skipped without creating an expense.
@@ -387,5 +382,6 @@ enum RecurringConfirmationHandler {
         RecurringEngine.generateMissing(in: context)
         context.safeSave()
         WidgetRefresh.refresh(using: context)
+        await NotificationPlanner.planNow()
     }
 }

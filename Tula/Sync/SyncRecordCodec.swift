@@ -61,6 +61,8 @@ enum SyncRecordCodec {
         case "renewal": return try one(Renewal.self, uuid, context).map { try encoder.encode(RenewalDTO.from($0)) }
         case "budget": return try one(Budget.self, uuid, context).map { try encoder.encode(BudgetDTO.from($0)) }
         case "debt": return try one(Debt.self, uuid, context).map { try encoder.encode(DebtDTO.from($0)) }
+        case OwnKeyRecord.type: return try OwnKeyRecord.encode()
+        case SettingsRecord.type: return try SettingsRecord.encode()
         default: return nil
         }
     }
@@ -261,6 +263,11 @@ enum SyncRecordCodec {
                 entry.debt = m
                 context.insert(entry)
             }
+        case OwnKeyRecord.type:
+            try OwnKeyRecord.apply(json)
+        case SettingsRecord.type:
+            // Merged field by field; true sends the merged copy back out.
+            return try SettingsRecord.apply(json)
         default:
             break
         }

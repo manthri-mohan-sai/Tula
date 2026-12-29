@@ -142,6 +142,7 @@ struct TulaApp: App {
                     // Text without its own font (rows, labels, sheets) uses Inter.
                     .font(.tula(.body))
                     .onAppear {
+                        NotificationPlanner.use(sharedContainer)
                         let context = ModelContext(sharedContainer)
                         if !seedDataInstalled {
                             SeedData.installIfNeeded(into: context)
@@ -167,10 +168,16 @@ struct TulaApp: App {
                             let bgContext = ModelContext(container)
                             SeedData.installMissingDefaultMerchantRules(into: bgContext)
                             RecurringEngine.generateMissing(in: bgContext)
-                            cleanupOldReceipts(in: bgContext)
+                            let receiptCutoff = cleanupOldReceipts(in: bgContext)
+                            ExpenseDerivedFields.backfillIfNeeded(in: bgContext)
+                            // After generation and backfill: its first pass renumbers every plan.
+                            await EMINumbering.shared.attach(container)
                             await MainActor.run {
                                 let ctx = ModelContext(container)
                                 WidgetRefresh.refresh(using: ctx)
+                                if let receiptCutoff {
+                                    ReceiptSyncCenter.shared.removeExpiredCloudCopies(before: receiptCutoff, context: ctx)
+                                }
                             }
                         }
 
@@ -320,6 +327,9 @@ struct TulaApp: App {
     /// report, refreshed on each foreground.
     private func runForegroundRefresh() {
         let container = sharedContainer
+        SettingsRecord.startObserving()
+        NotificationPlanner.use(container)
+        NotificationPlanner.requestPlan()
         Task { await MonthlyReportCenter.shared.runIfNeeded(container: container) }
         Task { await CloudBackupCenter.shared.runIfDue(container: container) }
         Task {
@@ -348,9 +358,11 @@ struct TulaApp: App {
 /// Strips receipt images from expenses older than the configured threshold.
 /// Only removes the image data — the expense record itself is preserved.
 /// Called on app launch in a background context so it never blocks UI.
-nonisolated func cleanupOldReceipts(in context: ModelContext) {
+/// Returns the cutoff when auto-delete is on, so cloud-only copies past it can be removed too.
+@discardableResult
+nonisolated func cleanupOldReceipts(in context: ModelContext) -> Date? {
     let days = UserDefaults.standard.integer(forKey: "receiptAutoDeleteDays")
-    guard days > 0 else { return }
+    guard days > 0 else { return nil }
 
     let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: .now) ?? .distantPast
     var descriptor = FetchDescriptor<Expense>(
@@ -358,13 +370,14 @@ nonisolated func cleanupOldReceipts(in context: ModelContext) {
     )
     descriptor.fetchLimit = 500  // batch to avoid memory spikes
 
-    guard let stale = try? context.fetch(descriptor), !stale.isEmpty else { return }
-    for expense in stale {
-        expense.receiptImageData = nil
+    if let stale = try? context.fetch(descriptor), !stale.isEmpty {
+        // A normal removal: the next receipt sync deletes the cloud copy too.
+        for expense in stale {
+            expense.setReceipt(nil)
+        }
+        context.safeSave()
     }
-    // Synced photos stay in the cloud: this only frees space here.
-    ReceiptSyncCenter.markPurged(stale.map(\.id))
-    context.safeSave()
+    return cutoff
 }
 
 // MARK: - Upcoming Recurrings Builder
@@ -531,6 +544,7 @@ struct RootTabView: View {
             .accessibilityLabel("Add expense")
             .accessibilityHint("Opens the new expense form")
         }
+        .modifier(MinimizesTabBarOnScroll())
         .background {
             AddTabSelectionGuard(addTabTitle: Self.addTabTitle) {
                 Haptics.impact()
@@ -554,9 +568,7 @@ struct RootTabView: View {
             RenewalFormView(existing: renewalToExtend(offer), offer: offer)
         }
         .task {
-            RenewalNotifications.rescheduleAll(context: modelContext)
             RenewalAttachments.pruneOrphans(context: modelContext)
-            await DeliveryCheckIns.rescheduleAll(context: modelContext)
         }
         .overlay { AppNoticeOverlay() }
         .task(id: planSheetTrigger) {
@@ -667,6 +679,8 @@ struct RootTabView: View {
         case "scan":
             Haptics.impact()
             addExpenseMode = .scan
+        case "home":
+            selectedTab = .home
         case "stats":
             selectedTab = .stats
         case "budgets":

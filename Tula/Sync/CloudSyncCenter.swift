@@ -117,6 +117,11 @@ final class CloudSyncCenter {
         return (uid, key)
     }
 
+    /// A synced setting changed on this phone: the next history read queues it.
+    func settingsChanged() {
+        if let container { scheduleSoon(container: container) }
+    }
+
     /// Marks expenses changed so their records push again (receipt refs).
     func markChanged(expenseIDs: [String]) {
         guard !expenseIDs.isEmpty else { return }
@@ -172,7 +177,10 @@ final class CloudSyncCenter {
 
     // MARK: On / off
 
-    func enable(passphrase: String, join: SyncJoinMode? = nil, container: ModelContainer) async -> EnableSyncResult {
+    /// `restored`: a backup was just restored here, so a merge keeps whichever
+    /// copy of a record is newer instead of always taking the synced one.
+    func enable(passphrase: String, join: SyncJoinMode? = nil, restored: RestoredBackup? = nil,
+                container: ModelContainer) async -> EnableSyncResult {
         guard let uid, canUse else { return .failed("Sync across devices needs Pro and a signed-in account.") }
         self.container = container
         var merged: SyncMergeSummary?
@@ -182,15 +190,22 @@ final class CloudSyncCenter {
             let existing = try await FirestoreSyncRemote.getKey(uid: uid)
             let resuming = boundUID == uid
             if existing != nil && join == nil && !resuming { return .needsJoinChoice }
+            if existing == nil && restored != nil { return .failed("This account doesn't sync any more.") }
             let context = syncContext(container)
             if let existing, resuming {
                 storeDataKey(id: existing.keyId, key: try SyncCrypto.unwrap(existing, passphrase: passphrase))
             } else if let existing {
-                resetState()
                 let key = try SyncCrypto.unwrap(existing, passphrase: passphrase)
+                if restored == nil {
+                    resetState()
+                } else {
+                    // Keep the history token and ledger: they hold what was edited here since the restore.
+                    setLastPulled(0)
+                    keyVerified = false
+                }
                 storeDataKey(id: existing.keyId, key: key)
                 if join == .merge {
-                    merged = try await merge(uid: uid, keyID: existing.keyId, key: key, context: context)
+                    merged = try await merge(uid: uid, keyID: existing.keyId, key: key, restored: restored, context: context)
                 } else {
                     try wipeLocal(in: context)
                 }
@@ -217,6 +232,32 @@ final class CloudSyncCenter {
         return .enabled(merged: merged)
     }
 
+    // MARK: Backups
+
+    /// When each record sync hasn't sent yet was edited, saved with a backup so
+    /// a restore can tell those edits from what sync already has.
+    func unsyncedEditTimes(container: ModelContainer) -> [String: Int64]? {
+        guard isEnabled, boundUID != nil else { return nil }
+        do {
+            try ingestHistory(syncContext(container))
+        } catch {
+            Self.log.error("Couldn't read edits for the backup: \(String(describing: error), privacy: .public)")
+        }
+        let times = ledger.pending.filter { !$0.1.deleted }.map { ($0.0, $0.1.modifiedAt) }
+        return times.isEmpty ? nil : Dictionary(times, uniquingKeysWith: max)
+    }
+
+    /// Call right after restoring a backup that sync will be joined on top of:
+    /// from here on, every local change counts as made since the restore.
+    func noteRestored(container: ModelContainer) {
+        guard !isEnabled else { return }
+        resetState()
+        let context = syncContext(container)
+        idMap = SyncIDMap()
+        seedIDMap(from: context)
+        markHistoryCaughtUp(context)
+    }
+
     /// Re-locks the data key with `newPassphrase`, keeping its id, so every
     /// device keeps syncing. No-op when sync is off on this phone.
     func changePassphrase(to newPassphrase: String) async throws {
@@ -226,6 +267,7 @@ final class CloudSyncCenter {
 
     /// Plan or account changed: resume a paused sync as soon as it may run.
     func accountOrPlanChanged() {
+        RestoreCatchUp.shared.planChanged()
         guard isEnabled, let container else { return }
         if pause == .none {
             Task { await sync(container: container); attachListener() }
@@ -444,6 +486,13 @@ final class CloudSyncCenter {
         if unnamedDeletes {
             unnamedDeletes = false
             reconcileDeletes(in: context, at: Self.millis(Date()))
+        }
+        // Not a SwiftData model, so history doesn't mention it.
+        if let at = OwnKeyRecord.changedAt, at > (ledger.entries[OwnKeyRecord.id]?.modifiedAt ?? 0) {
+            ledger.touch(id: OwnKeyRecord.id, type: OwnKeyRecord.type, at: at, deleted: false)
+        }
+        if let at = SettingsRecord.changedAt, at > (ledger.entries[SettingsRecord.id]?.modifiedAt ?? 0) {
+            ledger.touch(id: SettingsRecord.id, type: SettingsRecord.type, at: at, deleted: false)
         }
         ledger.save()
         idMap.save()
@@ -702,7 +751,9 @@ final class CloudSyncCenter {
             // Only records both phones derive (stable ids: a recurring occurrence, a
             // default rule) can meet this way, and then "deleted there" must win over
             // "generated again here before hearing about it".
-            if let mine = ledger.entries[r.id], mine.modifiedAt >= r.modifiedAt, !(r.deleted && mine.syncedAt == nil) { continue }
+            // Settings merge field by field, so even an older copy may hold a newer field.
+            if type != SettingsRecord.type,
+               let mine = ledger.entries[r.id], mine.modifiedAt >= r.modifiedAt, !(r.deleted && mine.syncedAt == nil) { continue }
             staged.append((type, r.id, r.deleted ? nil : record, r.modifiedAt))
         }
         // A child of an account deleted here or elsewhere is deleted too, and that
@@ -753,7 +804,11 @@ final class CloudSyncCenter {
                     continue
                 }
                 var pid: PersistentIdentifier?
-                if item.record != nil {
+                if item.type == OwnKeyRecord.type {
+                    OwnKeyRecord.changedAt = item.modifiedAt
+                } else if item.type == SettingsRecord.type {
+                    // Not a stored model; its field times live with the settings.
+                } else if item.record != nil {
                     pid = persistentID(type: item.type, id: item.id, in: context)
                     // Not stored (an adjustment whose account hasn't arrived): don't record it
                     // as here, or the delete backstop would take it for a local delete.
@@ -814,6 +869,7 @@ final class CloudSyncCenter {
     /// widgets (and the watch, via WidgetRefresh) are told here.
     private func refreshSurfaces(_ context: ModelContext) {
         WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
+        NotificationPlanner.requestPlan()
     }
 
     // MARK: Merge
@@ -821,8 +877,10 @@ final class CloudSyncCenter {
     /// Joins an account another device already syncs without losing this
     /// phone's data: synced records are applied, local duplicates of them fold
     /// in (references moved, receipt photo kept), and everything else here is
-    /// left in the ledger for the next push. See SyncMergePlanner.
-    private func merge(uid: String, keyID: String, key: Data, context: ModelContext) async throws -> SyncMergeSummary {
+    /// left in the ledger for the next push. See SyncMergePlanner. After a
+    /// restore, `restored` decides which copy of a record both have is newer.
+    private func merge(uid: String, keyID: String, key: Data, restored: RestoredBackup?,
+                       context: ModelContext) async throws -> SyncMergeSummary {
         var cursor: Int64 = 0
         var unreadable = 0
         var opened: [(record: RemoteSyncRecord, type: String, json: Data?)] = []
@@ -833,22 +891,52 @@ final class CloudSyncCenter {
                   let (type, record) = SyncRecordCodec.parseEnvelope(body) else { unreadable += 1; continue }
             opened.append((r, type, r.deleted ? nil : record))
         }
-        let remoteLive = opened.compactMap { o in
-            o.json.flatMap(Self.object).map { SyncMergeRecord(type: o.type, id: o.record.id, json: $0) }
-        }
+        // Home is open while this downloads: read what was changed meanwhile before comparing.
+        if restored != nil { try ingestHistory(context) }
+        let editedHere = restored == nil ? [:] : ledger.entries
         let mine = try localRecords(context)
+        let mineByID = Dictionary(mine.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let dates = ISO8601DateFormatter()
+        let keptIDs = Set(opened.compactMap { o -> String? in
+            guard o.type != OwnKeyRecord.type, o.type != SettingsRecord.type else { return nil }   // by their own times, below
+            let id = o.record.id.lowercased()
+            let createdAt = (mineByID[id]?.json["createdAt"] as? String).flatMap(dates.date(from:))
+            let keeps = restored?.keepsLocal(id: id, editedSince: editedHere[id]?.modifiedAt, createdAt: createdAt,
+                                             remoteModifiedAt: o.record.modifiedAt, remoteDeleted: o.json == nil)
+            return keeps == true ? id : nil
+        })
+        let remoteLive = opened.compactMap { o -> SyncMergeRecord? in
+            guard o.type != OwnKeyRecord.type, o.type != SettingsRecord.type else { return nil }
+            // Deleted here since the restore: it isn't a match for anything.
+            let id = o.record.id.lowercased()
+            if keptIDs.contains(id), editedHere[id]?.deleted == true { return nil }
+            return o.json.flatMap(Self.object).map { SyncMergeRecord(type: o.type, id: o.record.id, json: $0) }
+        }
         let plan = SyncMergePlanner.plan(local: mine, remote: remoteLive)
 
         let rank = { (type: String) in SyncMergePlanner.order.firstIndex(of: type) ?? 99 }
-        for o in opened.sorted(by: { rank($0.type) < rank($1.type) }) {
+        /// The merged settings hold something newer than the synced copy: sent back below.
+        var settingsSendBack = false
+        for o in opened.sorted(by: { rank($0.type) < rank($1.type) }) where !keptIDs.contains(o.record.id.lowercased()) {
+            if o.type == SettingsRecord.type {
+                if let json = o.json { settingsSendBack = try SettingsRecord.apply(json) }
+                continue
+            }
             if let json = o.json {
+                if o.type == OwnKeyRecord.type {
+                    // By time even here: a key added on this phone just before joining is the newer one.
+                    guard (OwnKeyRecord.changedAt ?? 0) < o.record.modifiedAt else { continue }
+                    OwnKeyRecord.changedAt = o.record.modifiedAt
+                }
                 try SyncRecordCodec.apply(type: o.type, json: json, in: context)
             } else {
                 try SyncRecordCodec.delete(type: o.type, id: o.record.id, in: context)
             }
         }
         try context.save()
-        for r in plan.enriched + plan.rewrites {
+        // A rewrite of a record that sync just replaced would put the older copy back.
+        let taken = Set(opened.map { $0.record.id.lowercased() }).subtracting(keptIDs)
+        for r in plan.enriched + plan.rewrites.filter({ !taken.contains($0.id.lowercased()) }) {
             try SyncRecordCodec.apply(type: r.type, json: JSONSerialization.data(withJSONObject: r.json), in: context)
         }
         // Children were moved above, so the duplicate parents can go.
@@ -860,21 +948,36 @@ final class CloudSyncCenter {
 
         // Everything here is pending, then synced records that weren't changed
         // above are marked in sync so they aren't uploaded back.
+        if restored != nil { ledger = SyncLedger() }
         seedLedger(from: context)
+        for (id, entry) in editedHere where entry.deleted && keptIDs.contains(id) {
+            ledger.touch(id: id, type: entry.type, at: entry.modifiedAt, deleted: true)
+        }
         // Synced deletes are remembered too, so a default rule, category or recurring
         // occurrence deleted elsewhere isn't created again here under its stable id.
         for o in opened where o.json == nil {
             ledger.touch(id: o.record.id.lowercased(), type: o.type, at: o.record.modifiedAt, deleted: true)
         }
+        if let o = opened.first(where: { $0.type == OwnKeyRecord.type }), OwnKeyRecord.changedAt == o.record.modifiedAt {
+            ledger.touch(id: OwnKeyRecord.id, type: OwnKeyRecord.type, at: o.record.modifiedAt, deleted: false)
+        }
+        if let o = opened.first(where: { $0.type == SettingsRecord.type && $0.json != nil }) {
+            // In step with the synced copy, or pending just after it when this phone adds to it.
+            let at = settingsSendBack ? max(Self.millis(Date()), o.record.modifiedAt + 1) : o.record.modifiedAt
+            ledger.touch(id: SettingsRecord.id, type: SettingsRecord.type, at: at, deleted: false)
+        }
         let enrichedIDs = Set(plan.enriched.map { $0.id.lowercased() })
-        for o in opened where !enrichedIDs.contains(o.record.id.lowercased()) {
+        for o in opened where !enrichedIDs.contains(o.record.id.lowercased()) && !keptIDs.contains(o.record.id.lowercased()) {
+            if o.type == SettingsRecord.type && settingsSendBack { continue }
             ledger.markSynced(id: o.record.id.lowercased(), at: o.record.modifiedAt)
         }
         ledger.save()
         setLastPulled(cursor)
         self.unreadable = unreadable
         return SyncMergeSummary(matched: plan.duplicates.count, uploaded: mine.count - plan.duplicates.count,
-                                downloaded: remoteLive.count)
+                                downloaded: remoteLive.count,
+                                newExpenses: remoteLive.filter { $0.type == "expense" && mineByID[$0.id.lowercased()] == nil }.count
+                                    - plan.duplicates.filter { $0.type == "expense" }.count)
     }
 
     /// Every record here in the shared data model.
@@ -913,7 +1016,7 @@ final class CloudSyncCenter {
         }
         guard !ReceiptSyncCenter.shared.hasCloudPhoto(toID), let from = expense(fromID), let photo = from.receiptImageData,
               let to = expense(toID), to.receiptImageData == nil else { return }
-        to.receiptImageData = photo
+        to.setReceipt(photo)
     }
 
     nonisolated private static func object(_ data: Data) -> [String: Any]? {
