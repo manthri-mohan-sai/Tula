@@ -388,8 +388,6 @@ struct DateReader {
 
         // Named days
         if w == "day", at(1) == "before", at(2) == "yesterday" { return (Part(day: daysBack(2)), i + 3) }
-        // The recogniser writes "parson" for "parso", but "parson travels" is a name.
-        if w == "parson", i + 1 == t.count || !t[i + 1].isWord || ["ka", "ki", "ke", "ko"].contains(at(1)) { return (Part(day: daysBack(2)), i + 1) }
         if let back = lexicon.dayWords[w] {
             return (Part(day: daysBack(back), question: back < 0 ? "Not spent yet. Which day?" : nil), i + 1)
         }

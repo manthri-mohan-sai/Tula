@@ -21,7 +21,7 @@ struct EntryRepairTests {
 
     @Test("asks only about things nobody sells", arguments: [
         ("spent 47 on 6 aches at Vijaya Super Market using SBI", 1), ("milk 60 bread 40", 0), ("swiggy 450", 0), ("petrol 500", 0),
-        ("spent 47 on 6x at Vijaya Super Market", 0), ("6 aches 47 and milk 30", 1),
+        ("spent 47 on 6x at Vijaya Super Market", 1), ("6 aches 47 and milk 30", 1),
     ] as [(String, Int)])
     func unknownItems(text: String, count: Int) {
         #expect(interpreter.unknownItems(in: interpreter.read(text)).count == count)

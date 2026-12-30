@@ -4,6 +4,9 @@ import Foundation
 /// Apple's on-device model isn't asked; it can't be trusted with this.
 @MainActor
 enum EnrichmentReader {
+    /// Whether this person's plan and settings let anyone be asked at all.
+    static var isOn: Bool { EntitlementsMirror.current().plan > .free && AIReaderSettings.reader != .onDevice }
+
     static func ask(_ request: EnrichmentRequest) async -> Result<EnrichmentAnswer, EnrichmentFailure> {
         let routes = SmartExpenseParser.routes(for: .enrich, input: ([request.text] + request.alternatives).joined(separator: " "))
             .filter { $0 != .onDeviceModel }

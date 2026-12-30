@@ -1,8 +1,7 @@
 import Foundation
 
 /// A spoken entry that was probably misheard, and the checks a corrected sentence must pass before it replaces one.
-/// Whoever wrote the correction (a remembered fix, or AI) can change words only: any other figure, amount, day or
-/// account, and it is thrown away.
+/// A correction can change words only: any other figure, amount, day or account, and it is thrown away.
 extension ExpenseInterpreter {
     /// Longer than this is not one spoken entry. The server refuses it too.
     static let longestRepair = 300

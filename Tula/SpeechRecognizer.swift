@@ -48,12 +48,6 @@ final class SpeechRecognizer: ObservableObject {
     @Published private(set) var permissionDenied: Bool = false
     @Published var errorMessage: String?
 
-    /// True while a one-shot AI cleanup pass runs on the *finalized* transcript
-    /// after the user stops talking. Observers (the input-capsule glow) use it
-    /// to show that AI is still working. Unlike the previous design this never
-    /// runs mid-recording, so it can't rewrite text under the user's eyes.
-    @Published private(set) var isCorrecting: Bool = false
-
     /// Normalized audio level (0.0–1.0) derived from mic RMS amplitude.
     /// Updated ~43 times/sec (1024 samples at 44.1 kHz). Smoothed with
     /// exponential moving average for organic visual feel. Drives the
@@ -423,10 +417,6 @@ final class SpeechRecognizer: ObservableObject {
             volatilePartial = ""
             refreshTranscript()
         }
-
-        if wasRecording {
-            runFinalCorrectionPass()
-        }
     }
 
     /// Stops the audio engine and recognition task. Safe to call repeatedly.
@@ -474,46 +464,6 @@ final class SpeechRecognizer: ObservableObject {
         } else {
             transcript = committedText + " " + live
         }
-    }
-
-    // MARK: - One-shot AI correction (post-stop, iOS 26+)
-
-    /// After recording ends, optionally run a single conservative AI cleanup
-    /// pass over the finalized transcript (homophones, split digits). Runs
-    /// only when Smart Parsing is on and Foundation Models is available. Never
-    /// runs mid-recording, and is rejected if it would shrink the apparent
-    /// amount (a dropped-digit safety net).
-    private func runFinalCorrectionPass() {
-        guard correctionEnabledForSession() else { return }
-        let original = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard original.split(whereSeparator: { $0.isWhitespace }).count >= 3 else { return }
-
-        guard #available(iOS 26.0, *) else { return }
-        let gen = generation
-        let context = contextualPhrases
-        isCorrecting = true
-        Task { @MainActor in
-            let corrected = await SmartExpenseParser.correctTranscript(original, context: context)
-            // A new session may have started while we awaited; only apply if
-            // we're still idle on the same generation and nothing new was said.
-            guard self.generation == gen, !self.isRecording else {
-                self.isCorrecting = false
-                return
-            }
-            self.isCorrecting = false
-            guard let corrected,
-                  !corrected.isEmpty,
-                  corrected != original,
-                  Self.isCorrectionAmountSafe(original: original, corrected: corrected)
-            else { return }
-            self.committedText = corrected
-            self.refreshTranscript()
-        }
-    }
-
-    /// Reads the same `smartParsingEnabled` flag the main FM voice path uses.
-    private func correctionEnabledForSession() -> Bool {
-        UserDefaults.standard.object(forKey: "smartParsingEnabled") as? Bool ?? true
     }
 
     // MARK: - Interruptions & route changes
@@ -578,22 +528,4 @@ final class SpeechRecognizer: ObservableObject {
         }
         return result
     }
-
-    // MARK: - Correction safety
-
-    /// True if a corrected transcript preserves (or correctly expands) the
-    /// apparent amount. Rejects corrections that would silently shrink the
-    /// value — the most damaging failure mode of an AI cleanup pass.
-    static func isCorrectionAmountSafe(original: String, corrected: String) -> Bool {
-        let origMax = largestNumber(in: original)
-        let correctedMax = largestNumber(in: corrected)
-        if origMax == 0 { return true }
-        if correctedMax == 0 { return false }
-        return correctedMax >= origMax / 2
-    }
-
-    private static func largestNumber(in text: String) -> Double {
-        EntryTokenizer(lexicon: .standard, reference: .now).tokenize(text).compactMap { $0.number?.value }.max() ?? 0
-    }
-
 }

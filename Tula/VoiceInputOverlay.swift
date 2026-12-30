@@ -76,7 +76,7 @@ struct VoiceInputOverlay: View {
     @State private var parsedMerchants: [String] = []
     /// The other whole reading, when it could be one expense or two.
     @State private var alternative: [ExpenseDraft] = []
-    /// A misheard word was corrected. Holds the reading of what was really heard, for Undo.
+    /// A word the person fixed before was fixed again. Holds the reading of what was really heard, for Undo.
     @State private var correction: (fix: VoiceRepair.Fix, heard: ExpenseReading, odd: [String])?
 
     // Word gathering animation
@@ -375,23 +375,9 @@ struct VoiceInputOverlay: View {
                         Text("Listening")
                             .font(.tula(.caption, weight: .medium))
                             .foregroundStyle(.white.opacity(0.3))
-                    } else if speech.isCorrecting {
-                        ProgressView()
-                            .scaleEffect(0.6)
-                            .tint(.white.opacity(0.3))
-                        Text("Refining...")
-                            .font(.tula(.caption, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.3))
                     }
                 }
                 .frame(height: 20)
-
-                if hasMeaningfulTranscript {
-                    Text("AI will refine and parse your expense")
-                        .font(.tula(.caption2))
-                        .foregroundStyle(.white.opacity(0.15))
-                        .transition(.opacity)
-                }
             }
             .padding(.top, Spacing.md)
 
@@ -850,6 +836,7 @@ struct VoiceInputOverlay: View {
                 ItemRules.learn(from: draft, in: modelContext)
             }
             let expenses = createExpenses()
+            for (draft, expense) in zip(drafts.filter(\.isValid), expenses) { queueForAI(expense, from: draft) }
             if !expenses.isEmpty {
                 Haptics.success()
                 SoundEffects.voiceEnd()
@@ -859,12 +846,20 @@ struct VoiceInputOverlay: View {
             if let d = draft {
                 learnMerchantCorrection(from: d, at: 0)
                 ItemRules.learn(from: d, in: modelContext)
+                queueForAI(expense, from: d)
             }
             Haptics.success()
             SoundEffects.voiceEnd()
             onSave(expense)
         }
         dismiss()
+    }
+
+    /// Saved together with the expense, which the host inserts right after this.
+    private func queueForAI(_ expense: Expense, from draft: ExpenseDraft) {
+        let interpreter = ExpenseInterpreter(accounts: accounts, categories: categories, merchantRules: merchantRules,
+                                             defaultAccount: defaultAccount, itemRules: itemRules)
+        EnrichmentQueue.add(expense, from: draft, alsoHeard: speech.alternatives, meaning: interpreter.meaning, in: modelContext)
     }
 
     /// If the user edited the merchant away from what the parser produced for
@@ -1047,7 +1042,7 @@ struct VoiceInputOverlay: View {
         revealedWordCount = 0
         animateWordReveal()
 
-        Task { await reveal(reading, rawText: rawText, alternatives: alternatives, interpreter: interpreter) }
+        Task { await reveal(reading, rawText: rawText, interpreter: interpreter) }
     }
 
     private func animateWordReveal() {
@@ -1064,7 +1059,7 @@ struct VoiceInputOverlay: View {
     }
 
     @MainActor
-    private func reveal(_ heard: ExpenseReading, rawText: String, alternatives: [String], interpreter: ExpenseInterpreter) async {
+    private func reveal(_ heard: ExpenseReading, rawText: String, interpreter: ExpenseInterpreter) async {
         let startedAt = Date()
         // The parse is instant/deterministic; keep just enough of a beat for the
         // reveal to read as intentional, not a stall. Snappy > padded.
@@ -1078,28 +1073,15 @@ struct VoiceInputOverlay: View {
             }
         }
 
-        // Parsing is on-device; the label changes only when AI corrected a word or filled a gap.
+        // The card never waits for AI: what it adds comes after saving (`EnrichmentQueue`).
         withAnimation(.easeIn(duration: 0.3)) { usedProviderLabel = "On-device" }
 
-        let outcome = await VoiceRepair.check(heard, heard: rawText, alternatives: alternatives, interpreter: interpreter)
-        var reading = heard, isOnline = true
-        switch outcome {
-        case .fixed(let fix):
+        var reading = heard
+        if let fix = VoiceRepair.remembered(for: heard, heard: rawText, interpreter: interpreter) {
             reading = fix.reading
             correction = (fix, heard, interpreter.unknownItems(in: heard))
-            if fix.byAI { withAnimation(.easeIn(duration: 0.3)) { usedProviderLabel = "AI-assisted" } }
-        case .unanswered: isOnline = false
-        case .notNeeded, .unchanged: break
         }
-        var produced = cards(for: reading)
-
-        // P4 — optional grounded LLM assist. Only fires for a single expense
-        // that's missing a category AND an engine is configured (user's AI, or
-        // Apple FM). It fills ONLY the gap; deterministic amount/account/date
-        // and any resolved category are never touched. With no engine, this is
-        // skipped entirely and the deterministic result stands.
-        // Not after a check that went unanswered: that would be a second wait for the same slow network.
-        if isOnline { produced = await assistFillingMerchant(produced, rawText: rawText) }
+        let produced = cards(for: reading)
 
         withAnimation(AppAnimation.snappy) { processingStep = .almostReady }
         let elapsed = Date().timeIntervalSince(startedAt)
@@ -1164,61 +1146,6 @@ struct VoiceInputOverlay: View {
         drafts = reading.count > 1 ? reading : []
         draft = reading.count > 1 ? nil : reading.first
         parsedMerchants = reading.map { $0.merchant ?? "" }
-    }
-
-    /// P4 grounded LLM assist. Fills ONLY a missing merchant/category on a
-    /// single-expense result, using the configured engine (user's AI, else
-    /// Apple FM). Deterministic amount/account/date are never touched. Returns
-    /// the input unchanged when no engine is available or there's nothing to
-    /// fill — so the deterministic path is always complete on its own.
-    @MainActor
-    private func assistFillingMerchant(_ drafts: [ExpenseDraft],
-                                       rawText: String) async -> [ExpenseDraft] {
-        guard drafts.count == 1, var d = drafts.first,
-              SmartExpenseParser.isAvailable,
-              // Not for a missing merchant: usually nobody named one, and a model can only invent it.
-              d.category == nil else { return drafts }
-
-        let categoryEntries = categories.filter { !$0.isArchived }
-            .map { CategoryEntry(name: $0.name, iconKey: $0.iconKey) }
-        let accountEntries = accounts.filter { !$0.isArchived }
-            .map { AccountEntry(name: $0.name, kind: $0.kind.displayName, last4Digits: $0.last4Digits) }
-        let context = FMContextBuilder.build(modelContext: modelContext)
-
-        // Race the assist against a timeout so a slow cloud call can't stall.
-        let fm: SmartParseResult? = await withTaskGroup(of: SmartParseResult?.self) { group in
-            group.addTask {
-                await SmartExpenseParser.parseVoice(
-                    rawText, categories: categoryEntries,
-                    accounts: accountEntries, contextBlock: context
-                )
-            }
-            group.addTask { try? await Task.sleep(for: .seconds(4)); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
-        guard let fm else { return drafts }
-
-        var changed = false
-        if d.merchant == nil,
-           let m = fm.merchant?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
-            d.merchant = m
-            d.confidence.merchant = .medium
-            changed = true
-        }
-        if d.category == nil, let name = fm.category,
-           let cat = categories.first(where: {
-               !$0.isArchived && $0.name.lowercased() == name.lowercased()
-           }) {
-            d.category = cat
-            d.confidence.category = .medium
-            changed = true
-        }
-        if changed {
-            withAnimation(.easeIn(duration: 0.3)) { usedProviderLabel = "AI-assisted" }
-        }
-        return [d]
     }
 
     /// Materialize Expense models from every valid draft (multi-expense Save).

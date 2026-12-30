@@ -15,6 +15,9 @@ struct EnrichmentQueueTests {
         var reply: Result<String, EnrichmentFailure> = .success("Groceries")
         /// Runs while the answer is on its way.
         var meanwhile: () async -> Void = {}
+        /// What the AI thinks was said instead.
+        var meant: String?
+        let memory = EntryRepairMemory(defaults: UserDefaults(suiteName: "EnrichmentQueueTests.\(UUID())")!)
         let container: ModelContainer
         private(set) var queue: EnrichmentQueue!
 
@@ -33,10 +36,10 @@ struct EnrichmentQueueTests {
                 switch reply {
                 case .failure(let failure): return .failure(failure)
                 case .success(let category):
-                    let rows = request.subjects.enumerated().map { ["i": $0.offset, "name": $0.element.name, "category": category, "sure": true] as [String: Any] }
+                    let rows = request.subjects.enumerated().map { ["i": $0.offset, "name": meant ?? $0.element.name, "category": category, "sure": true] as [String: Any] }
                     return EnrichmentAnswer(json: ["items": rows], for: request).map(Result.success) ?? .failure(.invalid)
                 }
-            }, isOnline: { [self] in online }, now: { [self] in now })
+            }, memory: memory, isOnline: { [self] in online }, now: { [self] in now })
         }
 
         @discardableResult
@@ -203,6 +206,121 @@ struct EnrichmentQueueTests {
         let request = EnrichmentRequest(task: task, expense: expense, categories: [], scope: scope)
         #expect(request.text == "ghee")
         #expect(request.alternatives == ["gee 180"])
+    }
+
+    // MARK: Guesses
+
+    private func queued(_ item: String, guess: String?, picked: Bool = false, isOn: Bool = true, in world: World) throws -> UUID {
+        let context = ModelContext(world.container)
+        let categories = try context.fetch(FetchDescriptor<Tula.Category>())
+        var draft = ExpenseDraft(amount: 180, date: world.now, merchant: nil, note: nil, items: [ItemDraft(name: item)],
+                                 category: categories.first { $0.name == guess }, account: nil, rawInput: "\(item) 180",
+                                 confidence: ParseConfidence(amount: .high, merchant: .low, category: .low, account: .low))
+        if picked, let category = draft.category { draft.pick(category) }
+        let expense = Expense(amount: 180)
+        expense.items = [LineItem(name: item)]
+        expense.rawInput = draft.rawInput
+        expense.category = draft.category
+        context.insert(expense)
+        EnrichmentQueue.add(expense, from: draft, meaning: ItemMeaning(categories: categories, rules: [], remembered: [:]), in: context, isOn: isOn)
+        try context.save()
+        world.now = .now
+        return expense.id
+    }
+
+    @Test("AI is asked only about what isn't known, isn't picked and isn't on Free")
+    func whoIsAsked() throws {
+        let world = try World()
+        _ = try queued("sugar medicines", guess: "Groceries", picked: true, in: world)
+        _ = try queued("sugar medicines", guess: "Groceries", isOn: false, in: world)
+        let known = try queued("milk", guess: nil, in: world)
+        #expect(try world.category(known) == "Groceries")
+        #expect(try world.tasks.isEmpty)
+        _ = try queued("sugar medicines", guess: "Groceries", in: world)
+        #expect(try world.tasks.count == 1)
+    }
+
+    @Test("a guessed category gives way to a sure answer")
+    func guesses() async throws {
+        let world = try World()
+        world.reply = .success("Health")
+        let guessed = try queued("sugar medicines", guess: "Groceries", in: world)
+        await world.run()
+        #expect(try world.category(guessed) == "Health")
+        #expect(world.asked.count == 1)
+    }
+
+    @Test("a guess the person corrects while waiting stays corrected")
+    func correctedGuess() async throws {
+        let world = try World(), id = try queued("sugar medicines", guess: nil, in: world)
+        world.meanwhile = {
+            try? world.edit(id) { expense, context in expense.category = try context.fetch(FetchDescriptor<Tula.Category>()).first { $0.name == "Health" } }
+        }
+        await world.run()
+        #expect(try world.category(id) == "Health")
+    }
+
+    // MARK: Did you mean…?
+
+    @Test("a misheard word is offered, not applied, and accepting it changes the item, its category and nothing else")
+    func accept() async throws {
+        let world = try World(), id = try world.log("Pioneer")
+        world.meant = "paneer"
+        await world.run()
+        let offer = try #require(world.queue.offers.first)
+        #expect(offer.heard == "Pioneer" && offer.meant == "paneer" && offer.expenseID == id)
+        try world.edit(id) { expense, _ in #expect(expense.items[0].name == "Pioneer" && expense.category == nil) }
+
+        world.queue.accept(offer, in: ModelContext(world.container))
+        try world.edit(id) { expense, _ in
+            #expect(expense.items[0].name == "Paneer")
+            #expect(expense.amount == 180)
+            #expect(expense.category?.name == "Groceries")
+        }
+        #expect(world.queue.offers.isEmpty)
+        #expect(try world.tasks.isEmpty)
+        #expect(world.memory.fix("pioneer 90") == "paneer 90")
+    }
+
+    @Test("an offer survives closing Tula, and is asked for only once")
+    func offerSurvives() async throws {
+        let world = try World()
+        try world.log("Pioneer")
+        world.meant = "paneer"
+        await world.run()
+        let next = world.makeQueue()
+        next.attach(world.container)
+        await next.drain()
+        #expect(next.offers.count == 1)
+        #expect(world.asked.count == 1)
+    }
+
+    @Test("\"keep it\" is remembered: the same word isn't questioned again")
+    func decline() async throws {
+        let world = try World(), id = try world.log("Pioneer")
+        world.meant = "paneer"
+        await world.run()
+        world.queue.decline(try #require(world.queue.offers.first), in: ModelContext(world.container))
+        try world.edit(id) { expense, _ in #expect(expense.items[0].name == "Pioneer") }
+        try world.log("Pioneer")
+        await world.run()
+        #expect(world.queue.offers.isEmpty)
+    }
+
+    @Test("an offer goes when the person edits the item, or after a week")
+    func offerExpires() async throws {
+        let world = try World(), id = try world.log("Pioneer")
+        world.meant = "paneer"
+        try world.log("pie near")
+        await world.run()
+        #expect(world.queue.offers.count == 2)
+        try world.edit(id) { expense, _ in expense.items[0].name = "Speaker" }
+        await world.queue.drain()
+        #expect(world.queue.offers.count == 1)
+        world.now += 8 * 86_400
+        await world.queue.drain()
+        #expect(world.queue.offers.isEmpty)
+        #expect(try world.tasks.isEmpty)
     }
 
     @Test("nothing is queued when the category is known")

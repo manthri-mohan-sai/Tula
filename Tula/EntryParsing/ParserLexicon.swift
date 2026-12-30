@@ -58,8 +58,8 @@ struct ParserLexicon: Codable {
 
     // MARK: Counts and measures
 
-    /// How speech recognition writes "eggs" after a number: "six eggs" comes back as "6x". Before a noun it means "times".
-    var heardEggs: Set<String> = ["x", "xs", "ex", "exs"]
+    /// "6x bread": six of what follows.
+    var timesSign = "x"
 
     /// Every unit with its canonical singular. `EntryDraft.measures` lists the ones that are not goods.
     var units: [String: String] = [

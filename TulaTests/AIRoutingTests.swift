@@ -286,40 +286,11 @@ struct TulaAITransportTests {
         #expect(recorder.requests.first?.system.isEmpty == true)
     }
 
-    @Test("a misheard sentence goes out with names only, and running out of checks is quiet")
-    func voiceRepair() async {
+    @Test("running out of background checks closes nothing else")
+    func backgroundLimit() {
         TulaAIQuota.clear()
-        let recorder = Recorder()
-        TulaAIBridge.transport = TulaAITransport { request in
-            recorder.requests.append(request)
-            if recorder.requests.count > 1 { throw TulaAIError.fairUseReached }
-            return TulaAIResponse(text: #"{"text": "spent 47 on 6 eggs"}"#, model: "fake", creditsUsed: 0, usage: nil)
-        }
-        TulaAIBridge.cloudContext = {
-            TulaAICloudContext(merchants: ["DMart"], corrections: [.init(from: "a", to: "b")], ranges: [.init(merchant: "DMart", low: 1, high: 2)])
-        }
-        TulaAIBridge.onQuotaExhausted = { _, _ in recorder.reports += 1 }
-        defer {
-            TulaAIBridge.transport = nil
-            TulaAIBridge.cloudContext = nil
-            TulaAIBridge.onQuotaExhausted = nil
-            TulaAIQuota.clear()
-        }
-
-        let accounts = [AccountEntry(name: "SBI", kind: "Bank", last4Digits: nil)]
-        let first = await CloudAIParser.repairVoice("spent 47 on 6 aches", alternatives: ["spent 47 on 6 eggs"], accounts: accounts,
-                                                    backend: .tulaAI(includeReceiptItems: false))
-        #expect(first == "spent 47 on 6 eggs")
-        let input = recorder.requests.first?.v2?.inputPayload(image: nil, mime: nil)
-        #expect(recorder.requests.first?.v2?.task == "repair")
-        #expect(input?["alternatives"] as? [String] == ["spent 47 on 6 eggs"])
-        #expect(input?["merchants"] as? [String] == ["DMart"])
-        #expect((input?["corrections"] as? [Any])?.isEmpty == true)
-        #expect((input?["ranges"] as? [Any])?.isEmpty == true)
-
-        let second = await CloudAIParser.repairVoice("6 aches 47", alternatives: [], accounts: accounts, backend: .tulaAI(includeReceiptItems: false))
-        #expect(second == nil)
-        #expect(recorder.reports == 0)
+        defer { TulaAIQuota.clear() }
+        TulaAIQuota.markExhausted(for: .enrich, error: .fairUseReached)
         #expect(TulaAIQuota.isExhausted(.repairs))
         #expect(!TulaAIQuota.isExhausted(.scans) && !TulaAIQuota.isExhausted(.credits))
     }

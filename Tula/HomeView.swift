@@ -1084,6 +1084,7 @@ struct HomeView: View {
                         )
                     )
             }
+            MisheardCard()
             MonthlyReportHomeCard()
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             AwaitingReimbursementCard()
@@ -1513,153 +1514,6 @@ struct HomeView: View {
             isSmartParsing: smartParseInFlight > 0,
             onMicTap: { showingVoiceOverlay = true }
         )
-    }
-
-    /// Fires Foundation Models in the background to fill in categories
-    /// the rule-based parser missed. No-op on unsupported devices, when
-    /// the toggle is off, or when nothing needs enrichment. Updates
-    /// happen silently — no toast, no spinner. The user just sees the
-    /// category appear a beat later.
-    private func enrichWithSmartParser(_ expenses: [Expense]) {
-        guard smartParsingEnabled,
-            SmartExpenseParser.isAvailable
-        else { return }
-
-        // Only enrich expenses where category is missing AND raw input
-        // looks complex enough to benefit (rules already handled the
-        // simple cases). "Complex enough" is a soft heuristic: more
-        // than two whitespace-separated tokens, or longer than 18 chars.
-        // For "ola 250" we skip — rules clearly saw it and decided.
-        let candidates = expenses.filter { expense in
-            expense.category == nil
-                && (expense.rawInput?.count ?? 0) > 8
-                && shouldAskLLM(expense.rawInput ?? "")
-        }
-        guard !candidates.isEmpty else { return }
-
-        let usableCategories = allCategories.filter { !$0.isArchived }
-        let categoryEntries = usableCategories.map {
-            CategoryEntry(name: $0.name, iconKey: $0.iconKey)
-        }
-
-        // Capture the data we need from the SwiftData models on the
-        // main actor BEFORE spawning the detached task. Reading model
-        // properties from off-main can trigger SwiftData warnings;
-        // pairing each id with its raw input lets us do the async
-        // FM work cleanly and apply results back on main.
-        let workItems: [(expense: Expense, rawInput: String)] =
-            candidates
-            .compactMap { exp in
-                guard let input = exp.rawInput else { return nil }
-                return (exp, input)
-            }
-
-        // Bump the in-flight counter so the "Smart parsing..." pill
-        // appears. We bump by workItems.count up-front (one for each
-        // expense being enriched) and decrement individually as each
-        // FM call completes — so the pill shows during the entire
-        // batch and disappears the moment the last one resolves.
-        smartParseInFlight += workItems.count
-        // Record the start time so each decrement can enforce a
-        // minimum-visibility window. A bare FM call can complete in
-        // 100-200ms, which is faster than the human eye reliably
-        // registers — without this floor, the pill would flicker
-        // and the user wouldn't know AI ran at all.
-        let pillStartedAt = Date()
-        let minPillVisible: TimeInterval = 1.2
-
-        Task(priority: .userInitiated) { @MainActor in
-            for item in workItems {
-                let result = await SmartExpenseParser.parse(
-                    item.rawInput,
-                    categories: categoryEntries
-                )
-
-                if let result {
-                    // Category: MerchantRuleResolver first (deterministic),
-                    // then FM suggestion with fuzzy name resolution.
-                    let enrichedCategory =
-                        MerchantRuleResolver.category(
-                            for: result.merchant ?? item.expense.merchant,
-                            in: context
-                        ) ?? resolveCategory(named: result.category)
-                    if let enrichedCategory {
-                        item.expense.category = enrichedCategory
-                    }
-                    // Improve merchant if rules left it nil and FM
-                    // identified one (don't overwrite — rules might
-                    // have caught the precise merchant the user typed).
-                    if item.expense.merchant == nil,
-                        let m = result.merchant,
-                        !m.isEmpty
-                    {
-                        item.expense.merchant = m
-                    }
-                    context.safeSave()
-                    WidgetRefresh.refresh(using: context)
-                }
-
-                // Enforce minimum pill visibility before decrementing.
-                // If FM was fast, we wait out the remainder of the
-                // visibility window; if it was slow, this is a no-op.
-                let elapsed = Date().timeIntervalSince(pillStartedAt)
-                let remaining = minPillVisible - elapsed
-                if remaining > 0 {
-                    try? await Task.sleep(for: .seconds(remaining))
-                }
-
-                // Always decrement, whether parse succeeded or
-                // not — otherwise a failed parse would leave the
-                // pill stuck visible forever.
-                smartParseInFlight = max(0, smartParseInFlight - 1)
-            }
-        }
-    }
-
-    /// Soft heuristic for whether an input is "complex" enough to warrant
-    /// LLM invocation. Avoids firing FM for inputs the rules clearly
-    /// understood; saves battery and latency. Returns true when:
-    /// - The text contains 3+ tokens, OR
-    /// - It contains a verb-like word ("spent", "paid", "bought", etc.)
-    private func shouldAskLLM(_ input: String) -> Bool {
-        let lower = input.lowercased()
-        let tokens =
-            lower
-            .split(whereSeparator: { $0.isWhitespace })
-            .count
-        if tokens >= 3 { return true }
-        let verbs = [
-            "spent", "paid", "bought", "got", "ate", "had",
-            "ordered", "rode", "took", "drank", "purchased",
-        ]
-        return verbs.contains { lower.contains($0) }
-    }
-
-    /// Resolve a category name (e.g. from FM output) to one of the user's
-    /// active categories. Two-pass: exact case-insensitive match first,
-    /// then substring overlap so "Food" matches "Food & Drinks" and
-    /// "Transport" matches "Travel & Transport". Mirrors the same logic
-    /// in AddExpenseView.resolveCategory(named:).
-    private func resolveCategory(named name: String?) -> Category? {
-        guard let name, !name.isEmpty else { return nil }
-        let target = name.lowercased().trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-        let active = allCategories.filter { !$0.isArchived }
-
-        // Pass 1: exact case-insensitive match
-        if let exact = active.first(where: { $0.name.lowercased() == target }) {
-            return exact
-        }
-        // Pass 2: substring overlap — "Food" ↔ "Food & Drinks"
-        let overlaps =
-            active
-            .filter { cat in
-                let catLower = cat.name.lowercased()
-                return target.contains(catLower) || catLower.contains(target)
-            }
-            .sorted { $0.name.count < $1.name.count }
-        return overlaps.first
     }
 
     /// Evaluates whether any budget crossed a notification threshold after
@@ -4305,6 +4159,9 @@ private struct QuickLogBar: View {
             return e
         }
         ds.forEach { ItemRules.learn(from: $0, in: modelContext) }
+        let meaning = ExpenseInterpreter(accounts: accounts, categories: categories, merchantRules: merchantRules,
+                                         defaultAccount: defaultAccount, itemRules: itemRules).meaning
+        for (draft, expense) in zip(ds, expenses) { EnrichmentQueue.add(expense, from: draft, meaning: meaning, in: modelContext) }
         onSaveDrafts(expenses)
         clearInput()
     }

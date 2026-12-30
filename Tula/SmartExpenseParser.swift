@@ -207,9 +207,8 @@ enum SmartExpenseParser {
     }
 
     /// Voice-specific parse. Identical schema, but the instructions tell
-    /// the model to expect noisy speech-recognition output — homophones
-    /// ("waffle" mistranscribed as "rahul"), split digits ("1 20" meant
-    /// as "120"), and conversational phrasing. The model uses the
+    /// the model to expect noisy speech-recognition output: split digits
+    /// ("1 20" meant as "120") and conversational phrasing. The model uses the
     /// category and account lists as anchors to correct context-sensitive
     /// errors. Use this instead of `parse(_:categories:)` for
     /// voice-sourced input where text quality is lower.
@@ -238,25 +237,6 @@ enum SmartExpenseParser {
                                      accounts: accounts, contextBlock: contextBlock, isVoice: true)
             }
             if let result { return result }
-        }
-        return nil
-    }
-
-    /// Whether anyone may correct a misheard sentence. Apple's on-device model isn't asked: it can't be trusted with this.
-    static func canRepairVoice(_ said: String) -> Bool {
-        routes(for: .repair, input: said).contains { $0 != .onDeviceModel }
-    }
-
-    /// The sentence as it was probably said, from the first reader that answers.
-    static func repairVoice(_ heard: String, alternatives: [String], accounts: [AccountEntry]) async -> String? {
-        for route in routes(for: .repair, input: ([heard] + alternatives).joined(separator: " ")) {
-            let backend: CloudAIParser.Backend
-            switch route {
-            case .tulaAI: backend = .tulaAI(includeReceiptItems: false)
-            case .byok(let provider): backend = .byok(byokConfig(provider))
-            case .onDeviceModel: continue
-            }
-            if let text = await CloudAIParser.repairVoice(heard, alternatives: alternatives, accounts: accounts, backend: backend) { return text }
         }
         return nil
     }
@@ -647,121 +627,6 @@ enum SmartExpenseParser {
         return nil
     }
 
-    /// **Lightweight transcript-cleanup pass** for parallel correction
-    /// during dictation pauses. Unlike `parseVoice` (which returns a full
-    /// structured ParsedExpense), this just returns the corrected string —
-    /// the audio recognizer feeds segments here one at a time and the
-    /// result replaces the segment in place. Cheap, focused, and bounded
-    /// in scope so it can run multiple times during a single voice session
-    /// without significantly impacting battery.
-    ///
-    /// **Conservative by design**: the prompt instructs the model NOT to
-    /// add words, change meaning, or rewrite phrases. Only fix obvious
-    /// speech-recognition errors. When the input is already clean, the
-    /// model is asked to return it unchanged — the caller checks for an
-    /// exact match before applying any update (which suppresses no-op
-    /// updates and avoids visual flicker).
-    static func correctTranscript(_ raw: String, context: [String] = []) async -> String? {
-        #if canImport(FoundationModels)
-        guard #available(iOS 26.0, *), isFMAvailable else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else  { return nil }
-
-        // Context-aware correction: the user's own accounts, merchants and
-        // categories. If the transcript contains a word/phrase that clearly
-        // resembles one of these (a speech-recognition mishear), snap it to the
-        // EXACT known name. This is the highest-value correction — it fixes the
-        // domain entities that make a log wrong.
-        let knownNames = Array(Set(context.filter { $0.count >= 3 })).prefix(60)
-        let contextSection = knownNames.isEmpty ? "" : """
-
-
-        The user's known accounts, merchants and categories are:
-        \(knownNames.joined(separator: ", ")).
-        If a word or phrase in the transcript clearly resembles one of these \
-        (a mishearing — e.g. "indus in rupee" → "IndusInd Rupay", "sugar rata" \
-        → "Sagar Ratna", "swig he" → "Swiggy"), replace it with the EXACT name \
-        from this list. Only do this when the resemblance is strong; never \
-        invent a match for an unrelated word.
-        """
-
-        let instructions = """
-        You correct speech-recognition errors in voice transcripts from \
-        Indian English speakers. Return the corrected version of the input.
-
-        Correct ONLY these issues:
-        - Homophones and near-homophones where STT picked a real word \
-          that makes no sense in an expense context. Common ones:
-          - "bottle" → "bought" (action verb context)
-          - "board"/"bored" → "bought"/"booked"
-          - "diner" → "dinner", "flower" → "flour" (grocery)
-          - "check in"/"chicken" → "chicken" (food context)
-          - "par cell" → "parcel", "way" → "veg" (Indian food)
-          - "sam also" → "samosa", "dollar"/"dolla" → "dosa"
-          - "buy rain"/"burying" → "biryani"
-          - "root tea"/"route he" → "roti"
-        - Indian English homophones: "rahul" → "waffle" \
-          (food context), "pune" → "paneer", "berani" → "biryani", \
-          "old uh"/"all ah" → "ola", "swigy" → "swiggy"
-        - Indian English number compounds — ones word followed by tens \
-          word means ones×100+tens. Apply these EVERY time you see them:
-            - "two fifty" → "250"
-            - "three fifty" → "350"
-            - "two eighty" → "280"
-            - "three twenty" → "320"
-            - "four eighty" → "480"
-            - "five fifteen" → "515"
-            - "one twenty" → "120"
-            - "one fifty" → "150"
-            - "nine ninety" → "990"
-          Same applies if the digit is already numeric: "3 50" → "350", \
-          "2 75" → "275", "2 80" → "280", "1 20" → "120".
-        - "Two hundred fifty" → "250", "two hundred eighty" → "280", \
-          "three hundred" → "300", etc.
-        - Obvious word doubling artifacts from speech recognition
-
-        DO NOT:
-        - Add words that weren't in the input.
-        - Rewrite sentence structure.
-        - Change names that are plausibly real (e.g. don't change "Rahul" \
-          to "Waffle" unless context strongly suggests it's a food item).
-        - "Improve" grammar or punctuation.
-        - Add currency symbols, units, or commentary.
-        - **NEVER split or reinterpret plain numbers.** If the transcript \
-          says "280", leave it as "280" — do NOT change it to "80" or \
-          anything else.
-        - **Drop the hundreds component of a number.** "Two eighty" \
-          becomes "280", never "eighty" or "80". "Three fifty" \
-          becomes "350", never "fifty" or "50".
-
-        If you're unsure whether something is an error, leave it. \
-        If the input is already correct, return it exactly as is.
-
-        Examples:
-        - "spent two fifty on flat at flat hub" → "spent 250 on waffle at waffle hub"
-        - "spent three fifty for dinner at ramachandra" → "spent 350 for dinner at ramachandra"
-        - "1 20 rupees for chai" → "120 rupees for chai"
-        - "3 50 for lunch" → "350 for lunch"
-        - "spent 500 on groceries" → "spent 500 on groceries"  (unchanged)
-        - "paid rahul back 200" → "paid rahul back 200"  (Rahul is a name, no food context)
-        """
-
-        do {
-            let session = LanguageModelSession(instructions: instructions + contextSection)
-            let response = try await session.respond(
-                to: trimmed,
-                generating: CorrectedTranscript.self
-            )
-            let text = response.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : text
-        } catch {
-            return nil
-        }
-        #else
-        return nil
-        #endif
-    }
-
     /// Unified implementation used by both `parse` and `parseVoice`.
     /// `isVoice` tunes the instructions toward speech-recognition quirks.
     private static func parse(_ input: String,
@@ -820,8 +685,7 @@ enum SmartExpenseParser {
 
         // Two prompt variants. The voice variant adds explicit guidance
         // about speech-recognition errors common in Indian English —
-        // homophones (waffle/rahul, paneer/pune, hari/curry), split
-        // digits (one twenty → 120, not 1 and 20), and conversational
+        // split digits (one twenty → 120, not 1 and 20), and conversational
         // padding ("spent X on Y at Z" structure).
         let instructions: String
         if isVoice {
@@ -878,58 +742,6 @@ enum SmartExpenseParser {
             that's 50 — but as soon as a small digit precedes the tens \
             word, multiply.
 
-            **SPEECH-TO-TEXT ERROR CORRECTION — apply aggressively.**
-
-            STT often produces real English words that SOUND similar to \
-            what the user said but are semantically wrong in an expense \
-            context. You MUST detect these and correct to the intended \
-            word based on context:
-
-            Common phonetic substitutions:
-            - "bottle" → "bought" (as in "I bought X")
-            - "board"/"bored" → "bought"/"booked"
-            - "cold"/"called" → "cod"/"card" (fish/payment)
-            - "flower" → "flour" (grocery context)
-            - "bred" → "bread"
-            - "meet"/"meat" near food → keep "meat"; near person → "met"
-            - "berry"/"bury" → "berry" (food) or "biryani" (Indian food)
-            - "ordered"/"auto" may be "auto" (auto-rickshaw) or "ordered"
-            - "diner" → "dinner"
-            - "cereal" → "cereal" (keep if groceries) or "serial" (discard)
-            - "fries"/"freeze" → "fries" (food context)
-            - "way"/"weigh" → "veg" (Indian food shorthand)
-            - "par cell"/"parcel" → "parcel"
-            - "check in"/"chicken" → "chicken" (food context)
-            - "buy rain" / "burying" → "biryani"
-
-            Indian-English specific mistakes:
-            - "rahul", "flat", "raffle", "waffel" near food → "waffle"
-            - "pune", "panner" near food → "paneer"
-            - "berani", "biriyani" → "biryani"
-            - "old uh", "all ah" near transport → "ola"
-            - "swiggy" heard as "swigy", "swiggi" — fix
-            - "two flat hub", "rahul hub" → "Waffle Hub"
-            - "sam also"/"some also" → "samosa"
-            - "dollar"/"dolla" → "dosa" (Indian food context)
-            - "birdie"/"buddy" → "barfi" (Indian sweet, food context)
-            - "naan"/"none" → "naan" (food context)
-            - "root tea"/"route he" → "roti" (food context)
-
-            **GENERAL RULE:** When a word makes no semantic sense in an \
-            expense context but SOUNDS like a word that would (food, \
-            transport, shopping item), correct it. The user is logging \
-            an expense — every word should relate to money, items, \
-            places, or actions. If "bottle" appears where an action \
-            verb should be, it's almost certainly "bought". If "check \
-            in" appears in a food context, it's "chicken".
-
-            When the transcript names a generic word as a merchant ("flat", \
-            "rahul", "raffle") AND the same word appears as the item \
-            ("on flat at flat hub" pattern), the speaker almost certainly \
-            said the same real word twice (waffle/waffle hub, biryani/biryani \
-            house, etc.) and the transcription mangled it. Pick the most \
-            plausible real food/place name that matches the category.
-
             Examples:
             - "spent 350 for dinner at ramachandra restaurant" → \
               amount 350, merchant "Ramachandra Restaurant", item "Dinner", \
@@ -948,10 +760,6 @@ enum SmartExpenseParser {
               merchant "Irani Cafe", item "Tea", category "Food"
             - "four eighty ola to airport" → amount 480, merchant "Ola", \
               item nil, category "Transport"
-            - "spent two fifty on flat at flat hub" (mis-transcribed) → \
-              amount 250, merchant "Waffle Hub", item "Waffle", category "Food"
-            - "spent 2 50 on rahul at rahul hub" (mis-transcribed) → \
-              amount 250, merchant "Waffle Hub", item "Waffle", category "Food"
             - "ola to airport four eighty" → amount 480, merchant "Ola", \
               item nil, category "Transport"
             - "150 chai from cash" → amount 150, merchant "Chai", \
@@ -1042,12 +850,6 @@ enum SmartExpenseParser {
             - "350 swiggy groceries" → amount 350, merchant "Swiggy", \
               item "Groceries", category "Groceries" (explicit keyword \
               overrides default Swiggy→Food mapping)
-            - "bottle lotus biscoff" → the user said "bought lotus \
-              biscoff" — "bottle" is STT mishearing "bought". \
-              amount from input, merchant nil, item "Lotus Biscoff", \
-              category "Food"
-            - "bottle some also from haldiram" → "bought samosa from \
-              Haldiram" → merchant "Haldiram", item "Samosa", category "Food"
             - "chai nashta" → amount from input, merchant nil, item \
               "Chai Nashta", category "Food" ("nashta" = breakfast in Hindi)
             - "dawai ke liye 500" → amount 500, merchant nil, item \
@@ -1367,16 +1169,6 @@ struct _FMMultiExpenseResult: Codable, Sendable {
     let expenses: [_FMSmartParseResult]
 }
 
-/// Lightweight schema for the parallel transcript-cleanup pass. A single
-/// string carrying the corrected version of the input. Wrapped in a struct
-/// because Foundation Models' `@Generable` requires a typed container.
-@available(iOS 26.0, *)
-@Generable
-struct CorrectedTranscript: Codable, Sendable {
-    @Guide(description: "The corrected transcript text. Plain prose, no quotes, no commentary. If the input is already correct, return it unchanged.")
-    let text: String
-}
-
 /// FM-facing receipt schema. Has the `@Generable` macro + `@Guide`
 /// descriptions that Foundation Models reads to shape its output. This
 /// type is iOS 26+ only because `@Generable` is iOS 26+. The public-
@@ -1413,10 +1205,6 @@ struct _FMReceiptLineItem: Codable, Sendable {
     let price: Double
 }
 #else
-// Stub for non-FM SDKs.
-struct CorrectedTranscript: Codable, Sendable {
-    let text: String
-}
 #endif
 
 // MARK: - Plain DTOs (always available)

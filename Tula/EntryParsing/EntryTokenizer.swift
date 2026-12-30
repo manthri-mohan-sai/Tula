@@ -102,7 +102,7 @@ struct EntryTokenizer {
         let known = lexicon.units[low] != nil || lexicon.currency.contains(low) || lexicon.scaleLetters[low] != nil
             || lexicon.scales[low] != nil || ["am", "pm"].contains(low) || lexicon.months.contains { $0 == low || $0.prefix(3) == low }
         // "6eggs" is a count and a thing. "3roses" is split too, and joinNames puts it back together.
-        let isThing = last.number != nil && (low.count > 2 && EntryVocabulary.isItem(low) || lexicon.heardEggs.contains(low))
+        let isThing = last.number != nil && (low.count > 2 && EntryVocabulary.isItem(low) || low == lexicon.timesSign)
         if known || isThing { out.append(EntryToken(text: s, kind: .word)) } else { out[out.count - 1] = EntryToken(text: last.text + s, kind: .word) }
     }
 
@@ -120,30 +120,34 @@ struct EntryTokenizer {
 
     // MARK: Counts
 
-    /// "6x bread" is six breads. "6x at the market" names nothing bought: that is "six eggs", misheard.
+    /// "6x bread" is six breads. With nothing bought after it, "6x" stays as it was said: it could be anything.
     private func readCounts(_ tokens: [EntryToken]) -> [EntryToken] {
         var out: [EntryToken] = []
         for (i, t) in tokens.enumerated() {
-            guard t.isWord, lexicon.heardEggs.contains(t.norm), let last = out.last else { out.append(t); continue }
-            let isSpoken = lexicon.units[last.norm] == "dozen" || isEnglishNumber(last.norm)
-            guard isSpoken || last.number.map({ !$0.hasCurrency && $0.value >= 1 && $0.value <= 100 && $0.value == $0.value.rounded() }) == true else { out.append(t); continue }
-            // "milk 2x 60": the count belongs to the noun before it.
-            if !isSpoken, out.count > 1, out[out.count - 2].isWord, EntryVocabulary.isItem(out[out.count - 2].norm) {
-                out[out.count - 1] = EntryToken(text: last.text + t.text, kind: .word); continue
-            }
+            guard t.isWord, t.norm == lexicon.timesSign, let last = out.last else { out.append(t); continue }
             let next = tokens.indices.contains(i + 1) ? tokens[i + 1] : nil
-            let times = next.map { $0.isWord && ($0.norm == "of" || EntryVocabulary.isItem($0.norm)) } ?? false
-            // Dropping the x before any other word could join two figures: "six x forty seven" is not 647.
-            guard times || next.map({ !$0.isWord || endsThing($0.norm) }) ?? true else { out.append(t); continue }
-            if !isSpoken, var n = last.number { n.isSmallWord = true; out[out.count - 1].kind = .number(n) }
-            if !times { out.append(EntryToken(text: "eggs", kind: .word)) }
+            let countsNext = next.map { $0.isWord && !endsThing($0.norm) } ?? false
+            if countsNext, isEnglishNumber(last.norm) { continue }      // "six x bread"
+            guard var n = last.number, !n.hasCurrency, n.value >= 1, n.value <= 100, n.value == n.value.rounded() else { out.append(t); continue }
+            // "milk 2x 60": the count belongs to the noun before it.
+            let followsItem = out.count > 1 && out[out.count - 2].isWord && EntryVocabulary.isItem(out[out.count - 2].norm)
+            if countsNext, !followsItem {
+                n.isSmallWord = true
+                out[out.count - 1].kind = .number(n)
+            } else {
+                out[out.count - 1] = EntryToken(text: last.text + t.text, kind: .word)
+            }
         }
         return out
     }
 
+    /// Words that can't name what was counted.
     private func endsThing(_ w: String) -> Bool {
-        lexicon.places.contains(w) || lexicon.payWith.contains(w) || lexicon.postpositions.contains(w) || lexicon.currency.contains(w)
-            || lexicon.fillers.contains(w) || isEnglishNumber(w) || ["for", "on", "to", "with", "near", "or"].contains(w)
+        if w == "of" { return false }
+        return lexicon.places.contains(w) || lexicon.payWith.contains(w) || lexicon.postpositions.contains(w) || lexicon.currency.contains(w)
+            || lexicon.fillers.contains(w) || lexicon.dayWords[w] != nil || lexicon.dayparts[w] != nil || lexicon.months.contains(w)
+            || (lexicon.weekdays + lexicon.vagueDates).contains { $0.split { $0 == "/" || $0 == " " }.contains(Substring(w)) }
+            || isEnglishNumber(w) || ["for", "on", "to", "with", "near", "or"].contains(w)
     }
 
     private func isEnglishNumber(_ w: String) -> Bool {

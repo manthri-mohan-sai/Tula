@@ -564,6 +564,10 @@ final class EnrichmentTask {
     var alsoHeard: [String] = []
     var attempts: Int = 0
     var nextTry: Date = Date()
+    /// Answered: the item `suggestedFor` was probably this word. Kept until the person says yes or no.
+    var suggestion: String? = nil
+    var suggestedFor: String? = nil
+    var suggestedCategoryID: UUID? = nil
     var createdAt: Date = Date()
 
     init(expenseID: UUID, stamp: String, alsoHeard: [String], now: Date) {

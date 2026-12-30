@@ -31,23 +31,19 @@ enum ExpenseWriter {
         var refreshReminder: Bool = true
         var evaluateBudgets: Bool = true
         var postSavedNotification: Bool = true
-        /// Queues expenses without a category for AI. Off until each surface is moved over.
-        var enrich: Bool = false
 
         init(
             learn: Bool = true,
             refreshWidgets: Bool = true,
             refreshReminder: Bool = true,
             evaluateBudgets: Bool = true,
-            postSavedNotification: Bool = true,
-            enrich: Bool = false
+            postSavedNotification: Bool = true
         ) {
             self.learn = learn
             self.refreshWidgets = refreshWidgets
             self.refreshReminder = refreshReminder
             self.evaluateBudgets = evaluateBudgets
             self.postSavedNotification = postSavedNotification
-            self.enrich = enrich
         }
 
         /// Backfill of past days. Budget evaluation is suppressed because
@@ -128,11 +124,10 @@ enum ExpenseWriter {
                     hour: Calendar.current.component(.hour, from: expense.date)
                 )
             }
-            if options.enrich { EnrichmentQueue.add(expense, in: context) }
         }
 
         context.safeSave()
-        if options.enrich { EnrichmentQueue.shared.wake() }
+        EnrichmentQueue.shared.wake()
 
         if options.refreshWidgets {
             WidgetRefresh.refresh(using: context)
