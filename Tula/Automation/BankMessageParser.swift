@@ -300,7 +300,7 @@ enum BankMessageParser {
     /// Where a payee name stops. "Refno" (SBI) and "Not you?" (most banks)
     /// follow the payee with no punctuation in between, so they need listing.
     private static let merchantTerminator =
-        #"(?=\s+on\b|\s+ref|\s+upi\b|\s+avl\b|\s+via\b|\s+not\s+you|\s+if\b|\s+from\b|\s*[.;,(]|\s+-|$)"#
+        #"(?=\s+on\b|\s+ref|\s+upi\b|\s+avl\b|\s+via\b|\s+not\s+you|\s+if\b|\s+from\b|\s+(?:is\s+|was\s+)?successful|\s*[.;,(]|\s+-|$)"#
 
     /// Tokens that introduce a payee. Order matters: a UPI handle and the
     /// structured `UPI/<ref>/<payee>` field are exact, `to` is more reliable

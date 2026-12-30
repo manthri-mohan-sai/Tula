@@ -1,0 +1,119 @@
+import Foundation
+
+/// What a piece of text says was spent, whichever reader read it.
+struct TextReading {
+    let kind: TextKind
+    /// Every expense found. One with a `question` is never saved unseen, and never as part of "Save all".
+    var drafts: [ExpenseDraft] = []
+    /// The other whole reading, when it could be one expense or several.
+    var alternative: [ExpenseDraft] = []
+    /// Why there is nothing to save, or what to know first.
+    var notice: String? = nil
+}
+
+/// The way in for text that may come from anywhere. It is sorted once, and one reader takes it from there: a bank
+/// message, an order and someone's own words use the same figures to mean different things, so readers never see each
+/// other's text, and one that fails is not followed by another.
+struct TextReader {
+    let interpreter: ExpenseInterpreter
+
+    func read(_ text: String) -> TextReading {
+        let kind = TextKind(text)
+        switch kind {
+        case .notSpending: return TextReading(kind: kind, notice: "This doesn't look like a payment.")
+        case .payment: return payment(text)
+        case .document: return document(text)
+        case .words: return words(text)
+        }
+    }
+
+    // MARK: Readers
+
+    private func payment(_ text: String) -> TextReading {
+        guard let found = BankMessageParser.parse(text) else {
+            return TextReading(kind: .payment, notice: "Couldn't read the amount in this message. Enter it below.")
+        }
+        if found.direction == .credit { return TextReading(kind: .payment, notice: "This looks like money coming in, not a spend.") }
+        var draft = draft(text, amount: found.amount, shop: found.merchant, date: found.date, last4: found.accountLast4)
+        draft.amountEvidence = AmountEvidence(role: .bankReport, excerpt: excerpt(of: found.amount, in: text))
+        if TextEvidence(text).isCardBill { draft.question = "This looks like a card bill payment, not a spend." }
+        else if found.direction == .unknown { draft.question = "Was this a payment?" }
+        return TextReading(kind: .payment, drafts: [draft])
+    }
+
+    private func document(_ text: String) -> TextReading {
+        let amount = DocumentAmount(text), lines = text.components(separatedBy: .newlines)
+        let day = ReceiptDateParser.fromLines(lines, now: interpreter.referenceDate)
+            .map { ReceiptDateParser.expenseDate(for: $0, now: interpreter.referenceDate) }
+        var draft = draft(text, amount: amount.value ?? 0, shop: ShopName(in: text, rules: interpreter.merchantRules).name,
+                          date: day, last4: nil)
+        draft.amountEvidence = amount.evidence
+        draft.question = amount.question
+        draft.amountChoices = amount.choices
+        if amount.value == nil { draft.confidence.amount = .low }
+        return TextReading(kind: .document, drafts: [draft])
+    }
+
+    private func words(_ text: String) -> TextReading {
+        let reading = interpreter.read(text)
+        func marked(_ drafts: [ExpenseDraft]) -> [ExpenseDraft] {
+            drafts.map { var d = $0; d.amountEvidence = AmountEvidence(role: .spoken, excerpt: excerpt(of: d.amount, in: text)); return d }
+        }
+        var drafts = marked(reading.drafts)
+        if !drafts.isEmpty { drafts[0].question = drafts[0].question ?? reading.question }
+        return TextReading(kind: .words, drafts: drafts, alternative: marked(reading.alternative),
+                           notice: drafts.isEmpty ? "Couldn't find an amount. Enter it below." : nil)
+    }
+
+    // MARK: Pieces
+
+    private func draft(_ text: String, amount: Double, shop: String?, date: Date?, last4: String?) -> ExpenseDraft {
+        let active = interpreter.categories.filter { !$0.isArchived }
+        let category = CategoryReader(categories: active, rules: interpreter.merchantRules, remembered: interpreter.rememberedItems).read(items: [], shop: shop)
+        let named = AccountMatcher.match(accounts: interpreter.accounts, last4: last4, hint: text)
+        // A day still to come is a delivery, a journey or a due date.
+        let day = date.flatMap { $0 <= interpreter.referenceDate ? $0 : nil } ?? interpreter.referenceDate
+        return ExpenseDraft(
+            amount: amount, date: day, merchant: shop, note: nil, items: [],
+            category: category.field.value, account: named.account ?? interpreter.defaultAccount, rawInput: text,
+            confidence: ParseConfidence(amount: .high, merchant: shop == nil ? .low : .medium, category: category.field.confidence,
+                                        account: named.isConfident ? .high : .medium),
+            categoryChoices: category.choices)
+    }
+
+    /// The figure as it was written, with the few words around it.
+    private func excerpt(of amount: Double, in text: String) -> String {
+        MoneyFigure.all(in: text).first { $0.value == amount }?.excerpt ?? ""
+    }
+}
+
+extension TextEvidence {
+    /// Paying off a card moves money that was already counted when it was spent.
+    var isCardBill: Bool { matches(#"\b(?:towards|for) (?:your )?(?:[\w]+ ){0,3}credit card\b|\bcard (?:bill|payment)\b"#) }
+}
+
+/// The shop in an order or bill: a name Tula or the person knows, else the heading. Never a guess from a sentence.
+struct ShopName {
+    let name: String?
+
+    init(in text: String, rules: [MerchantRule]) {
+        let lower = text.lowercased()
+        // The shipped rules also file words like "auto" and "tuition"; only a brand, or the person's own rule, is a shop.
+        let brands = ReceiptMeta.knownMerchantCategories.keys.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !ParserLexicon.standard.ambiguousBrands.contains($0) }
+        let names = Set(brands + rules.filter(\.isUserDefined).map(\.pattern)).filter { $0.count >= 3 }
+        let found = names.compactMap { name -> (range: Range<String.Index>, length: Int)? in
+            lower.range(of: "(?<![\\p{L}\\d])" + NSRegularExpression.escapedPattern(for: name) + "(?![\\p{L}\\d])", options: .regularExpression)
+                .map { ($0, name.count) }
+        }
+        if let first = found.min(by: { ($0.range.lowerBound, -$0.length) < ($1.range.lowerBound, -$1.length) }) {
+            name = String(lower[first.range]).capitalized
+            return
+        }
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let heading = lines.prefix(3).first { line in
+            (2...5).contains(line.split(separator: " ").count) && !line.contains(where: \.isNumber) && !line.contains(":")
+        }
+        name = lines.count >= 3 ? heading?.capitalized : nil
+    }
+}

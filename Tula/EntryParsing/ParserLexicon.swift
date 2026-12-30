@@ -67,7 +67,7 @@ struct ParserLexicon: Codable {
         "mg": "mg", "l": "l", "ltr": "l", "litre": "l", "litres": "l", "liter": "l", "liters": "l", "ml": "ml",
         "dozen": "dozen", "dozens": "dozen", "packet": "packet", "packets": "packet", "pack": "packet", "packs": "packet",
         "plate": "plate", "plates": "plate", "cup": "cup", "cups": "cup", "bottle": "bottle", "bottles": "bottle",
-        "piece": "piece", "pieces": "piece", "pcs": "piece", "pc": "piece", "box": "box", "boxes": "box", "bunch": "bunch", "bunches": "bunch",
+        "piece": "piece", "pieces": "piece", "pcs": "piece", "pc": "piece", "item": "item", "items": "item", "box": "box", "boxes": "box", "bunch": "bunch", "bunches": "bunch",
         "ream": "ream", "reams": "ream", "strip": "strip", "strips": "strip",
         "day": "day", "days": "day", "din": "day", "week": "week", "weeks": "week", "hafte": "week", "month": "month", "months": "month", "mahine": "month", "year": "year", "years": "year",
         "night": "night", "nights": "night", "hour": "hour", "hours": "hour", "ghante": "hour", "minute": "minute", "minutes": "minute", "mins": "minute",

@@ -161,6 +161,9 @@ struct ExpenseInterpreterTests {
         #expect(draft?.amount == 50)
     }
 
+    @Test("\"7 items\" is how many, not how much", arguments: ["7 items, Rs 432", "7 items 432 at Blinkit"])
+    func itemCount(text: String) { #expect(read(text).drafts.map(\.amount) == [432]) }
+
     @Test("rubai is rupees, not something bought")
     func rubai() {
         #expect(read("chai 50 rubai").drafts.first?.items.map(\.name) == ["chai"])
