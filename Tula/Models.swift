@@ -194,6 +194,10 @@ final class Expense {
 
     var source: ExpenseSource = ExpenseSource.manual
 
+    /// Which reader the amount came from, what supported it, and whether the person changed it ("document.total.changed").
+    /// Only for text from the share sheet. Stays on this phone.
+    var amountSource: String? = nil
+
     /// Tax amount included in or added to this expense. Nil when not applicable.
     var tax: Double? = nil
 

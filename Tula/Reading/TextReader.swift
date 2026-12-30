@@ -17,7 +17,9 @@ struct TextReading {
 struct TextReader {
     let interpreter: ExpenseInterpreter
 
-    func read(_ text: String) -> TextReading {
+    func read(_ message: String) -> TextReading {
+        // The figures in a link are nobody's amount.
+        let text = message.replacingOccurrences(of: #"(?:https?://|www\.)\S+"#, with: "", options: .regularExpression)
         let kind = TextKind(text)
         switch kind {
         case .notSpending: return TextReading(kind: kind, notice: "This doesn't look like a payment.")

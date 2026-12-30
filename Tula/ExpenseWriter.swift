@@ -73,23 +73,7 @@ enum ExpenseWriter {
         var built: [Expense] = []
 
         for draft in drafts where draft.isValid {
-            guard let account = draft.account else { continue }
-
-            let expense = Expense(
-                amount: draft.amount,
-                date: draft.date,
-                merchant: draft.merchant,
-                note: draft.note,
-                source: source,
-                category: draft.category,
-                account: account
-            )
-            let raw = draft.rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            expense.rawInput = raw.isEmpty ? nil : raw
-            if !draft.items.isEmpty {
-                expense.items = draft.items.map { LineItem($0) }
-            }
-            built.append(expense)
+            built.append(Expense(draft, source: source))
             if options.learn { ItemRules.learn(from: draft, in: context) }
         }
 

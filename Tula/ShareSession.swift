@@ -76,6 +76,7 @@ final class ShareSession: ObservableObject {
         case loading           // extracting content from item providers
         case parsing           // OCR / smart parser running
         case preview           // results ready for user confirmation
+        case expenses          // text: every expense found, in `review`
         case saving            // user tapped Add, write in progress
         case saved             // write succeeded — about to dismiss
         case failed(String)    // unrecoverable error with reason
@@ -84,6 +85,10 @@ final class ShareSession: ObservableObject {
     }
 
     @Published var phase: Phase = .loading
+    /// The expenses found in shared text.
+    @Published private(set) var review: SharedTextReview?
+    /// Some were saved and others are still on screen, so leaving isn't cancelling.
+    private var hasSaved = false
     @Published var content: SharedContent = .empty
     @Published var amount: Double = 0
     @Published var merchant: String = ""
@@ -654,122 +659,22 @@ final class ShareSession: ObservableObject {
         runImagePipeline(image: image, forceCloudAI: true)
     }
 
-    /// Text pipeline. Bank and UPI alerts go through the same rules the
-    /// app uses for bank messages first: deterministic, offline, free, and
-    /// the amount they find is authoritative. AI fills what the rules miss
-    /// (merchant, category) and reads free text the rules can't.
+    /// Text is read here on the phone, by the same engine as typing and voice. AI only looks at the category, after saving.
+    @MainActor
     private func runTextPipeline(text: String) {
         phase = .parsing
-        let aiHint = aiUnavailableHint
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let categoryEntries = await Self.loadCategoryEntries()
-            let fmContext = await Self.loadFMContext()
-            let outcome = await Self.parseSharedText(
-                text, categories: categoryEntries, contextBlock: fmContext, aiHint: aiHint
-            )
-
-            // Same precedence as the image pipeline: MerchantRule first
-            // (deterministic, uses learned mappings), AI suggestion second.
-            let resolvedCategoryName = await Self.resolveCategoryName(
-                merchant: outcome.merchant,
-                fmSuggestion: outcome.aiCategory
-            )
-            let pickers = await Self.loadPickerData(
-                merchant: outcome.merchant, paymentMode: nil, cardLast4: outcome.cardLast4, text: text
-            )
-
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.amount = outcome.amount
-                self.merchant = outcome.merchant
-                self.date = outcome.date ?? .now
-                self.note = outcome.amount > 0 ? "" : text
-                self.categoryName = resolvedCategoryName
-                self.usedSmartParser = outcome.usedAI
-                self.parseWarning = outcome.warning
-                self.availableCategories = pickers.categories
-                self.availableAccounts = pickers.accounts
-                self.selectedAccountID = pickers.accountID
-                self.phase = .preview
-            }
+        guard let container = SharedStorage.makeSharedContainer() else {
+            phase = .failed("Couldn't open Tula's data")
+            return
         }
+        review = SharedTextReview(text: text, context: ModelContext(container))
+        phase = .expenses
     }
 
     /// Shown when the plan includes AI but this share couldn't reach it.
     private var aiUnavailableHint: String? {
         guard cloudAIUnavailable, EntitlementsMirror.current().plan > .free else { return nil }
         return "Open Tula once, then share again to read this with Tula AI."
-    }
-
-    nonisolated struct SharedTextOutcome: Equatable, Sendable {
-        var amount: Double = 0
-        var merchant: String = ""
-        var date: Date?
-        var cardLast4: String?
-        var aiCategory: String?
-        var usedAI = false
-        var warning: String?
-    }
-
-    /// Rules first, AI second. Pure apart from the AI call, so the rule
-    /// branch is unit-tested with real alerts.
-    static func parseSharedText(
-        _ text: String,
-        categories: [CategoryEntry],
-        contextBlock: String,
-        aiHint: String?,
-        ai: (@Sendable (String) async -> SmartParseResult?)? = nil
-    ) async -> SharedTextOutcome {
-        var outcome = SharedTextOutcome()
-        let rule = BankMessageParser.parse(text)
-
-        if let rule {
-            outcome.amount = rule.amount
-            outcome.merchant = rule.merchant ?? ""
-            outcome.date = rule.date
-            outcome.cardLast4 = rule.accountLast4
-            switch rule.direction {
-            case .credit:
-                outcome.warning = "This looks like money coming in, not a spend. Check before adding."
-            case .unknown:
-                outcome.warning = "Couldn't tell if this was a payment. Check before adding."
-            case .debit:
-                break
-            }
-            // A debit with a merchant is complete; AI would only add cost.
-            if rule.direction == .debit, rule.merchant != nil {
-                return outcome
-            }
-        }
-
-        let aiParse: SmartParseResult?
-        if let ai {
-            aiParse = await ai(text)
-        } else if SmartExpenseParser.isAvailable {
-            aiParse = await SmartExpenseParser.parseVoice(
-                text, categories: categories, accounts: [], contextBlock: contextBlock
-            )
-        } else {
-            aiParse = nil
-        }
-
-        if let aiParse {
-            outcome.usedAI = true
-            outcome.aiCategory = aiParse.category
-            // The rules' amount stands: AI never overrides a figure read
-            // from the bank's own text.
-            if rule == nil, AmountLimits.isAcceptable(aiParse.amount) {
-                outcome.amount = aiParse.amount
-            }
-            if outcome.merchant.isEmpty {
-                outcome.merchant = aiParse.merchant ?? ""
-            }
-        } else if rule == nil {
-            outcome.warning = aiHint ?? "Couldn't find an amount. Enter it below."
-        } else if outcome.merchant.isEmpty, let aiHint {
-            outcome.warning = outcome.warning ?? aiHint
-        }
-        return outcome
     }
 
     // MARK: - Save
@@ -791,7 +696,37 @@ final class ShareSession: ObservableObject {
 
     /// User dismissed without saving.
     func cancel() {
-        onCancel()
+        hasSaved ? onComplete() : onCancel()
+    }
+
+    /// Saves the reviewed expenses that are ready. The sheet stays for any still in doubt.
+    @MainActor
+    func saveReviewed() {
+        guard let review, let container = SharedStorage.makeSharedContainer() else { return }
+        let total = review.readyTotal
+        do {
+            try review.saveReady()
+        } catch {
+            phase = .failed("Couldn't save. Nothing was added.")
+            return
+        }
+        hasSaved = true
+        amount = total
+        tellTula(using: ModelContext(container))
+        guard review.rows.isEmpty else { return }
+        phase = .saved
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            onComplete()
+        }
+    }
+
+    /// Fresh widgets, and the app's own screens if it is running.
+    @MainActor
+    private func tellTula(using context: ModelContext) {
+        // Upcoming bills aren't changed by a one-off expense, so the last snapshot's stand.
+        WidgetRefresh.refresh(using: context, upcomingRecurrings: WidgetStorage.read().upcomingRecurrings)
+        postDarwinNotification(SharedNotifications.didSaveExpense)
     }
 
     @MainActor
@@ -884,13 +819,7 @@ final class ShareSession: ObservableObject {
 
         do {
             try context.save()
-            // Write a fresh widget snapshot and reload timelines immediately.
-            // The upcomingRecurrings field is unchanged by adding a one-off
-            // expense, so we reuse the existing value from the snapshot.
-            let existingUpcoming = WidgetStorage.read().upcomingRecurrings
-            WidgetRefresh.refresh(using: context, upcomingRecurrings: existingUpcoming)
-            // Also ping the main app (if running) to refresh its @Query views.
-            postDarwinNotification(SharedNotifications.didSaveExpense)
+            tellTula(using: context)
             phase = .saved
             // Brief delay so the user sees the "Saved" state before the
             // extension dismisses — feels less abrupt than instant close.

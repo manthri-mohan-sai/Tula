@@ -21,3 +21,14 @@ extension LineItem {
         self.init(name: item.title, price: item.linePrice, quantity: item.count)
     }
 }
+
+extension Expense {
+    /// Not inserted. Every surface that saves a draft builds it here.
+    convenience init(_ draft: ExpenseDraft, source: ExpenseSource) {
+        self.init(amount: draft.amount, date: draft.date, merchant: draft.merchant, note: draft.note, source: source,
+                  category: draft.category, account: draft.account)
+        let said = draft.rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        rawInput = said.isEmpty ? nil : said
+        if !draft.items.isEmpty { items = draft.items.map { LineItem($0) } }
+    }
+}

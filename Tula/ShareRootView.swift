@@ -89,6 +89,11 @@ struct ShareRootView: View {
             loadingView
         case .preview:
             previewView
+        case .expenses:
+            if let review = session.review {
+                SharedExpensesView(review: review, brand: brand, onBrand: onBrand, currencyCode: currencyCode,
+                                   onSave: { session.saveReviewed() }, onCancel: { session.cancel() })
+            }
         case .saving:
             savingView
         case .saved:
@@ -1063,6 +1068,9 @@ struct ShareRootView: View {
         case .preview: message = session.amount > 0
             ? "Ready to review. Amount \(amountString)."
             : "Ready to review. Couldn't read an amount."
+        case .expenses:
+            let count = session.review?.rows.count ?? 0
+            message = count == 0 ? session.review?.notice ?? "Nothing to add" : count == 1 ? "Ready to review. 1 expense." : "Ready to review. \(count) expenses."
         case .saving: message = "Saving"
         case .saved: message = "Logged in Tula, \(amountString)"
         case .failed(let reason): message = "Couldn't add. \(reason)"

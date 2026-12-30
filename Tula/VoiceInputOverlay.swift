@@ -1150,35 +1150,15 @@ struct VoiceInputOverlay: View {
 
     /// Materialize Expense models from every valid draft (multi-expense Save).
     private func createExpenses() -> [Expense] {
-        drafts.filter { $0.isValid }.map { d in
-            let expense = Expense(
-                amount: d.amount, date: d.date,
-                merchant: d.merchant, note: d.note,
-                source: .smartParsed, category: d.category, account: d.account
-            )
-            expense.rawInput = d.rawInput
-            expense.items = d.items.map { LineItem($0) }
-            return expense
-        }
+        drafts.filter(\.isValid).map { Expense($0, source: .smartParsed) }
     }
 
     /// Creates the actual `Expense` model object from the (possibly edited)
     /// draft — only called when the user taps Save or Edit, so SwiftData
     /// doesn't auto-insert on Discard or Start Over.
     private func createExpense() -> Expense? {
-        guard let data = draft, data.isValid else { return nil }
-        let expense = Expense(
-            amount: data.amount,
-            date: data.date,
-            merchant: data.merchant,
-            note: data.note,
-            source: .smartParsed,
-            category: data.category,
-            account: data.account
-        )
-        expense.rawInput = data.rawInput
-        expense.items = data.items.map { LineItem($0) }
-        return expense
+        guard let draft, draft.isValid else { return nil }
+        return Expense(draft, source: .smartParsed)
     }
 
     // MARK: - Word Classification

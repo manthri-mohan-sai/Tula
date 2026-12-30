@@ -4143,21 +4143,7 @@ private struct QuickLogBar: View {
         }
         let ds = validDrafts
         guard !ds.isEmpty else { return }
-        let rawInput = input
-        let expenses = ds.map { d -> Expense in
-            let e = Expense(
-                amount: d.amount,
-                date: d.date,
-                merchant: d.merchant,
-                note: d.note,
-                source: .smartParsed,
-                category: d.category,
-                account: d.account
-            )
-            e.rawInput = rawInput
-            e.items = d.items.map { LineItem($0) }
-            return e
-        }
+        let expenses = ds.map { Expense($0, source: .smartParsed) }
         ds.forEach { ItemRules.learn(from: $0, in: modelContext) }
         let meaning = ExpenseInterpreter(accounts: accounts, categories: categories, merchantRules: merchantRules,
                                          defaultAccount: defaultAccount, itemRules: itemRules).meaning
