@@ -217,7 +217,7 @@ struct SettingsView: View {
             }
             settingsLinkRow(
                 title: "Currency",
-                icon: "indianrupeesign.circle.fill",
+                icon: "banknote.circle.fill",
                 color: .green,
                 trailing: "\(Currency.symbol(for: primaryCurrencyCode)) \(primaryCurrencyCode)"
             ) { showingCurrencyPicker = true }
