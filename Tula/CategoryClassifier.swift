@@ -50,7 +50,7 @@ enum CategoryClassifier {
                 "pineapple", "kiwi", "strawberry", "fruit", "vegetable", "veggie",
                 "sabzi", "subzi", "rice", "atta", "flour", "maida", "sooji", "rava",
                 "dal", "lentil", "pulse", "sugar", "salt", "oil", "ghee", "milk",
-                "doodh", "curd", "dahi", "yogurt", "butter", "cheese", "egg",
+                "doodh", "curd", "dahi", "yogurt", "butter", "cheese", "egg", "anda", "ande",
                 "bread", "masala", "turmeric", "haldi", "jeera", "cumin", "mustard",
                 "ketchup", "jam", "honey", "biscuit", "namkeen", "chip", "oat",
                 "cereal", "cornflake", "peanut", "almond", "cashew", "raisin",
