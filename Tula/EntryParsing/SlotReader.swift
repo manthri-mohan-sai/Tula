@@ -228,6 +228,11 @@ struct SlotReader {
             p.items.append(first)
             p.items += names.map { ItemDraft(name: $0) }
         }
+        // "BP and sugar medicines" is one purchase: both words say what the medicines are for.
+        if p.items.count > 1, let last = p.items.last, last.name.split(separator: " ").last.map({ EntryVocabulary.isMedical(String($0)) }) == true,
+           p.items.dropLast().allSatisfy({ $0.quantity == nil && $0.name.split(separator: " ").allSatisfy { EntryVocabulary.ailments.contains(String($0)) } }) {
+            p.items = [ItemDraft(name: p.items.map(\.name).joined(separator: " and "), quantity: last.quantity, unit: last.unit)]
+        }
         if let q = spare, p.items.count == 1, p.items[0].quantity == nil { p.items[0].quantity = q.0; p.items[0].unit = q.1 }
         applyRate(rateUnit, count: p.items.count == 1 ? p.items[0].quantity.map { ($0, p.items[0].unit) } ?? measured : measured, to: &p)
         if p.items.count == 1, p.items[0].quantity != nil { p.items[0].linePrice = p.amount }

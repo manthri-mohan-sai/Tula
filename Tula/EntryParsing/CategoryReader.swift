@@ -39,6 +39,10 @@ struct CategoryReader {
         // A dish named in full ("fish and chips") says more than the groceries in its name.
         if let dish = Self.phrases.first(where: { text.contains($0.phrase) }),
            let c = categories.first(where: { $0.name == dish.category }) { return c }
+        // One vote per item. No votes, or a draw, and the words are weighed together as before.
+        let votes = Dictionary(grouping: items.compactMap(EntryVocabulary.category(ofCompound:)), by: \.self).mapValues(\.count)
+        if let most = votes.max(by: { $0.value < $1.value }), votes.values.filter({ $0 == most.value }).count == 1,
+           most.value * 2 > items.count, let c = categories.first(where: { $0.name == most.key }) { return c }
         if let c = CategoryClassifier.classify(text, into: categories) { return c }
         if let c = byRule(text) { return c }
         if let placed = ItemTaxonomy.classify(text, billCategory: nil, available: categories.map(\.name)),
@@ -71,5 +75,33 @@ enum EntryVocabulary {
         let w = word.lowercased()
         return items.contains(w) || items.contains(ItemTaxonomy.singular(w)) || items.contains(w + "s")
     }
+
+    /// Said with a medicine, these are what it is for: "sugar tablets" are not Groceries.
+    static let ailments: Set<String> = ["bp", "sugar", "diabetes", "diabetic", "thyroid", "pressure", "blood", "heart", "fever", "cold", "cough", "gas", "acidity",
+                                        "asthma", "allergy", "cholesterol", "headache", "pain", "skin", "eye", "ear"]
+    static let medical: Set<String> = ["medicine", "tablet", "capsule", "syrup", "drop", "ointment", "injection", "test", "checkup", "strip", "scan"]
+    static func isMedical(_ word: String) -> Bool { medical.contains(ItemTaxonomy.singular(word.lowercased())) }
+
+    /// "egg tray", "ac service": these say how it came or what was done, not what it is.
+    private static let vagueHeads: Set<String> = ["tray", "bottle", "container", "glass", "jar", "plate", "basket", "bucket", "mug",
+                                                  "service", "repair", "servicing", "show", "event", "entry", "ticket", "room", "class", "game", "mobile", "charging",
+                                                  "test", "scan", "top", "combo", "drop", "strip"]
+    /// Every one-word thing that belongs to a single category.
+    private static let heads: [String: String] = {
+        var found: [String: Set<String>] = [:]
+        for entry in ItemTaxonomy.table { for word in entry.subcategories.flatMap(\.keywords) where !word.contains(" ") { found[ItemTaxonomy.singular(word), default: []].insert(entry.category) } }
+        return found.compactMapValues { $0.count == 1 ? $0.first : nil }.filter { !vagueHeads.contains($0.key) }
+    }()
+
+    /// The last word of a compound says what it is, the ones before it which kind: a rice cooker is a cooker.
+    static func category(ofCompound name: String) -> String? {
+        let words = ItemTaxonomy.words(name).map(ItemTaxonomy.singular)
+        guard words.count > 1, let head = words.last else { return nil }
+        if isMedical(head), words.dropLast().contains(where: ailments.contains) { return "Health" }
+        // A rice bag is rice. A school bag is a bag.
+        if head == "bag", words.dropLast().contains(where: isGrocery) { return nil }
+        return heads[head]
+    }
+
     static func isGrocery(_ w: String) -> Bool { groceries.contains(w) || groceries.contains(ItemTaxonomy.singular(w)) }
 }

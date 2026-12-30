@@ -152,6 +152,18 @@ struct ExpenseInterpreterTests {
     @Test("names that start with a number stay whole", arguments: ["7up 40", "3roses 120", "2bhk rent 20000"])
     func numberedNames(text: String) { #expect(read(text).drafts.count == 1 && read(text).question == nil) }
 
+    @Test("the last word says what was bought, not the first one", arguments: [
+        ("spent 1020 for BP and sugar medicines using HDFC", "Health", 1), ("sugar and BP tablets 300", "Health", 1), ("sugar medicines 500", "Health", 1),
+        ("sugar test 250", "Health", 1), ("rice cooker 2500", "Shopping", 1), ("tea kettle 1500", "Shopping", 1),
+        ("sugar 50", "Groceries", 1), ("sugar and tea powder 200", "Groceries", 2), ("egg tray 180", "Groceries", 1), ("train ticket 620", "Transport", 1), ("rice bag 1500", "Groceries", 1), ("school bag 900", "Shopping", 1), ("chicken biryani 250", "Food", 1),
+    ] as [(String, String, Int)])
+    func compounds(text: String, category: String, items: Int) {
+        let drafts = read(text).drafts
+        #expect(drafts.count == 1)
+        #expect(drafts.first?.category?.name == category)
+        #expect(drafts.first?.items.count == items)
+    }
+
     @Test("weights stay in the item's name, counts become its quantity")
     func lineItems() {
         let onion = LineItem(ItemDraft(name: "onion", quantity: 2, unit: "kg", linePrice: 80))
