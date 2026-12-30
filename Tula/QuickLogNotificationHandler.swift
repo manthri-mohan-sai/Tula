@@ -32,40 +32,24 @@ enum QuickLogNotificationHandler {
         let context = ModelContext(container)
 
         let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
-        let categories = (try? context.fetch(FetchDescriptor<Category>())) ?? []
-        let merchantRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
 
         guard let account = resolveDefaultAccount(from: accounts) else {
             await notifyFailure(text: trimmed, reason: .noAccount)
             return
         }
 
-        // Same deterministic pipeline as Siri, voice and quick-log. No AI
-        // round-trip: this path has to work offline, on the Lock Screen, in
-        // the couple of seconds before iOS suspends the process again.
-        let reading = ExpenseInterpreter(
-            accounts: accounts,
-            categories: categories,
-            merchantRules: merchantRules,
-            defaultAccount: account,
-            itemRules: (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
-        ).read(trimmed)
-
-        let valid = reading.drafts.filter(\.isValid)
-        guard !valid.isEmpty else {
-            await notifyFailure(text: trimmed, reason: .unparsed)
-            return
-        }
-
-        if let question = reading.question {
-            await notifyFailure(text: trimmed, reason: .unsure(question))
-            return
-        }
-
-        let created = ExpenseWriter.commit(valid, source: .nlp, in: context)
-        guard !created.isEmpty else {
-            await notifyFailure(text: trimmed, reason: .unparsed)
-            return
+        switch UnseenEntry.read(trimmed, account: account, in: context) {
+        case .other(let message, let isLogged):
+            guard isLogged else {
+                await notifyNotLogged(trimmed, why: "\(message) Tap to log it in Tula.")
+                return
+            }
+        case .expenses(let entry):
+            if let question = entry.question {
+                await notifyNotLogged(trimmed, why: "\(question) Tap to log it in Tula.")
+                return
+            }
+            entry.save(.nlp, in: context)
         }
 
         // The day is closed — tonight's reminder would now be wrong.
@@ -106,17 +90,11 @@ enum QuickLogNotificationHandler {
     // MARK: - Failure feedback
 
     private enum FailureReason {
-        case unparsed
-        case unsure(String)
         case noAccount
         case unavailable
 
         var body: String {
             switch self {
-            case .unparsed:
-                return "Couldn't find an amount in that. Tap to log it in Tula."
-            case .unsure(let question):
-                return "\(question) Tap to log it in Tula."
             case .noAccount:
                 return "No account set up yet. Tap to add one."
             case .unavailable:
@@ -128,9 +106,13 @@ enum QuickLogNotificationHandler {
     /// Echoes the user's text back so nothing they typed is lost — they can
     /// copy it, or tap through and retype knowing exactly what was missing.
     private static func notifyFailure(text: String, reason: FailureReason) async {
+        await notifyNotLogged(text, why: reason.body)
+    }
+
+    static func notifyNotLogged(_ text: String, why: String) async {
         let content = UNMutableNotificationContent()
         content.title = "Not logged: \"\(text)\""
-        content.body = reason.body
+        content.body = why
         // The echo can carry an amount or merchant.
         if NotificationPrivacy.mustBeGeneric(containsPrivate: false) {
             content.title = "Not logged"

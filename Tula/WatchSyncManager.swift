@@ -187,14 +187,21 @@ final class WatchSyncManager: NSObject {
 
     /// Handles everything a watch payload can carry and returns the reply.
     /// Shared by the interactive (`sendMessage`) and queued
-    /// (`transferUserInfo`) channels; the queued path just drops the reply.
-    private func process(_ payload: [String: Any]) -> [String: Any] {
+    /// (`transferUserInfo`) channels. A queued request has nobody waiting for the reply, and the watch has already
+    /// shown it as saved, so when it couldn't be logged the phone says so.
+    private func process(_ payload: [String: Any], canReply: Bool = true) -> [String: Any] {
         var reply: [String: Any] = [:]
         var response: WatchLogResponse?
 
         if let data = payload[WatchSyncKeys.logRequest] as? Data,
            let request = WatchSyncCodec.decode(WatchLogRequest.self, from: data) {
             response = handle(request)
+            if !canReply, response?.success == false {
+                let said = request.text ?? request.amount.map { Currency.format($0, code: "INR") } ?? "Expense"
+                Task { await QuickLogNotificationHandler.notifyNotLogged(said, why: "You said this on your Watch, but Tula wasn't sure about it. Tap to add it.") }
+                // Takes the row off the watch, which would otherwise count it for good.
+                Self.markProcessed(request.id)
+            }
         } else if let data = payload[WatchSyncKeys.deleteRequest] as? Data,
                   let request = WatchSyncCodec.decode(WatchDeleteRequest.self, from: data) {
             response = handle(request)
@@ -247,30 +254,16 @@ final class WatchSyncManager: NSObject {
         let text = request.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         if !text.isEmpty {
-            // Dictated entry — same deterministic pipeline as Siri, voice
-            // and the Lock Screen quick-log.
-            let merchantRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
-            let reading = ExpenseInterpreter(
-                accounts: accounts,
-                categories: categories,
-                merchantRules: merchantRules,
-                defaultAccount: account,
-                itemRules: (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
-            ).read(text)
-            var drafts = reading.drafts.filter(\.isValid)
-            if let category {
-                for index in drafts.indices where drafts[index].category == nil {
-                    drafts[index].category = category
-                }
+            switch UnseenEntry.read(text, account: account, category: category, saidAt: request.date, in: context) {
+            case .other(let message, let isLogged):
+                guard isLogged else { return failure(request.id, message) }
+                Self.markProcessed(request.id)
+                return WatchLogResponse(requestID: request.id, success: true, message: message, snapshot: Self.buildSnapshot(using: context))
+            case .expenses(let entry):
+                // No review card on the watch, so an entry in doubt isn't saved.
+                if let question = entry.question { return failure(request.id, "Not logged. \(question) Add it on iPhone.") }
+                created = entry.save(.watch, in: context)
             }
-            guard !drafts.isEmpty else {
-                return failure(request.id, "Couldn't find an amount in “\(text)”.")
-            }
-            // No review card on the watch, so an entry in doubt isn't saved.
-            if let question = reading.question {
-                return failure(request.id, "Not logged. \(question) Add it on iPhone.")
-            }
-            created = ExpenseWriter.commit(drafts, source: .watch, in: context)
         } else if let amount = request.amount, amount > 0 {
             let expense = Expense(
                 amount: amount,
@@ -403,7 +396,7 @@ extension WatchSyncManager: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         let payload = Self.dataOnly(message)
         Task { @MainActor in
-            _ = self.process(payload)
+            _ = self.process(payload, canReply: false)
         }
     }
 
@@ -414,7 +407,7 @@ extension WatchSyncManager: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         let payload = Self.dataOnly(userInfo)
         Task { @MainActor in
-            _ = self.process(payload)
+            _ = self.process(payload, canReply: false)
             self.pushSnapshotFromStore()
         }
     }

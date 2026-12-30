@@ -87,6 +87,14 @@ enum TransactionLogger {
             }
         }
 
+        /// Whether it is on record, or waiting for a tap in a notification.
+        var isLogged: Bool {
+            switch self {
+            case .logged, .skippedDuplicate, .pendingRepayment, .pendingReimbursement: return true
+            case .skippedCredit, .unparsed, .noAccounts: return false
+            }
+        }
+
         var spoken: String {
             switch self {
             case .logged(let amount, let merchant, let code, let needsReview):

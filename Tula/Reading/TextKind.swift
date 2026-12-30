@@ -14,7 +14,7 @@ enum TextKind: String, CaseIterable {
 
     init(_ text: String) {
         let evidence = TextEvidence(text)
-        if !evidence.hasFigure || evidence.didNotHappen { self = .notSpending }
+        if evidence.didNotHappen { self = .notSpending }
         else if evidence.hasPaymentTrace { self = .payment }
         else if evidence.hasDocumentLabel { self = .document }
         else if evidence.isOffer { self = .notSpending }
@@ -32,8 +32,6 @@ struct TextEvidence {
     }
 
     func matches(_ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
-
-    var hasFigure: Bool { matches(#"\d"#) }
 
     /// The money didn't leave, came back, or hasn't been agreed yet.
     var didNotHappen: Bool {
@@ -58,8 +56,9 @@ struct TextEvidence {
     /// The total line, or a numbered order, bill or booking.
     var hasDocumentLabel: Bool {
         matches(#"\b(?:sub ?total|total|amount|amt|fare|payable|premium)\b(?: [a-z]+){0,2}[ :=\-]*(?:rs|inr|₹)?[ .:]*\d"#)
-            || matches(#"\b(?:order|invoice|bill|booking|receipt|pnr|policy)\b(?: (?:id|no|number))?\.? ?[#:]? ?(?=[a-z0-9\-/]*\d)[a-z0-9\-/]{4,}"#)
-            || matches(#"\b(?:your|the) (?:\w+ ){0,3}(?:order|booking|ride|trip|bill)\b"#)
+            // "electricity bill 1840" is a price: a short bare number is only an order's when it is called one.
+            || matches(#"\b(?:order|invoice|bill|booking|receipt|pnr|policy)\b(?: (?:id|no|number)\b\.? ?[#:]?|\.? ?[#:]| (?!\d{1,5}\b(?![\-/]))) ?(?=[a-z0-9\-/]*\d)[a-z0-9\-/]{4,}"#)
+            || matches(#"\byour (?:\w+ ){0,3}(?:order|booking|ride|trip|bill)\b"#)
             || matches(#"\b(?:order|booking|ride|trip|payment) (?:placed|confirmed|completed|delivered|received)\b|\breceived your payment\b"#)
     }
 

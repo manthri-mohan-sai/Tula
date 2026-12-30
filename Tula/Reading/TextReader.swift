@@ -18,9 +18,35 @@ struct TextReader {
     let interpreter: ExpenseInterpreter
 
     func read(_ message: String) -> TextReading {
-        // The figures in a link are nobody's amount.
-        let text = message.replacingOccurrences(of: #"(?:https?://|www\.)\S+"#, with: "", options: .regularExpression)
+        let text = withoutLinks(message)
+        return read(text, as: TextKind(text))
+    }
+
+    /// For Siri, the Watch and the Lock Screen, where someone logs in their own words and nobody sees a card. Not
+    /// sorted, because the surface already says whose words they are. A shortcut can still pass on a shop's message,
+    /// so text that also looks like one is only certain when both readings come to the same amount.
+    func readOwnWords(_ message: String) -> TextReading {
+        let text = withoutLinks(message)
+        var reading = words(text)
+        guard !reading.drafts.isEmpty, reading.drafts.allSatisfy({ $0.question == nil }) else { return reading }
         let kind = TextKind(text)
+        guard kind != .words else { return reading }
+        func total(_ drafts: [ExpenseDraft]) -> Double { drafts.reduce(0) { $0 + $1.amount } }
+        let other = read(text, as: kind).drafts
+        if abs(total(other) - total(reading.drafts)) > 0.005 {
+            reading.drafts[0].question = "This looks like a message from a shop or bank. Is that what you paid?"
+        } else if kind == .payment {
+            reading.drafts[0].question = other.first?.question
+        }
+        return reading
+    }
+
+    /// The figures in a link are nobody's amount.
+    private func withoutLinks(_ message: String) -> String {
+        message.replacingOccurrences(of: #"(?:https?://|www\.)\S+"#, with: "", options: .regularExpression)
+    }
+
+    private func read(_ text: String, as kind: TextKind) -> TextReading {
         switch kind {
         case .notSpending: return TextReading(kind: kind, notice: "This doesn't look like a payment.")
         case .payment: return payment(text)
@@ -62,6 +88,8 @@ struct TextReader {
             drafts.map { var d = $0; d.amountEvidence = AmountEvidence(role: .spoken, excerpt: excerpt(of: d.amount, in: text)); return d }
         }
         var drafts = marked(reading.drafts)
+        // Amounts can be said in words, so only the reader can tell that there is none.
+        if drafts.isEmpty, !text.contains(where: \.isNumber) { return TextReading(kind: .notSpending, notice: "Couldn't find an amount in this.") }
         if !drafts.isEmpty { drafts[0].question = drafts[0].question ?? reading.question }
         return TextReading(kind: .words, drafts: drafts, alternative: marked(reading.alternative),
                            notice: drafts.isEmpty ? "Couldn't find an amount. Enter it below." : nil)

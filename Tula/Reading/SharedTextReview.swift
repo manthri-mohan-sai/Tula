@@ -15,6 +15,8 @@ final class SharedTextReview {
         /// When the same message was added before.
         var addedBefore: Date?
         var isConfirmed = false
+        /// The figure AI pointed at. Only offered: the amount stays empty until the person picks one.
+        var suggested: Double?
 
         var question: String? {
             if isConfirmed { return nil }
@@ -80,6 +82,20 @@ final class SharedTextReview {
 
     func edit(_ id: Row.ID, _ body: (inout ExpenseDraft) -> Void) { change(id) { body(&$0.draft) } }
 
+    /// For an order or bill without a clear amount, asks AI which of its figures was paid. The person still chooses.
+    func suggestAmount(ask: @MainActor (AmountQuestion) async -> Double?) async {
+        guard kind == .document, let row = rows.first, rows.count == 1, row.draft.amount == 0, let question = AmountQuestion(text),
+              let amount = await ask(question), question.amounts.contains(amount) else { return }
+        change(row.id) { row in
+            // Typed or picked while AI was reading.
+            guard row.draft.amount == 0, row.draft.question != nil else { return }
+            row.suggested = amount
+            // Added at the end, so nothing moves under a finger about to tap.
+            if !row.draft.amountChoices.contains(amount) { row.draft.amountChoices.append(amount) }
+            row.draft.question = "Which amount did you pay? AI suggests \(Currency.format(amount, code: row.draft.account?.currencyCode ?? "INR"))."
+        }
+    }
+
     /// "One bill or separate expenses?" is answered by choosing one.
     func switchReading() {
         let shown = rows.map(\.draft)
@@ -122,13 +138,19 @@ final class SharedTextReview {
     var readyTotal: Double { ready.reduce(0) { $0 + $1.draft.amount } }
     var waitingCount: Int { rows.count - ready.count }
 
+    /// "document.total", "document.total.changed", "document.ai"
+    private func amountSource(of row: Row) -> String {
+        if row.suggested == row.draft.amount { return "\(kind.rawValue).ai" }
+        let source = "\(kind.rawValue).\(row.draft.amountEvidence?.role.rawValue ?? "typed")"
+        return row.draft.amount == row.readAmount ? source : source + ".changed"
+    }
+
     /// Saves the ready ones together, and leaves the rest on screen.
     func saveReady() throws {
         let saving = ready
         for row in saving {
             let expense = Expense(row.draft, source: .nlp)
-            expense.amountSource = [kind.rawValue, row.draft.amountEvidence?.role.rawValue ?? "typed", row.draft.amount == row.readAmount ? nil : "changed"]
-                .compactMap { $0 }.joined(separator: ".")
+            expense.amountSource = amountSource(of: row)
             context.insert(expense)
             ItemRules.learn(from: row.draft, in: context)
             EnrichmentQueue.add(expense, from: row.draft, meaning: interpreter.meaning, in: context)

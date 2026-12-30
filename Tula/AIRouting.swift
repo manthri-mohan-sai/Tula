@@ -26,11 +26,13 @@ nonisolated enum TulaAITask: String, Sendable, CaseIterable {
     case parseText, parseVoice, receipt, review
     /// What was bought in an expense that is already saved (CONTRACT.md v3.2).
     case enrich
+    /// Which figure of a shared order was paid, when no label says so (CONTRACT.md v3.3).
+    case pickAmount
 
     /// Feature that entitles the task on Tula AI.
     var requiredFeature: PlanFeature {
         switch self {
-        case .parseText, .parseVoice, .enrich: return .tulaAi
+        case .parseText, .parseVoice, .enrich, .pickAmount: return .tulaAi
         case .receipt: return .scanCloud
         case .review: return .aiReview
         }
@@ -40,7 +42,7 @@ nonisolated enum TulaAITask: String, Sendable, CaseIterable {
     var quotaBucket: TulaAIQuota.Bucket {
         switch self {
         case .receipt: return .scans
-        case .enrich: return .repairs
+        case .enrich, .pickAmount: return .repairs
         case .parseText, .parseVoice, .review: return .credits
         }
     }
@@ -260,12 +262,14 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
     /// What a saved expense is about, by position in the answer.
     struct Subject: Equatable, Sendable { let kind: String; let name: String }
 
-    /// parseText | parseVoice | parseVoiceMulti | receipt | enrich
+    /// parseText | parseVoice | parseVoiceMulti | receipt | enrich | pickAmount
     var task: String
     var text: String?
     /// Enrich only: the recogniser's other transcripts, best first.
     var alternatives: [String] = []
     var subjects: [Subject] = []
+    /// pickAmount only: the figures to choose from, as written.
+    var figures: [String] = []
     var categories: [String]
     var accounts: [Account] = []
     var context: TulaAICloudContext = .empty
@@ -314,6 +318,7 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
         if let text { input["text"] = String(text.prefix(4_000)) }
         if !alternatives.isEmpty { input["alternatives"] = alternatives.prefix(3).map { String($0.prefix(300)) } }
         if !subjects.isEmpty { input["subjects"] = subjects.map { ["kind": $0.kind, "name": $0.name] } }
+        if !figures.isEmpty { input["figures"] = figures }
         if let document {
             input["document"] = String(document.prefix(Self.maxDocumentChars))
             return input
@@ -697,7 +702,7 @@ nonisolated struct AIUsageCounters: Equatable, Sendable {
         switch task {
         case .parseText, .parseVoice: key = expensesKey
         case .receipt: key = receiptsKey
-        case .review, .enrich: return
+        case .review, .enrich, .pickAmount: return
         }
         defaults.set(defaults.integer(forKey: key) + count, forKey: key)
     }

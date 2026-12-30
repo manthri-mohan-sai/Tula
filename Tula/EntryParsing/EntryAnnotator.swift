@@ -267,7 +267,8 @@ struct EntryAnnotator {
         scan: while end < t.count {
             let w = t[end].norm
             if let n = t[end].number, !n.hasCurrency, t[end].text.count == 4,
-               accounts.contains(where: { $0.last4Digits == t[end].text }), end > p || marked { digits = t[end].text; end += 1; break }
+               accounts.contains(where: { $0.last4Digits == t[end].text }) || t[p..<end].contains(where: { $0.norm == "ending" }),
+               end > p || marked { digits = t[end].text; end += 1; break }
             if ["ending", "in", "with"].contains(w), end > p, end + 1 < t.count, t[end + 1].number != nil || t[end + 1].norm == "in" || t[end + 1].norm == "with" { end += 1; continue }
             if ["ending", "number"].contains(w), end > p { end += 1; continue }
             if let k = Self.generic[w] { kinds.append(k); end += 1; continue }
@@ -277,6 +278,8 @@ struct EntryAnnotator {
         if let digits, let hit = accounts.first(where: { $0.last4Digits == digits }) {
             return ([.account(AccountMention(account: hit, confidence: .high))], end - i)
         }
+        // "card ending 4321" is a card, known or not, and never ₹4,321.
+        if let digits { return ([.account(AccountMention(account: nil, confidence: .low, question: "Which account ends in \(digits)?"))], end - i) }
         if named.isEmpty, kinds.isEmpty || !marked {
             if Self.rails.contains(t[p].norm) { return rail(t[p].text, p + 1 - i) }
             return soundAlike(t, i, p, strong: strong)

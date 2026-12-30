@@ -95,6 +95,40 @@ struct SharedTextReviewTests {
     @Test("a link has no amount in it")
     func link() { #expect(review("https://shop.example/item/7781?price=499").rows.isEmpty) }
 
+    @Test("AI can only offer one of the message's figures, and nothing is saved until it is picked")
+    func suggestion() async throws {
+        let text = "Flipkart: your order for a rice cooker (OD33129876) worth Rs.1899 is confirmed. You saved Rs.901"
+        let review = review(text)
+        await review.suggestAmount { _ in 5000 }
+        #expect(review.rows[0].suggested == nil)
+        await review.suggestAmount { _ in 1899 }
+        #expect(review.rows[0].suggested == 1899 && review.rows[0].draft.amount == 0 && review.ready.isEmpty)
+        review.setAmount(1899, for: review.rows[0].id)
+        try review.saveReady()
+        #expect(try saved.first?.amountSource == "document.ai")
+    }
+
+    @Test("an answer that comes after the person has typed is dropped, and a clear amount is never asked about")
+    func lateSuggestion() async {
+        let typed = review("Flipkart: your order for a rice cooker (OD33129876) worth Rs.1899 is confirmed. You saved Rs.901")
+        await typed.suggestAmount { _ in
+            typed.setAmount(1700, for: typed.rows[0].id)
+            return 1899
+        }
+        #expect(typed.rows[0].draft.amount == 1700 && typed.rows[0].isReady)
+        var asked = false
+        for text in ["Order #7781 Amount paid: ₹499", "Your a/c XX4471 was debited. Ref 636512998712", "bought milk"] {
+            await review(text).suggestAmount { _ in asked = true; return nil }
+        }
+        #expect(!asked)
+    }
+
+    @Test("amounts said in words can be shared too; text without any has nothing to add")
+    func inWords() {
+        #expect(review("paid two hundred for milk").ready.map(\.draft.amount) == [200])
+        #expect(review("see you at the party").rows.isEmpty)
+    }
+
     @Test("the message is kept with the expense")
     func original() throws {
         try review("450 at Swiggy").saveReady()

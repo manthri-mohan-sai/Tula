@@ -38,6 +38,7 @@ struct SharedExpensesView: View {
             .scrollDismissesKeyboard(.interactively)
             actionBar
         }
+        .task { await review.suggestAmount(ask: EnrichmentReader.pickAmount) }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()

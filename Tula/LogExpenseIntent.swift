@@ -48,113 +48,38 @@ struct LogExpenseIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        // A bank or card alert routed here by mistake produces silent garbage:
-        // the interpreter segments multi-amount text, so one alert becomes an
-        // expense per number it finds — including the available balance and
-        // the dispute helpline — each labelled with a residue token. Detect
-        // machine-shaped input and hand it to the transaction parser rather
-        // than depending on the right Shortcuts action being chosen.
-        if let outcome = TransactionLogger.logIfBankAlert(message: expenseDescription) {
-            return .result(dialog: IntentDialog(stringLiteral: outcome.spoken))
-        }
-
         let context = try sharedModelContext()
+        let account = resolveDefaultAccount(from: (try? context.fetch(FetchDescriptor<Account>())) ?? [])
 
-        let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
-        let categories = (try? context.fetch(FetchDescriptor<Category>())) ?? []
-        let merchantRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
-
-        let defaultAccount = resolveDefaultAccount(from: accounts)
-
-        // "Lent 2000 to Ravi" is lending, not a ₹2,000 expense.
-        if let phrase = DebtPhraseParser.parse(expenseDescription) {
-            let named = phrase.accountHint.flatMap {
-                AccountMatcher.match(accounts: accounts, last4: nil, hint: $0).account
-            }
-            do {
-                let message = try DebtLedger.record(phrase, account: named ?? defaultAccount,
-                                                    rawInput: expenseDescription, in: context)
-                return .result(dialog: IntentDialog(stringLiteral: message))
-            } catch {
-                return .result(dialog: IntentDialog(stringLiteral: error.localizedDescription))
-            }
-        }
-
-        // Same pipeline as voice and quick-log: the deterministic, user-data-
-        // driven interpreter. Handles multi-expense, marker-precedence account
-        // matching, number compounds, and line items — no bespoke Siri parser.
-        let interpreter = ExpenseInterpreter(
-            accounts: accounts,
-            categories: categories,
-            merchantRules: merchantRules,
-            defaultAccount: defaultAccount,
-            itemRules: (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
-        )
-        let reading = interpreter.read(expenseDescription)
-        let drafts = reading.drafts.filter { $0.isValid }
-
-        guard !drafts.isEmpty else {
-            return .result(dialog: IntentDialog("I couldn't understand that. Try something like \"450 at Swiggy\"."))
+        let entry: UnseenEntry
+        switch UnseenEntry.read(expenseDescription, account: account, in: context) {
+        case .other(let message, _): return .result(dialog: IntentDialog(stringLiteral: message))
+        case .expenses(let found): entry = found
         }
 
         // Siri has no review card, so a doubt is asked out loud. Declining throws, and nothing is saved.
-        if let question = reading.question {
-            let heard = drafts.map { Currency.format($0.amount, code: $0.account?.currencyCode ?? "INR") }.joined(separator: " and ")
+        if let question = entry.question {
+            let heard = entry.drafts.map { Currency.format($0.amount, code: $0.account?.currencyCode ?? "INR") }.joined(separator: " and ")
             try await requestConfirmation(
                 conditions: [], actionName: .continue,
                 dialog: IntentDialog(stringLiteral: "\(question) I heard \(heard). Log it?")
             )
         }
 
-        var totalAmount: Double = 0
-        var currencyCode = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
-        var lastAccountID: UUID?
-        var descriptors: [String] = []
-
-        for d in drafts {
-            guard let account = d.account else { continue }
-            let expense = Expense(
-                amount: d.amount,
-                date: d.date,
-                merchant: d.merchant,
-                note: d.note,
-                source: .siri,
-                category: d.category,
-                account: account
-            )
-            expense.rawInput = expenseDescription
-            expense.items = d.items.map { LineItem($0) }
-            context.insert(expense)
-            UserLearningEngine.learn(
-                merchant: expense.merchant,
-                category: expense.category?.name,
-                amount: expense.amount,
-                hour: Calendar.current.component(.hour, from: expense.date)
-            )
-            totalAmount += d.amount
-            currencyCode = account.currencyCode
-            lastAccountID = account.id
-            if let descriptor = d.category?.name ?? d.merchant { descriptors.append(descriptor) }
-        }
-
-        context.safeSave(); WidgetRefresh.refresh(using: context)
+        let saved = entry.save(.siri, in: context)
         postDarwinNotification(SharedNotifications.didSaveExpense)
 
         // Remember the last used account so subsequent Quick Log defaults work.
-        if let id = lastAccountID {
+        if let id = saved.last?.account?.id {
             UserDefaults.standard.set(id.uuidString, forKey: "lastUsedAccountID")
         }
 
-        // Build a friendly confirmation dialog.
-        let totalFormatted = Currency.format(totalAmount, code: currencyCode)
-        if drafts.count == 1 {
-            if let descriptor = descriptors.first, !descriptor.isEmpty {
-                return .result(dialog: IntentDialog("Logged \(totalFormatted) for \(descriptor)."))
-            }
-            return .result(dialog: IntentDialog("Logged \(totalFormatted)."))
-        } else {
-            return .result(dialog: IntentDialog("Logged \(drafts.count) expenses totaling \(totalFormatted)."))
+        let total = Currency.format(saved.reduce(0) { $0 + $1.amount }, code: saved.last?.account?.currencyCode ?? "INR")
+        if saved.count > 1 { return .result(dialog: IntentDialog("Logged \(saved.count) expenses totaling \(total).")) }
+        if let name = saved.first?.category?.name ?? saved.first?.merchant {
+            return .result(dialog: IntentDialog("Logged \(total) for \(name)."))
         }
+        return .result(dialog: IntentDialog("Logged \(total)."))
     }
 }
 
