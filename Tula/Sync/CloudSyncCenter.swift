@@ -480,7 +480,11 @@ final class CloudSyncCenter {
             let fromSync = transaction.author == Self.author
             for change in transaction.changes {
                 guard let (type, id, deleted) = describe(change, in: context), !fromSync else { continue }
-                ledger.touch(id: id, type: type, at: at, deleted: deleted)
+                if transaction.author == EnrichmentQueue.author, !deleted {
+                    ledger.touchByAI(id: id, type: type, at: at)
+                } else {
+                    ledger.touch(id: id, type: type, at: at, deleted: deleted)
+                }
             }
         }
         if unnamedDeletes {
@@ -1033,6 +1037,7 @@ final class CloudSyncCenter {
         }
         try purge(DebtEntry.self)
         try purge(LineItem.self)
+        try purge(EnrichmentTask.self)
         try purge(Debt.self)
         try purge(Expense.self)
         try purge(Transfer.self)
@@ -1079,6 +1084,12 @@ nonisolated struct SyncLedger: Codable, Sendable {
         let old = entries[id]
         let next = old.map { max(at, $0.modifiedAt + 1) } ?? at
         entries[id] = Entry(type: type, modifiedAt: next, deleted: deleted, syncedAt: old?.syncedAt)
+    }
+
+    /// A category AI filled in: one step after the version it answered, so it goes out, but any edit a person made
+    /// since then on another phone is newer and wins.
+    mutating func touchByAI(id: String, type: String, at: Int64) {
+        touch(id: id, type: type, at: entries[id]?.modifiedAt ?? at, deleted: false)
     }
 
     mutating func markSynced(id: String, at: Int64) {

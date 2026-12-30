@@ -1265,7 +1265,7 @@ enum CloudAIParser {
 
     // MARK: - HTTP (OpenAI-compatible — used for OpenAI/Azure/Ollama)
 
-    private static func callChatCompletions(
+    static func callChatCompletions(
         config: CloudAIConfig,
         systemPrompt: String,
         userMessage: String,

@@ -257,6 +257,9 @@ struct TulaApp: App {
             }
         }
         .modelContainer(sharedContainer)
+        .onChange(of: NetworkMonitor.shared.isConnected) { _, connected in
+            if connected { EnrichmentQueue.shared.wake() }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 AppServices.shared.handleBecameActive()
@@ -331,6 +334,7 @@ struct TulaApp: App {
         SettingsRecord.startObserving()
         NotificationPlanner.use(container)
         NotificationPlanner.requestPlan()
+        EnrichmentQueue.shared.attach(container)
         Task { await MonthlyReportCenter.shared.runIfNeeded(container: container) }
         Task { await CloudBackupCenter.shared.runIfDue(container: container) }
         Task {

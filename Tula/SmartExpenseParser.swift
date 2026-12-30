@@ -108,7 +108,7 @@ enum SmartExpenseParser {
         }
     }
 
-    private static func byokConfig(_ provider: ByokProvider) -> CloudAIConfig {
+    static func byokConfig(_ provider: ByokProvider) -> CloudAIConfig {
         switch provider {
         case .gemini: return CloudAIConfig.loadGemini()
         case .openAI: return CloudAIConfig.load()

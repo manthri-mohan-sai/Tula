@@ -85,6 +85,7 @@ enum SharedStorage {
             RecurringRule.self, MerchantRule.self, ItemRule.self,
             Supplier.self, Renewal.self, Budget.self, LineItem.self,
             BalanceAdjustment.self, Debt.self, DebtEntry.self,
+            EnrichmentTask.self,
         ])
     }
 

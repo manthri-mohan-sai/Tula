@@ -550,6 +550,31 @@ extension Expense {
     }
 }
 
+/// A saved expense whose category AI may still work out. Saved together with the expense and kept until it is answered,
+/// refused or a week old, so closing Tula or losing the network loses nothing. Its own record, never synced or backed
+/// up: written on the expense, each retry would look like an edit and could overwrite a real one from another phone.
+@Model
+final class EnrichmentTask {
+    /// The same on every retry (`TulaAIRequest.requestId`).
+    var id: UUID = UUID()
+    var expenseID: UUID = UUID()
+    /// What the expense looked like when asked about (`Expense.enrichmentStamp`).
+    var stamp: String = ""
+    /// The recogniser's other transcripts.
+    var alsoHeard: [String] = []
+    var attempts: Int = 0
+    var nextTry: Date = Date()
+    var createdAt: Date = Date()
+
+    init(expenseID: UUID, stamp: String, alsoHeard: [String], now: Date) {
+        self.expenseID = expenseID
+        self.stamp = stamp
+        self.alsoHeard = alsoHeard
+        nextTry = now
+        createdAt = now
+    }
+}
+
 /// A single purchased item within an expense. Kept lightweight — a name and an
 /// optional per-item price (voice/quick-log items usually have no price; only
 /// receipts do). Belongs to exactly one `Expense`.
