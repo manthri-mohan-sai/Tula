@@ -569,7 +569,7 @@ private struct RuleRow: View {
         if let next = RecurringEngine.pendingDate(for: rule) {
             let nextStr = next.formatted(.dateTime.day().month(.abbreviated))
             if Calendar.current.isDateInToday(next) { return "Due today · \(cadence(rule))" }
-            return "\(next < .now ? "Not logged" : "Due") \(nextStr) · \(cadence(rule))"
+            return "\(next < .now ? "Not logged:" : "Due") \(nextStr) · \(cadence(rule))"
         }
         return cadence(rule)
     }
