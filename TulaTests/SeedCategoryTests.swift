@@ -3,6 +3,9 @@ import SwiftData
 import Testing
 @testable import Tula
 
+/// The Objective-C runtime has a `Category` too.
+private typealias Category = Tula.Category
+
 @MainActor
 @Suite("Seed · default categories")
 struct SeedCategoryTests {
