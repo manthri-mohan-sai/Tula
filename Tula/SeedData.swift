@@ -34,8 +34,9 @@ enum SeedData {
     /// Idempotent installer that adds any default rules missing from the DB.
     /// Run on every app launch — cheap (one fetch + a set diff). Lets us ship
     /// new default categorizations to existing users without database migrations.
-    nonisolated static func installMissingDefaultMerchantRules(into context: ModelContext) {
-        installMissingDefaultCategories(into: context)
+    nonisolated static func installMissingDefaultMerchantRules(into context: ModelContext, defaults: UserDefaults = .standard,
+                                                               ledger: SyncLedger = .load()) {
+        installMissingDefaultCategories(into: context, defaults: defaults, ledger: ledger)
 
         // Need category map by name to attach rules. Names can repeat (a
         // synced duplicate): pick the same one on every phone, or rules would
@@ -62,9 +63,7 @@ enum SeedData {
         // or on another phone via sync) isn't brought back. The first run of this
         // counts every rule present as offered, since earlier versions re-added
         // any missing default on every launch.
-        let defaults = UserDefaults.standard
         var offered = Set(defaults.stringArray(forKey: offeredRulesKey) ?? Array(anyPattern))
-        let ledger = SyncLedger.load()
 
         for rule in defaultMerchantRules {
             guard let cat = categoryMap[rule.categoryName] else { continue }
@@ -131,8 +130,8 @@ enum SeedData {
 
     /// Adds default categories introduced since this install last checked,
     /// skipping any the user already has under the same name.
-    nonisolated static func installMissingDefaultCategories(into context: ModelContext) {
-        let defaults = UserDefaults.standard
+    nonisolated static func installMissingDefaultCategories(into context: ModelContext, defaults: UserDefaults = .standard,
+                                                            ledger: SyncLedger = .load()) {
         let installed = defaults.integer(forKey: categoriesVersionKey)
         guard installed < categoriesVersion else { return }
         let existing = (try? context.fetch(FetchDescriptor<Category>())) ?? []
@@ -143,7 +142,6 @@ enum SeedData {
         let ids = Set(existing.map(\.id))
         var nextOrder = (existing.map(\.sortOrder).max() ?? 0) + 1
         let wanted = addedCategories.filter { $0.key > max(installed, 1) }.flatMap(\.value)
-        let ledger = SyncLedger.load()
         for def in defaultCategories where wanted.contains(def.name) {
             let id = stableCategoryID(def.name)
             // Deleted on another phone (sync's ledger): leave it be.

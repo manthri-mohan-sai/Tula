@@ -13,12 +13,13 @@ import SwiftData
 /// creates a transaction for each missed occurrence up to today.
 enum RecurringEngine {
 
-    /// One generation pass at a time in this process. The launch pass (a background context), the
+    /// One generation pass at a time per store. The launch pass (a background context), the
     /// background refresh, notification actions and several screens each call in with their own
     /// context, and one context can't see another's unsaved inserts: two passes both found no
     /// occurrence for the day and both inserted it, giving two expenses with the same stable id.
-    private struct GenerationState: Sendable { var running = false; var rerun = false }
-    nonisolated private static let generation = OSAllocatedUnfairLock(initialState: GenerationState())
+    /// Per store, because a running pass can only pick up work saved to its own container.
+    /// A key is present while its pass runs; the value is whether to go round again.
+    nonisolated private static let generation = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: Bool]())
 
     /// The same pass off the main thread: it goes through every rule and its notifications, which froze
     /// the screen for a second. Save first, so the pass sees what changed.
@@ -32,10 +33,11 @@ enum RecurringEngine {
     /// (it may be on the main thread): it saves its own context, so its changes (a new rule) are in
     /// the store, and the running pass goes round once more to pick them up.
     nonisolated static func generateMissing(in context: ModelContext) {
-        let first = generation.withLock { state -> Bool in
-            if state.running { state.rerun = true; return false }
-            state.running = true
-            return true
+        let store = ObjectIdentifier(context.container)
+        let first = generation.withLock { rerun -> Bool in
+            let isRunning = rerun[store] != nil
+            rerun[store] = isRunning
+            return !isRunning
         }
         guard first else {
             context.safeSave()
@@ -43,9 +45,9 @@ enum RecurringEngine {
         }
         while true {
             generateMissingPass(in: context)
-            let again = generation.withLock { state -> Bool in
-                if state.rerun { state.rerun = false; return true }
-                state.running = false
+            let again = generation.withLock { rerun -> Bool in
+                if rerun[store] == true { rerun[store] = false; return true }
+                rerun[store] = nil
                 return false
             }
             if !again { break }

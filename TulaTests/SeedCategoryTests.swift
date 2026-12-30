@@ -10,14 +10,8 @@ private typealias Category = Tula.Category
 @Suite("Seed · default categories")
 struct SeedCategoryTests {
 
-    private func context() throws -> ModelContext {
-        let schema = Schema([
-            Account.self, Category.self, Expense.self, Transfer.self,
-            RecurringRule.self, MerchantRule.self, Budget.self,
-            BalanceAdjustment.self, LineItem.self, Debt.self, DebtEntry.self,
-        ])
-        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        return ModelContext(container)
+    private func makeContainer() throws -> ModelContainer {
+        try ModelContainer(for: SharedStorage.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
     }
 
     @Test("stable ids match Android's (same SHA-256 recipe)")
@@ -43,12 +37,13 @@ struct SeedCategoryTests {
 
     @Test("an existing install gets the new categories once, and petrol moves to Fuel")
     func migration() throws {
-        let defaults = UserDefaults.standard
-        let saved = defaults.object(forKey: SeedData.categoriesVersionKey)
-        defer { defaults.set(saved, forKey: SeedData.categoriesVersionKey) }
-        defaults.removeObject(forKey: SeedData.categoriesVersionKey)
+        // Its own settings and sync history: on a real phone the shared ones say what its owner deleted.
+        let suite = "SeedCategoryTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
 
-        let ctx = try context()
+        let container = try makeContainer()
+        let ctx = ModelContext(container)
         let transport = Category(name: "Transport", iconKey: "car.fill", colorHex: "#339AF0", sortOrder: 0)
         let insurance = Category(name: "insurance", iconKey: "shield", colorHex: "#000000", sortOrder: 1)
         ctx.insert(transport)
@@ -57,7 +52,7 @@ struct SeedCategoryTests {
         ctx.insert(MerchantRule(pattern: "my pump", category: transport, isUserDefined: true))
         try ctx.save()
 
-        SeedData.installMissingDefaultMerchantRules(into: ctx)
+        SeedData.installMissingDefaultMerchantRules(into: ctx, defaults: defaults, ledger: SyncLedger())
 
         let names = try ctx.fetch(FetchDescriptor<Category>()).map(\.name)
         #expect(names.contains("Fuel"))
@@ -69,7 +64,7 @@ struct SeedCategoryTests {
         // Deleted by the user: not brought back on the next launch.
         if let fuel = try ctx.fetch(FetchDescriptor<Category>()).first(where: { $0.name == "Fuel" }) { ctx.delete(fuel) }
         try ctx.save()
-        SeedData.installMissingDefaultCategories(into: ctx)
+        SeedData.installMissingDefaultCategories(into: ctx, defaults: defaults, ledger: SyncLedger())
         #expect(!(try ctx.fetch(FetchDescriptor<Category>()).map(\.name).contains("Fuel")))
     }
 }
