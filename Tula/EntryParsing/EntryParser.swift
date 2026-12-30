@@ -50,11 +50,17 @@ struct EntryParser {
     /// Shops the person has saved, and shops whose name holds a number or an "&": these need protecting before figures are read.
     private var shopNames: [String] {
         let odd = merchantRules.map(\.pattern).filter { $0.contains("&") || $0.contains(where: \.isNumber) && !$0.hasPrefix("ps") }
-        let own = (knownMerchants + UserLearningEngine.savedMerchants).filter { name in
+        let own = (knownMerchants + UserLearningEngine.savedMerchants.filter(readsAsName)).filter { name in
             let words = name.lowercased().split(separator: " ").map(String.init)
             return name.contains(where: \.isNumber) || words.count > 1 && !words.allSatisfy { EntryVocabulary.isItem($0) }
         }
         return lexicon.numberedShops + odd + own
+    }
+
+    /// Every shop on a saved expense is remembered, also one that was read wrong: "organic cream buying ice cream"
+    /// is a sentence, and protecting it would repeat the mistake for good.
+    func readsAsName(_ saved: String) -> Bool {
+        !saved.lowercased().split(separator: " ").dropFirst().contains { lexicon.buyingVerbs.contains(String($0)) }
     }
 
     private func brandIndex(_ shops: [String]) -> [String: String] {

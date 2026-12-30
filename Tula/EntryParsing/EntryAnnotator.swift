@@ -44,7 +44,9 @@ struct EntryAnnotator {
             case .number(let n): out.append(.number(n))
             case .symbol, .when: break
             case .word:
-                if lexicon.totalWords.contains(w) { out.append(.total) }
+                if lexicon.buyingVerbs.contains(w), namesPlace(out) { out.append(.marker("for")) }
+                else if w == "buying" || w == "purchasing", !isPlace(out.last) { break }
+                else if lexicon.totalWords.contains(w) { out.append(.total) }
                 else if lexicon.reductions.contains(w) { out.append(.question(EntryQuestion(kind: .reduction, text: "Is the amount before or after the \(w)?"))) }
                 else if lexicon.places.contains(w) || ["to", "for", "on", "with", "near", "or"].contains(w) { out.append(.marker(w)) }
                 else if lexicon.postpositions.contains(w) {
@@ -57,6 +59,17 @@ struct EntryAnnotator {
             i += 1
         }
         return out
+    }
+
+    private func isPlace(_ e: EntryElement?) -> Bool {
+        if case .marker(let m)? = e { return lexicon.places.contains(m) }
+        return false
+    }
+
+    /// "at organic cream": a place word with a name after it, and nothing since.
+    private func namesPlace(_ out: [EntryElement]) -> Bool {
+        let name = out.reversed().prefix { switch $0 { case .word, .brand: true; default: false } }
+        return !name.isEmpty && isPlace(out.dropLast(name.count).last)
     }
 
     // MARK: Numbers in names

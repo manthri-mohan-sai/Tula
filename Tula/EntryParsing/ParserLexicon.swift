@@ -130,6 +130,9 @@ struct ParserLexicon: Codable {
         "ka", "ki", "ke", "liye", "diya", "diye", "di", "kiya", "kiye", "kharch", "kharcha", "lage", "laga", "gaye", "hua", "maine", "liya",
         "around", "about", "approx", "approximately", "amount", "cost", "costs", "total", "please", "no", "ending", "altogether", "only", "just",
         "so", "all", "went", "go", "filled", "called", "picked", "up", "will"]
+    /// What someone did at the shop. After its name, one of these ends the name and starts the thing bought.
+    var buyingVerbs: Set<String> = ["buying", "purchasing", "getting", "having", "ordering", "eating", "drinking", "taking",
+                                    "bought", "purchased", "got", "had", "ordered", "ate", "drank", "took"]
     var payVerbs: Set<String> = ["paid", "pay", "gave", "sent", "transferred", "give", "send"]
     var people: Set<String> = ["mom", "dad", "mother", "father", "amma", "nanna", "wife", "husband", "brother", "sister",
                                "son", "daughter", "friend", "friends", "family", "me", "kids", "colleagues", "team"]

@@ -235,4 +235,31 @@ struct ExpenseInterpreterTests {
         let coffee = LineItem(ItemDraft(name: "coffees", quantity: 3, linePrice: 450))
         #expect(coffee.name == "Coffees" && coffee.quantity == 3)
     }
+
+    @Test("what someone did at a shop ends its name and starts the item", arguments: [
+        ("Spent ₹480 at organic cream buying pulpy orange ice cream", "Organic Cream", ["pulpy orange ice cream"]),
+        ("Spent ₹480 at organic cream for buying pulpy orange ice cream", "Organic Cream", ["pulpy orange ice cream"]),
+        ("spent 480 at organic cream eating ice cream", "Organic Cream", ["ice cream"]),
+        ("spent 480 at organic cream bought ice cream", "Organic Cream", ["ice cream"]),
+        ("at organic cream i had ice cream 480", "Organic Cream", ["ice cream"]),
+        ("spent 480 at dmart buying milk", "Dmart", ["milk"]),
+        ("spent 480 buying milk at ratnadeep", "Ratnadeep", ["milk"]),
+        ("paid 480 at sri sai stores getting phone repaired", "Sri Sai Stores", ["phone repaired"]),
+        ("spent 480 at Buying House", "Buying House", []),
+    ] as [(String, String, [String])])
+    func boughtAtShop(text: String, shop: String, items: [String]) throws {
+        let drafts = ExpenseInterpreter(accounts: [hdfc], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now).interpret(text)
+        let draft = try #require(drafts.first)
+        #expect(drafts.count == 1 && draft.amount == 480)
+        #expect(draft.merchant == shop)
+        #expect(draft.items.map(\.name) == items)
+    }
+
+    @Test("a shop name that was read wrong once isn't kept as a name", arguments: [
+        ("organic cream buying pulpy orange ice cream", false), ("dmart bought milk", false),
+        ("organic cream", true), ("buying house", true), ("sri sai stores", true),
+    ])
+    func learnedNames(name: String, isName: Bool) {
+        #expect(EntryParser(accounts: [], categories: [], merchantRules: [], defaultAccount: nil).readsAsName(name) == isName)
+    }
 }
