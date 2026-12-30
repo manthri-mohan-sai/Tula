@@ -8,6 +8,8 @@ struct TulaMark: View {
     enum Style {
         case color
         case mono(Color)
+        /// One colour with the fold at 70%, for small tiles (the Settings Replay Onboarding row).
+        case glyph(Color)
     }
 
     var style: Style = .color
@@ -24,6 +26,10 @@ struct TulaMark: View {
                 TulaMarkPiece(part: .lower)
                 TulaMarkPiece(part: .upper)
             case .mono(let color):
+                TulaMarkPart.lower.fill(color)
+                TulaMarkPart.upper.fill(color)
+            case .glyph(let color):
+                TulaMarkPart.fold.fill(color.opacity(0.7))
                 TulaMarkPart.lower.fill(color)
                 TulaMarkPart.upper.fill(color)
             }

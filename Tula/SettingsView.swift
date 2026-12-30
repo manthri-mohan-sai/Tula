@@ -392,9 +392,21 @@ struct SettingsView: View {
                 Text(appVersion)
                     .foregroundStyle(.secondary)
             }
-            settingsLinkRow(title: "Replay Onboarding", icon: "arrow.counterclockwise.circle.fill", color: .purple) {
+            Button {
+                Haptics.tap()
                 showingOnboarding = true
+            } label: {
+                HStack {
+                    HStack(spacing: Spacing.md) {
+                        onboardingTile
+                        Text("Replay Onboarding").foregroundStyle(.primary)
+                    }
+                    Spacer()
+                    rowChevron
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             legalRow(title: "Privacy Policy", icon: "doc.text.magnifyingglass", color: .blue, url: TulaLegal.privacyURL)
             legalRow(title: "Terms of Service", icon: "doc.text.fill", color: .gray, url: TulaLegal.termsURL)
         } header: {
@@ -468,6 +480,20 @@ struct SettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// The Tula mark in white on the mark's own amber-to-ember gradient, the same size as the other tiles.
+    private var onboardingTile: some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(LinearGradient(colors: [Color(hex: "FFB02E"), Color(hex: "F2541B")],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: 28, height: 28)
+            .overlay {
+                TulaMark(style: .glyph(.white))
+                    .frame(width: 18)
+                    .shadow(color: .black.opacity(0.18), radius: 0.5, x: 0, y: 0.5)
+            }
+            .accessibilityHidden(true)
     }
 
     private func settingsLabel(_ title: String, icon: String, color: Color) -> some View {
