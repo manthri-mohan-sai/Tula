@@ -8,7 +8,7 @@ struct TulaMark: View {
     enum Style {
         case color
         case mono(Color)
-        /// One colour with the fold at 70%, for small tiles (the Settings Replay Onboarding row).
+        /// One colour with the fold at 70%, for small tiles (the Settings Launch Animation row).
         case glyph(Color)
     }
 

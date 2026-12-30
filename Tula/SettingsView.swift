@@ -374,7 +374,10 @@ struct SettingsView: View {
             }
             // The intro that plays on cold launch; long-time users can turn it off.
             Toggle(isOn: $launchAnimationEnabled) {
-                settingsLabel("Launch Animation", icon: "sparkles", color: Color.tulaBrandFallback)
+                HStack(spacing: Spacing.md) {
+                    launchAnimationTile
+                    Text("Launch Animation").foregroundStyle(.primary)
+                }
             }
         } header: {
             Text("App")
@@ -392,21 +395,9 @@ struct SettingsView: View {
                 Text(appVersion)
                     .foregroundStyle(.secondary)
             }
-            Button {
-                Haptics.tap()
+            settingsLinkRow(title: "Replay Onboarding", icon: "arrow.counterclockwise.circle.fill", color: .purple) {
                 showingOnboarding = true
-            } label: {
-                HStack {
-                    HStack(spacing: Spacing.md) {
-                        onboardingTile
-                        Text("Replay Onboarding").foregroundStyle(.primary)
-                    }
-                    Spacer()
-                    rowChevron
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             legalRow(title: "Privacy Policy", icon: "doc.text.magnifyingglass", color: .blue, url: TulaLegal.privacyURL)
             legalRow(title: "Terms of Service", icon: "doc.text.fill", color: .gray, url: TulaLegal.termsURL)
         } header: {
@@ -482,8 +473,9 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    /// The Tula mark in white on the mark's own amber-to-ember gradient, the same size as the other tiles.
-    private var onboardingTile: some View {
+    /// The Tula mark in white on the mark's own amber-to-ember gradient, the same size as the other tiles:
+    /// the launch animation is the mark, so its row shows it.
+    private var launchAnimationTile: some View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(LinearGradient(colors: [Color(hex: "FFB02E"), Color(hex: "F2541B")],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
