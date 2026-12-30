@@ -10,32 +10,32 @@ struct FeatureIntro {
     let url: URL
 
     static let recurring = FeatureIntro(
-        icon: "repeat", tint: .orange, title: "Recurring payments",
-        text: "Add rent, subscriptions, bills and EMIs once. Tula logs each payment when it's due, or asks you first, and reminds you before bills are due. Free includes 5.",
+        icon: "repeat", tint: .orange, title: "Recurring Payments",
+        text: "Add rent, subscriptions, bills and EMIs once. Tula logs them for you or reminds you before they're due. Free includes 5.",
         url: TulaLegal.recurringHelpURL)
 
     static let renewals = FeatureIntro(
         icon: "shield.fill", tint: .indigo, title: "Renewals",
-        text: "Keep track of insurance, warranties and memberships that end on a date. Tula reminds you before each one ends and keeps the policy a tap away. Free includes 3.",
+        text: "Track insurance, warranties, licences and memberships that end on a date. Tula reminds you before each one ends and keeps the documents a tap away. Free includes 3.",
         url: TulaLegal.renewalsHelpURL)
 
     static let deliveries = FeatureIntro(
-        icon: "shippingbox.fill", tint: .brown, title: "Daily deliveries",
-        text: "Track milk, newspapers and help at home without logging every day. Tula counts each day as usual, so you only change the days that differ. Settle up at month end and it's saved as one expense.",
+        icon: "shippingbox.fill", tint: .brown, title: "Daily Deliveries",
+        text: "Track milk, water cans, newspapers and house help without logging every day. Mark only skipped or extra days, then settle up as one expense.",
         url: TulaLegal.deliveriesHelpURL)
 
     static let lendBorrow = FeatureIntro(
-        icon: "person.2.fill", tint: .teal, title: "Lend & borrow",
+        icon: "person.2.fill", tint: .teal, title: "Lend & Borrow",
         text: "Keep money you lend or borrow separate from your spending. Record each repayment and see who owes whom. Reminders are for you only. Included with Plus.",
         url: TulaLegal.lendBorrowHelpURL)
 
     static let moneyBack = FeatureIntro(
-        icon: "arrow.uturn.backward.circle.fill", tint: .green, title: "Money back",
+        icon: "arrow.uturn.backward.circle.fill", tint: .green, title: "Money Back",
         text: "Track work claims and refunds you're waiting for. They count as spending until the money comes back. Tula reminds you after two weeks.",
         url: TulaLegal.moneyBackHelpURL)
 
     static let vault = FeatureIntro(
-        icon: "lock.shield.fill", tint: .purple, title: "Private vault",
+        icon: "lock.shield.fill", tint: .purple, title: "Private Vault",
         text: "Keep some accounts to yourself. Elsewhere in Tula, their spending shows only as one Private total. The vault opens after you unlock Tula, and its entries are never sent to Tula AI. Included with Pro.",
         url: TulaLegal.vaultHelpURL)
 
@@ -45,27 +45,27 @@ struct FeatureIntro {
         url: TulaLegal.budgetsHelpURL)
 
     static let catchUp = FeatureIntro(
-        icon: "calendar.badge.clock", tint: .blue, title: "Catch up",
+        icon: "calendar.badge.clock", tint: .blue, title: "Catch Up",
         text: "Fill in days from the past week where nothing was logged. Add what you spent or mark the day as no spend. Tula never adds entries on its own.",
         url: TulaLegal.catchUpHelpURL)
 
     static let accounts = FeatureIntro(
         icon: "creditcard.fill", tint: .blue, title: "Accounts",
-        text: "Add your bank accounts, cards, cash and wallets. Every expense comes from one, so balances and card bills stay up to date. Transfers between accounts aren't counted as spending.",
+        text: "Add your bank accounts, cards, cash and wallets to track spending and card bills. Transfers between them aren't counted as spending.",
         url: TulaLegal.accountsHelpURL)
     /// Built when shown, so it names this phone's own unlock (Face ID, Touch ID, or the passcode without one).
     static var privacy: FeatureIntro {
         let unlock = AppLockManager.isBiometricsAvailable ? AppLockManager.biometricTypeName : "your passcode"
         return FeatureIntro(
             icon: "hand.raised.fill", tint: .blue, title: "Privacy & App Lock",
-            text: "Choose who sees your spending. Hide every amount with a tap or a shake, and lock Tula with a PIN or \(unlock). Mark expenses private and they show only as one Private total. Private items never reach your widgets, watch or Tula AI.",
+            text: "Keep your spending private. Hide amounts with a tap or a shake, lock Tula with \(unlock) or a PIN, and keep private expenses out of widgets, Apple Watch and Tula AI.",
             url: TulaLegal.privacyHelpURL)
     }
 
     /// Learn more opens What's shared inside the app (see `FeatureIntroCard.learnMore`), so the URL is only a marker.
     static let tulaAI = FeatureIntro(
         icon: "sparkles", tint: Color.tulaBrandFallback, title: "Tula AI",
-        text: "Log a spend the way you'd say it, or snap a receipt, and the amount, shop, category and account are filled in for you.",
+        text: "Log an expense by typing, speaking or scanning a receipt. Tula fills in the amount, merchant, category and account.",
         url: URL(string: "tula://learn-more")!)
 }
 
@@ -83,9 +83,9 @@ struct FeatureIntroCard: View {
     var body: some View {
         if framed {
             content
-                .padding(Spacing.lg)
+                .padding(SettingsMetrics.cardPadding)
                 .background(Color(uiColor: .secondarySystemGroupedBackground),
-                            in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                            in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
         } else {
             content.padding(.vertical, Spacing.sm)
         }
@@ -93,13 +93,12 @@ struct FeatureIntroCard: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
+            // A filled tile in the feature's colour, like its row on the Settings list.
             Image(systemName: intro.icon)
                 .font(.system(size: tile * 0.46, weight: .semibold))
-                .foregroundStyle(intro.tint)
+                .foregroundStyle(.white)
                 .frame(width: tile, height: tile)
-                .background(Color(uiColor: .tertiarySystemGroupedBackground),
-                            in: RoundedRectangle(cornerRadius: tile * 0.26, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: tile * 0.26, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+                .background(intro.tint.gradient, in: RoundedRectangle(cornerRadius: tile * 0.26, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(intro.title)

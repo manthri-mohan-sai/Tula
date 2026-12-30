@@ -12,11 +12,11 @@ struct SiriShortcutsView: View {
     }
 
     private let phrases = [
-        Phrase(title: "Log an expense", icon: "indianrupeesign.circle.fill",
+        Phrase(title: "Log an Expense", icon: "indianrupeesign.circle.fill",
                examples: ["Log expense in Tula", "Spent in Tula"]),
-        Phrase(title: "Today's spend", icon: "sun.max.fill",
+        Phrase(title: "Today's Spend", icon: "sun.max.fill",
                examples: ["How much have I spent today in Tula"]),
-        Phrase(title: "This month's spend", icon: "chart.bar.fill",
+        Phrase(title: "This Month's Spend", icon: "chart.bar.fill",
                examples: ["How much have I spent this month in Tula"]),
     ]
 
@@ -31,8 +31,8 @@ struct SiriShortcutsView: View {
             Section {
                 ForEach(phrases) { phrase in
                     VStack(alignment: .leading, spacing: 6) {
-                        Label(phrase.title, systemImage: phrase.icon)
-                            .font(.tula(.body, weight: .medium))
+                        Text(phrase.title)
+                            .font(.tula(.body))
                         ForEach(phrase.examples, id: \.self) { example in
                             Text("“\(example)”")
                                 .font(.tula(.subheadline))
@@ -42,23 +42,21 @@ struct SiriShortcutsView: View {
                     .padding(.vertical, 4)
                 }
             } header: {
-                Text("Say to Siri")
-                    .font(.tula(.subheadline, weight: .medium))
+                SettingsHeader("Say to Siri")
             } footer: {
                 Text("Siri asks for the details and logs it without opening Tula. Works from the Lock Screen and with AirPods.")
                     .font(.tula(.footnote))
             }
 
             Section {
-                Label("Log Bank Transaction", systemImage: "building.columns.fill")
-                    .font(.tula(.body, weight: .medium))
-                Link("Learn how to set it up…", destination: TulaLegal.bankAlertsHelpURL)
-                    .font(.tula(.subheadline, weight: .semibold))
+                Text("Log Bank Transaction")
+                    .font(.tula(.body))
+                Link("Learn How to Set It Up…", destination: TulaLegal.bankAlertsHelpURL)
+                    .font(.tula(.body))
                     .foregroundStyle(Color.tulaBrandFallback)
                     .opensLegalPagesInApp()
             } header: {
-                Text("Bank alerts")
-                    .font(.tula(.subheadline, weight: .medium))
+                SettingsHeader("Bank Alerts")
             } footer: {
                 Text("A Shortcuts automation on your bank's messages logs each spend, read on this iPhone.")
                     .font(.tula(.footnote))
@@ -74,7 +72,6 @@ struct SiriShortcutsView: View {
                     .font(.tula(.footnote))
             }
         }
-        .navigationTitle("Siri & Shortcuts")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Siri & Shortcuts")
     }
 }

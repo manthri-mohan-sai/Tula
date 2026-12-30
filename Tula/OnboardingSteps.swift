@@ -46,7 +46,7 @@ struct MoneyStep: View {
                     .transition(.opacity)
             }
             if !accounts.isEmpty {
-                SettingsCard {
+                OnboardingCard {
                     ForEach(Array(accounts.enumerated()), id: \.element.persistentModelID) { index, account in
                         if index > 0 { CardDivider() }
                         addedRow(account)
@@ -576,7 +576,7 @@ struct AlertsStep: View {
             }
             .accessibilityElement(children: .combine)
 
-            SettingsCard {
+            OnboardingCard {
                 OnboardingToggleRow(title: "Read bank alerts",
                                     detail: "From the bank messages you point Tula to",
                                     isOn: $bankAlertsOn)
@@ -627,7 +627,7 @@ struct KeepItYoursStep: View {
             .frame(height: 210)
             .accessibilityHidden(true)
 
-            SettingsCard {
+            OnboardingCard {
                 OnboardingToggleRow(title: "Lock Tula",
                                     detail: lockNotice ?? lockDetail,
                                     isOn: lockToggle)
@@ -864,7 +864,7 @@ struct OnboardingFinish: View {
 
 // MARK: - Shared rows
 
-private struct SettingsCard<Content: View>: View {
+private struct OnboardingCard<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         VStack(spacing: 0) { content }

@@ -65,6 +65,9 @@ struct ReceiptGalleryView: View {
 
     /// Three columns normally; two once the user is at an accessibility
     /// text size so the caption has room to wrap instead of truncating.
+    /// Inside each month's card; the photos' corners follow the card's (inner = outer − padding).
+    private static let gridPadding: CGFloat = Spacing.sm
+
     private var columns: [GridItem] {
         let count = dynamicTypeSize.isAccessibilitySize ? 2 : 3
         return Array(repeating: GridItem(.flexible(), spacing: Spacing.sm), count: count)
@@ -80,36 +83,36 @@ struct ReceiptGalleryView: View {
                 }
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Spacing.lg) {
+                    LazyVStack(alignment: .leading, spacing: SettingsMetrics.cardGap) {
                         ForEach(sections) { section in
-                            VStack(alignment: .leading, spacing: Spacing.sm) {
+                            VStack(alignment: .leading, spacing: SettingsMetrics.headerToCard) {
                                 HStack {
-                                    Text(section.label)
-                                        .font(.tula(.subheadline, weight: .semibold))
-                                        .foregroundStyle(.secondary)
+                                    SettingsHeader(section.label)
                                     Spacer()
                                     Text("^[\(section.receipts.count) receipt](inflect: true)")
-                                        .font(.tula(.caption, weight: .medium))
-                                        .foregroundStyle(.secondary)
+                                        .font(.tula(.footnote))
+                                        .monospacedDigit()
                                 }
-                                .padding(.horizontal, Spacing.xs)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, SettingsMetrics.rowHorizontal)
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(.isHeader)
 
-                                LazyVGrid(columns: columns, spacing: Spacing.sm) {
-                                    ForEach(section.receipts) { expense in
-                                        receiptThumbnail(expense)
+                                SettingsCard(padding: Self.gridPadding) {
+                                    LazyVGrid(columns: columns, spacing: Spacing.sm) {
+                                        ForEach(section.receipts) { expense in
+                                            receiptThumbnail(expense)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(Spacing.md)
+                    .padding(.vertical, Spacing.sm)
                 }
             }
         }
-        .navigationTitle("Receipts")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsPage("Receipt Gallery")
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .automatic),
@@ -175,7 +178,7 @@ struct ReceiptGalleryView: View {
                 .background(Color.black.opacity(0.45))
                 .environment(\.colorScheme, .dark)
             }
-            .clipShape(RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.nestedRadius(padding: Self.gridPadding), style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Receipt, \(caption), \(amountText), \(expense.date.formatted(date: .abbreviated, time: .omitted))")

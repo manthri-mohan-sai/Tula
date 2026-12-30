@@ -48,10 +48,8 @@ struct AccountSettingsView: View {
             signOutSection
             deleteSection
         }
-        .listSectionSpacing(Spacing.lg)
-        .navigationTitle("Account")
+        .tulaSettingsList("Account")
         .navigationDestination(isPresented: $showingNameEditor) { AccountNameView() }
-        .navigationBarTitleDisplayMode(.inline)
         // Confirmation dialogs sit on the rows that open them: on iOS 26 a dialog
         // animates out of the view it is attached to, and has no origin when attached here.
         .disabled(isWorking)
@@ -91,13 +89,13 @@ struct AccountSettingsView: View {
             Button("OK", role: .cancel) { infoMessage = nil }
         }
         .alert("Cancel your subscription first", isPresented: $showingCancelSubscriptionFirst) {
-            Button("Manage subscription") {
+            Button("Manage Subscription") {
                 Task { await services.purchases.showManageSubscriptions() }
             }
-            Button("I've cancelled — continue", role: .destructive) {
+            Button("I've Cancelled, Continue", role: .destructive) {
                 showingDeleteConfirm = true
             }
-            Button("Not now", role: .cancel) {}
+            Button("Not Now", role: .cancel) {}
         } message: {
             Text("Deleting your Tula account doesn't stop App Store billing. Cancel your subscription in the App Store first.")
         }
@@ -193,8 +191,7 @@ struct AccountSettingsView: View {
                     }
                 }
             } header: {
-                Text(account.isSignedIn ? "Logins" : "Sign in")
-                    .font(.tula(.subheadline, weight: .medium))
+                SettingsHeader(account.isSignedIn ? "Sign-In" : "Sign In")
             } footer: {
                 if let loginsFooter {
                     Text(loginsFooter)
@@ -296,21 +293,19 @@ struct AccountSettingsView: View {
     /// Export, support and the Tula ID share one card: three one-line rows don't earn two headers.
     private var helpSection: some View {
         Section {
-            actionRow("Export all my data", systemImage: "square.and.arrow.up", action: exportAll)
+            actionRow("Export All My Data", action: exportAll)
                 .confirmationDialog("Private items", isPresented: $showingExportPrivacyChoice, titleVisibility: .visible) {
-                    Button("Export without private items") { runExportAll(includePrivate: false) }
-                    Button("Include private items…") { showingIncludePrivateConfirm = true }
+                    Button("Export Without Private Items") { runExportAll(includePrivate: false) }
+                    Button("Include Private Items…") { showingIncludePrivateConfirm = true }
                 } message: {
                     Text("Private expenses and the vault are left out unless you include them.")
                 }
-            actionRow("Contact support", systemImage: "envelope", action: contactSupport)
+            actionRow("Contact Support", action: contactSupport)
             if let tulaID = services.tulaID {
                 Button {
                     copyTulaID(tulaID)
                 } label: {
-                    row {
-                        Image(systemName: "person.text.rectangle")
-                    } content: {
+                    HStack(spacing: Spacing.md) {
                         Text("Tula ID")
                             .foregroundStyle(Color.primary)
                         Spacer()
@@ -319,10 +314,11 @@ struct AccountSettingsView: View {
                             .foregroundStyle(Color.secondary)
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .font(.tula(.footnote))
-                            .foregroundStyle(Color.primary)
+                            .foregroundStyle(Color.tulaBrandFallback)
                     }
+                    .contentShape(Rectangle())
                 }
-                .fullWidthSeparator()
+                .buttonStyle(.plain)
                 .accessibilityLabel("Tula ID \(tulaID)")
                 .accessibilityHint("Copies your Tula ID")
             }
@@ -335,21 +331,9 @@ struct AccountSettingsView: View {
     }
 
     /// A row that does something: icon, label, and a chevron marking it as tappable.
-    private func actionRow(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            row {
-                Image(systemName: systemImage)
-            } content: {
-                Text(title)
-                    .foregroundStyle(Color.primary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.tula(.caption2, weight: .semibold))
-                    .foregroundStyle(Color(.tertiaryLabel))
-                    .accessibilityHidden(true)
-            }
-        }
-        .fullWidthSeparator()
+    /// Rows inside a Settings page are plain: title and chevron, no decorative icon.
+    private func actionRow(_ title: String, action: @escaping () -> Void) -> some View {
+        SettingsNavRow(title: title, action: action)
     }
 
     /// The one layout every row uses: a fixed icon column in the text colour, so rows
@@ -373,11 +357,9 @@ struct AccountSettingsView: View {
     private var signOutSection: some View {
         if services.isOnlineServicesAvailable && account.isSignedIn {
             Section {
-                Button("Sign out") { showingSignOutConfirm = true }
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
+                SettingsActionRow(title: "Sign Out") { showingSignOutConfirm = true }
                     .confirmationDialog("Sign out?", isPresented: $showingSignOutConfirm, titleVisibility: .visible) {
-                        Button("Sign out", role: .destructive) { signOut() }
+                        Button("Sign Out", role: .destructive) { signOut() }
                         Button("Cancel", role: .cancel) {}
                     } message: {
                         Text("Your data stays on this iPhone. Subscriptions follow your Apple Account — use Restore purchases if you sign in again.")
@@ -388,19 +370,16 @@ struct AccountSettingsView: View {
 
     private var deleteSection: some View {
         Section {
-            Button("Delete account", role: .destructive) {
+            SettingsActionRow(title: "Delete Account", role: .destructive) {
                 if services.purchases.hasActiveSubscription {
                     showingCancelSubscriptionFirst = true
                 } else {
                     showingDeleteConfirm = true
                 }
             }
-            .font(.tula(.subheadline))
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
             .confirmationDialog("Delete your account and all data?", isPresented: $showingDeleteConfirm,
                                 titleVisibility: .visible) {
-                Button("Delete everything", role: .destructive) { deleteAccount() }
+                Button("Delete Everything", role: .destructive) { deleteAccount() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This permanently deletes every expense, account, budget, receipt and setting on this iPhone, and your Tula account on our servers. Export first if you want a copy. This can't be undone.")

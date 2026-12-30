@@ -50,7 +50,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
         switch self {
         case .appleFM: return "Private, on-device. No data leaves your phone."
         case .openAI: return "Requires API key. Data sent to OpenAI servers."
-        case .gemini: return "Google AI. Free tier available."
+        case .gemini: return "Requires API key. Data sent to Google servers."
         }
     }
 

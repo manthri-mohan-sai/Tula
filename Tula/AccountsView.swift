@@ -41,9 +41,9 @@ struct AccountsView: View {
     var body: some View {
         StackUnlessPushed(pushed: pushed) {
             ScrollView {
-                VStack(spacing: Spacing.md) {
+                SettingsCardStack {
                     if grouped.isEmpty && archived.isEmpty {
-                        FeatureHero(intro: .accounts, actionTitle: "Add an account", action: { showingAddAccount = true })
+                        FeatureHero(intro: .accounts, actionTitle: "Add an Account", action: { showingAddAccount = true })
                     } else {
                         FeatureIntroCard(intro: .accounts)
                     }
@@ -56,12 +56,8 @@ struct AccountsView: View {
                         archivedSection
                     }
                 }
-                .padding(.horizontal, Spacing.md)
-                .padding(.vertical, Spacing.sm)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Accounts")
-            .navigationBarTitleDisplayMode(.large)
+            .tulaSettingsPage("Accounts")
             .toolbar {
                 if !pushed {
                     ToolbarItem(placement: .topBarLeading) {
@@ -91,10 +87,8 @@ struct AccountsView: View {
     // MARK: - Group
 
     private func accountGroup(kind: AccountKind, accounts: [Account]) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionHeader(title: kind.displayName)
-
-            Card(padding: 0, cornerRadius: CornerRadius.medium) {
+        SettingsCardSection(header: Self.groupTitle(kind)) {
+            SettingsCard {
                 VStack(spacing: 0) {
                     ForEach(accounts) { account in
                         Button {
@@ -103,12 +97,12 @@ struct AccountsView: View {
                         } label: {
                             AccountListRow(account: account,
                                            isPausedByPlan: pausedAccountIDs.contains(account.id))
-                                .padding(.horizontal, Spacing.md)
+                                .padding(.horizontal, SettingsMetrics.rowHorizontal)
                         }
                         .buttonStyle(PlainRowButtonStyle())
                         .accessibilityHint("Edits this account")
                         if account.id != accounts.last?.id {
-                            Divider().padding(.leading, 64)
+                            Divider().padding(.leading, Self.dividerInset)
                         }
                     }
                 }
@@ -116,17 +110,28 @@ struct AccountsView: View {
         }
     }
 
-    private var archivedSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionHeader(title: "Archived")
+    /// Section titles are plural, as in iOS Settings lists.
+    private static func groupTitle(_ kind: AccountKind) -> String {
+        switch kind {
+        case .bank: return "Banks"
+        case .creditCard: return "Credit Cards"
+        case .cash: return "Cash"
+        case .wallet: return "Wallets"
+        }
+    }
 
-            Card(padding: 0, cornerRadius: CornerRadius.medium) {
+    /// Starts under the row's name, past the 40 pt icon and its 12 pt gap.
+    private static let dividerInset = SettingsMetrics.rowHorizontal + 40 + Spacing.md
+
+    private var archivedSection: some View {
+        SettingsCardSection(header: "Archived") {
+            SettingsCard {
                 VStack(spacing: 0) {
                     ForEach(archived) { account in
                         ArchivedAccountRow(account: account, onRestore: { restore(account) })
-                            .padding(.horizontal, Spacing.md)
+                            .padding(.horizontal, SettingsMetrics.rowHorizontal)
                         if account.id != archived.last?.id {
-                            Divider().padding(.leading, 64)
+                            Divider().padding(.leading, Self.dividerInset)
                         }
                     }
                 }

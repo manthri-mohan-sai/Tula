@@ -63,11 +63,11 @@ struct ExportRestoreView: View {
     private var busyMessage: String { isExporting ? "Creating backup…" : "Restoring…" }
 
     var body: some View {
-        Form {
+        List {
             phoneSection
             fileSection
         }
-        .navigationTitle("Export & restore")
+        .tulaSettingsList("Export & Restore")
         .navigationDestination(isPresented: $showingDailyCopies) {
             DailyCopiesView(copies: phoneCopies) { copy in
                 // Back to this screen first, where the restore confirmation lives.
@@ -75,7 +75,6 @@ struct ExportRestoreView: View {
                 restorePhoneCopy(copy)
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
         .disabled(isBusy)
         .overlay {
             if isBusy {
@@ -160,20 +159,20 @@ struct ExportRestoreView: View {
     private var phoneSection: some View {
         Section {
             Button(action: backUpNow) {
-                BackupRow(title: "Save a copy now", icon: "arrow.down.doc", tint: .tulaBrandFallback, isAction: true,
+                BackupRow(title: "Save a Copy Now", icon: "arrow.down.doc", tint: .tulaBrandFallback, isAction: true,
                           trailing: lastBackup.map { "Last: \($0.formatted(.relative(presentation: .named)))" } ?? "None yet")
             }
             if let message = backupNowMessage {
                 errorRow(message)
             }
             Button { showingDailyCopies = true } label: {
-                BackupRow(title: "Daily copies", icon: "clock.arrow.circlepath", tint: .teal,
+                BackupRow(title: "Daily Copies", icon: "clock.arrow.circlepath", tint: .teal,
                           trailing: "\(phoneCopies.count)", chevron: true)
             }
             Button {
                 showingBackupFolderPicker = true
             } label: {
-                BackupRow(title: "Save copies to", icon: "folder", tint: .blue,
+                BackupRow(title: "Save Copies To", icon: "folder", tint: .blue,
                           trailing: customBackupFolderName ?? "Tula's folder", chevron: true)
             }
             // On the row, not the Form: the Form already hosts the restore file picker,
@@ -190,11 +189,11 @@ struct ExportRestoreView: View {
                     customBackupFolderName = nil
                     phoneCopies = BackupManager.recentAutoBackups()
                 } label: {
-                    Text("Use Tula's folder").foregroundStyle(Color.tulaBrandFallback)
+                    Text("Use Tula's Folder").foregroundStyle(Color.tulaBrandFallback)
                 }
             }
         } header: {
-            Text("On this phone").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("On This Phone")
         } footer: {
             Text("A copy is saved every day; the last 7 are kept.")
                 .font(.tula(.footnote))
@@ -238,7 +237,7 @@ struct ExportRestoreView: View {
                 exportError = nil
                 showingExportPassphrase = true
             } label: {
-                BackupRow(title: "Export backup file", icon: "square.and.arrow.up", tint: .tulaBrandFallback, isAction: true)
+                BackupRow(title: "Export Backup File", icon: "square.and.arrow.up", tint: .tulaBrandFallback, isAction: true)
             }
             .disabled(isExporting)
             if let error = exportError {
@@ -248,21 +247,21 @@ struct ExportRestoreView: View {
                 Haptics.tap()
                 showingImportPicker = true
             } label: {
-                BackupRow(title: "Restore from file…", icon: "doc", tint: .tulaBrandFallback, isAction: true)
+                BackupRow(title: "Restore From File…", icon: "doc", tint: .tulaBrandFallback, isAction: true)
             }
             if let error = restoreError {
                 errorRow(error)
             }
             if center.hasPassphrase {
                 Button { showingChangePassphrase = true } label: {
-                    BackupRow(title: "Change passphrase", icon: "key", tint: .gray, chevron: true)
+                    BackupRow(title: "Change Passphrase", icon: "key", tint: .gray, chevron: true)
                 }
                 if let passphraseMessage {
                     Text(passphraseMessage).font(.tula(.footnote)).foregroundStyle(.secondary)
                 }
             }
         } header: {
-            Text("Backup file").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Backup File")
         } footer: {
             Text(center.hasPassphrase
                  ? "An encrypted file you can keep anywhere. Android backups restore too. Nobody, not even Tula, can reset your passphrase."
@@ -496,16 +495,8 @@ private struct BackupRow: View {
     var chevron = false
 
     var body: some View {
+        // Rows inside a Settings page are plain: no decorative icon tile.
         HStack(spacing: Spacing.md) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(tint)
-                    .frame(width: 28, height: 28)
-                Image(systemName: icon)
-                    .font(.tula(.subheadline, weight: .medium))
-                    .foregroundStyle(.white)
-            }
-            .accessibilityHidden(true)
             Text(title)
                 .foregroundStyle(isAction ? Color.tulaBrandFallback : Color.primary)
             Spacer(minLength: Spacing.sm)
@@ -516,12 +507,7 @@ private struct BackupRow: View {
                     .lineLimit(1)
                     .monospacedDigit()
             }
-            if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.tula(.caption2, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
+            if chevron { SettingsChevron() }
         }
         .contentShape(Rectangle())
     }
@@ -533,7 +519,7 @@ private struct DailyCopiesView: View {
     let onRestore: (BackupManager.AutoBackupFile) -> Void
 
     var body: some View {
-        Form {
+        List {
             if copies.isEmpty {
                 ContentUnavailableView("No copies yet", systemImage: "clock.arrow.circlepath",
                                        description: Text("Tula saves a copy here every day."))
@@ -565,7 +551,6 @@ private struct DailyCopiesView: View {
                 }
             }
         }
-        .navigationTitle("Daily copies")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Daily Copies")
     }
 }

@@ -38,8 +38,8 @@ struct UseYourOwnKeyView: View {
     /// What reads entries once this key is gone: Tula AI if the plan has it and it's allowed.
     private var removalNote: String {
         let fallsBackToTulaAI = EntitlementsStore.shared.access(.tulaAi).isGranted && AIConsent.isGranted(.tulaAI)
-        return "Remove the key to stop sending entries to \(provider.companyName). "
-            + (fallsBackToTulaAI ? "Tula AI reads them instead, using your monthly allowance." : "This iPhone reads them instead.")
+        return "Removing your key stops future requests with it. Data already sent can't be recalled from \(provider.companyName). "
+            + (fallsBackToTulaAI ? "Tula AI reads entries instead, using your Tula allowance." : "This iPhone reads entries instead.")
     }
 
     var body: some View {
@@ -48,8 +48,7 @@ struct UseYourOwnKeyView: View {
             keySection
             if hasKey { advancedSection }
         }
-        .navigationTitle("\(provider.keyName) API key")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("\(provider.keyName) API Key")
         .task(id: "\(provider.rawValue)-\(version)") { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: OwnKeyRecord.arrived)) { _ in version += 1 }
         .sheet(item: $editing) { p in
@@ -64,7 +63,7 @@ struct UseYourOwnKeyView: View {
         }
         .sheet(isPresented: $showingGuide) { GeminiAPIKeyTutorialView() }
         .confirmationDialog("Remove your \(provider.keyName) key?", isPresented: $confirmRemove, titleVisibility: .visible) {
-            Button("Remove key", role: .destructive) {
+            Button("Remove Key", role: .destructive) {
                 ByokKeyStore.save(provider, key: "", model: config.model, endpoint: config.endpoint)
                 // The next key asks again before it's used.
                 AIConsent.reset(.byok(provider))
@@ -89,14 +88,14 @@ struct UseYourOwnKeyView: View {
                     HStack(spacing: Spacing.md) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.keyName).foregroundStyle(.primary)
-                            Text(p == .gemini ? "Google · has a free tier" : "Pay as you go")
+                            Text(p.companyName)
                                 .font(.tula(.footnote)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if p == provider {
                             Image(systemName: "checkmark").font(.tula(.body, weight: .semibold)).foregroundStyle(Color.tulaBrandFallback)
                         } else if ByokKeyStore.hasKey(p) {
-                            Text("Key saved").font(.tula(.caption)).foregroundStyle(.secondary)
+                            Text("Key Saved").font(.tula(.caption)).foregroundStyle(.secondary)
                         }
                     }
                     .contentShape(Rectangle())
@@ -105,8 +104,7 @@ struct UseYourOwnKeyView: View {
                 .accessibilityAddTraits(p == provider ? .isSelected : [])
             }
         } header: {
-            Text("Provider")
-                .font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Provider")
         }
     }
 
@@ -114,18 +112,18 @@ struct UseYourOwnKeyView: View {
     private var keySection: some View {
         if hasKey {
             Section {
-                LabeledContent("API key") {
+                LabeledContent("API Key") {
                     Text("•••• \(String(config.apiKey.suffix(4)))").monospaced().foregroundStyle(.secondary)
                 }
                 .accessibilityLabel("API key ending in \(String(config.apiKey.suffix(4)))")
                 if !allowed {
                     // A key from before consent moved into the key flow, or synced from another phone.
-                    Button("Allow \(provider.keyName) to read entries") { askingConsent = true }
+                    Button("Allow \(provider.keyName) to Read Entries") { askingConsent = true }
                 }
-                Button("Replace key") { editing = provider }
+                Button("Replace Key") { editing = provider }
                 checkRow
                 checkFix
-                Button("Remove key", role: .destructive) { confirmRemove = true }
+                Button("Remove Key", role: .destructive) { confirmRemove = true }
             } header: {
                 keyHeader
             } footer: {
@@ -141,10 +139,13 @@ struct UseYourOwnKeyView: View {
                 Button {
                     openURL(ByokKeyStore.keyPage(provider))
                 } label: {
-                    Label(provider == .gemini ? "Get a free key from Google AI Studio" : "Get a key from OpenAI", systemImage: "arrow.up.right.square")
+                    Text(provider == .gemini ? "Get a Key From Google AI Studio" : "Get a Key From OpenAI")
+                        .foregroundStyle(Color.tulaBrandFallback)
                 }
                 if provider == .gemini {
-                    Button { showingGuide = true } label: { Label("Step-by-step guide", systemImage: "list.number") }
+                    Button { showingGuide = true } label: {
+                        Text("Step-by-Step Guide").foregroundStyle(Color.tulaBrandFallback)
+                    }
                 }
             } header: {
                 keyHeader
@@ -153,7 +154,7 @@ struct UseYourOwnKeyView: View {
                 Button {
                     editing = provider
                 } label: {
-                    Text("Add your \(provider.productName) key")
+                    Text("Add Your \(provider.productName) Key")
                         .font(.tula(.body, weight: .bold))
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(Color.onBrand)
@@ -174,8 +175,7 @@ struct UseYourOwnKeyView: View {
     }
 
     private var keyHeader: some View {
-        Text("Key")
-            .font(.tula(.subheadline, weight: .medium))
+        SettingsHeader("Key")
     }
 
     private var advancedSection: some View {
@@ -198,7 +198,7 @@ struct UseYourOwnKeyView: View {
                             .onSubmit(saveAdvanced)
                     }
                 }
-                Button("Use recommended settings") {
+                Button("Use Recommended Settings") {
                     model = ""
                     endpoint = ""
                     saveAdvanced()
@@ -237,7 +237,7 @@ struct UseYourOwnKeyView: View {
         } label: {
             HStack(spacing: Spacing.md) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Check connection").foregroundStyle(.primary)
+                    Text("Check Connection").foregroundStyle(.primary)
                     if let summary = checking ? "Checking…" : checker.latest[provider]?.summary {
                         Text(summary).font(.tula(.footnote)).foregroundStyle(.secondary)
                     }
@@ -275,11 +275,11 @@ struct UseYourOwnKeyView: View {
         if !checking, let outcome = checker.latest[provider]?.outcome {
             switch outcome {
             case .noCredit:
-                Button("Open \(provider.companyName) billing") {
+                Button("Open \(provider.companyName) Billing") {
                     openURL(provider == .gemini ? ByokKeyStore.keyPage(.gemini) : URL(string: "https://platform.openai.com/settings/organization/billing")!)
                 }
             case .modelRefused where config.model != ByokKeyStore.defaults(provider).model:
-                Button("Use recommended model") {
+                Button("Use Recommended Model") {
                     ByokKeyStore.save(provider, key: config.apiKey, model: ByokKeyStore.defaults(provider).model, endpoint: config.endpoint)
                     model = ""
                     changed()
@@ -356,7 +356,7 @@ struct ByokKeySheet: View {
                         if let problem {
                             Text(problem).foregroundStyle(.red)
                         } else {
-                            Text("Stored encrypted. Tula never sees it.")
+                            Text("Your API key is encrypted on your device. Tula's servers can't access it.")
                         }
                     }
                     .font(.tula(.footnote))
@@ -365,7 +365,7 @@ struct ByokKeySheet: View {
                     Button {
                         openURL(ByokKeyStore.keyPage(provider))
                     } label: {
-                        Label(provider == .gemini ? "Get a free key from Google AI Studio" : "Get a key from OpenAI", systemImage: "arrow.up.right.square")
+                        Label(provider == .gemini ? "Get a key from Google AI Studio" : "Get a key from OpenAI", systemImage: "arrow.up.right.square")
                     }
                 }
             }

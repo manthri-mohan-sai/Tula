@@ -157,10 +157,7 @@ struct CategoriesView: View {
     var body: some View {
         StackUnlessPushed(pushed: pushed) {
             categoryList
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(.compact)
-            .navigationTitle("Categories")
-            .navigationBarTitleDisplayMode(.large)
+            .tulaSettingsList("Categories")
             .environment(\.editMode, $editMode)
             .modifier(CategorySpendLoader(spend: $spend))
             .onChange(of: spend == nil) { _, missing in
@@ -217,7 +214,7 @@ struct CategoriesView: View {
                         Button {
                             Task { await privacy.setPrivateRevealed(true) }
                         } label: {
-                            Label(hiddenPrivateCount == 1 ? "1 private category" : "\(hiddenPrivateCount) private categories",
+                            Label(hiddenPrivateCount == 1 ? "1 Private Category" : "\(hiddenPrivateCount) Private Categories",
                                   systemImage: "lock.fill")
                         }
                     } footer: {
@@ -227,8 +224,10 @@ struct CategoriesView: View {
                 }
 
                 if !archivedCategories.isEmpty {
-                    Section("Archived") {
+                    Section {
                         ForEach(archivedCategories) { cat in archivedRow(cat) }
+                    } header: {
+                        SettingsHeader("Archived")
                     }
                 }
             }
@@ -262,7 +261,7 @@ struct CategoriesView: View {
                     Haptics.tap()
                     showingAdd = true
                 } label: {
-                    Label("New category", systemImage: "plus")
+                    Label("New Category", systemImage: "plus")
                         .font(.tula(.subheadline, weight: .semibold))
                         .padding(.horizontal, Spacing.sm)
                         .padding(.vertical, 4)
@@ -442,7 +441,7 @@ private struct MonthSummary: View {
         }
         .padding(Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous).fill(Color.tulaCardSurface))
+        .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous).fill(Color.tulaCardSurface))
         .accessibilityElement(children: .combine)
     }
 

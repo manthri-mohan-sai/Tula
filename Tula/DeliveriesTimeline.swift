@@ -40,18 +40,27 @@ extension Supplier {
     func timelineSubtitle(on day: Date) -> String {
         switch timelineStatus(on: day) {
         case .came(let at, let count):
-            let word = isService ? "present" : "came"
+            let word = isService ? "Present" : "Came"
             let times = count > 1 ? " ×\(count)" : ""
             return at.map { "\(word)\(times) \($0.formatted(date: .omitted, time: .shortened))" } ?? "\(word)\(times)"
         case .missed:
-            return isService ? "on leave" : "didn't come"
+            return isService ? "On leave" : "Didn't come"
         case .due:
             switch timingValue {
-            case .fixed: return "due \(DeliveryCheckIns.clock(fixedTime ?? 0))"
-            case .window: return "due by \(DeliveryCheckIns.clock(windowEnd ?? 0))"
-            case .varies: return isService ? "tap when they come" : "tap when it comes"
+            // The time column already shows a fixed time, so the line gives the day's rate instead.
+            case .fixed: return dailyRateLabel
+            case .window: return "By \(DeliveryCheckIns.clock(windowEnd ?? 0))"
+            case .varies: return isService ? "Tap when they come" : "Tap when it comes"
             }
         }
+    }
+
+    /// "₹31 · 1 L": the day's price and what comes.
+    private var dailyRateLabel: String {
+        let code = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
+        let rate = price > 0 ? Currency.format(price, code: code) : nil
+        let parts = [rate, item.isEmpty ? nil : item].compactMap { $0 }
+        return parts.isEmpty ? "Today" : parts.joined(separator: " · ")
     }
 
     /// The time column: its time, its window's start, or "Any time".
@@ -225,7 +234,7 @@ struct DeliveriesTimelineCard: View {
         if compact {
             content()
         } else {
-            Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) { content() }
+            Card(padding: Spacing.lg, cornerRadius: SettingsMetrics.cardRadius) { content() }
         }
     }
 
@@ -292,7 +301,7 @@ struct DeliveriesTimelineCard: View {
 
     private func nowLine(_ now: Date) -> some View {
         HStack(spacing: Spacing.sm) {
-            Text("NOW \(now.formatted(date: .omitted, time: .shortened))")
+            Text(now.formatted(date: .omitted, time: .shortened))
                 .font(.tula(.caption2, weight: .bold))
                 .tracking(0.6)
                 .foregroundStyle(Color.tulaBrandFallback)
@@ -331,7 +340,7 @@ struct DeliveriesTimelineCard: View {
     @ViewBuilder
     private func settleButton(_ owing: [Supplier]) -> some View {
         let due = owing.reduce(0) { $0 + $1.tally().due }
-        let label = Text("Settle up \(Currency.format(due, code: currencyCode))")
+        let label = Text("Settle All · \(Currency.format(due, code: currencyCode))")
             .font(.tula(.subheadline, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(Color.onBrand)

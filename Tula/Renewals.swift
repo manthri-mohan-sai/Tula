@@ -233,12 +233,12 @@ nonisolated enum RenewalRules {
         switch kind {
         case .insurance:
             switch cover {
-            case .vehicle: title = "Vehicle insurance"
-            case .health: title = "Health insurance"
-            case .life: title = "Life insurance"
+            case .vehicle: title = "Vehicle Insurance"
+            case .health: title = "Health Insurance"
+            case .life: title = "Life Insurance"
             default: title = "Insurance"
             }
-        case .document: title = "Vehicle papers"
+        case .document: title = "Vehicle Papers"
         case .membership: title = "Membership"
         case .warranty:
             let n = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -468,7 +468,7 @@ struct RenewalsView: View {
         let found = suggestions
         List {
             if renewals.isEmpty && found.isEmpty {
-                FeatureHero(intro: .renewals, actionTitle: "Add a renewal", action: add)
+                FeatureHero(intro: .renewals, actionTitle: "Add a Renewal", action: add)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
             } else {
@@ -478,7 +478,7 @@ struct RenewalsView: View {
                 Section {
                     ForEach(found) { o in suggestionRow(o) }
                 } header: {
-                    sectionHeader("Looks like a renewal")
+                    sectionHeader("Suggested")
                 }
             }
             if !active.isEmpty {
@@ -498,7 +498,7 @@ struct RenewalsView: View {
                             .buttonStyle(.plain)
                     }
                 } header: {
-                    sectionHeader("Not renewing")
+                    sectionHeader("Not Renewing")
                 }
             }
             if !plus {
@@ -510,8 +510,7 @@ struct RenewalsView: View {
                 }
             }
         }
-        .listSectionSpacing(Spacing.lg)
-        .navigationTitle("Renewals")
+        .tulaSettingsList("Renewals")
         .tulaNavigationSubtitle(summary)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -538,6 +537,7 @@ struct RenewalsView: View {
             }
         }
         .font(.tula(.subheadline, weight: .medium))
+        .textCase(nil)
     }
 
     private func suggestionRow(_ o: RenewalOfferCenter.Offer) -> some View {
@@ -646,7 +646,10 @@ struct RenewalRow: View {
                             .foregroundStyle(urgent ? Color.red : Color.orange)
                     }
                     if renewal.isActive {
-                        Text("Until \(renewal.endDate.formatted(.dateTime.month(.abbreviated).year()))")
+                        // Within a month the exact day matters; further out the month and year say enough.
+                        Text(soon
+                             ? "Ends \(renewal.endDate.formatted(.dateTime.day().month(.abbreviated)))"
+                             : "Until \(renewal.endDate.formatted(.dateTime.month(.abbreviated).year()))")
                             .font(.tula(.footnote))
                             .foregroundStyle(soon ? HierarchicalShapeStyle.tertiary : HierarchicalShapeStyle.secondary)
                     }

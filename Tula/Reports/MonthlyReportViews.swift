@@ -768,7 +768,7 @@ struct ReportSettingsView: View {
                     get: { center.emailEnabled },
                     set: { update($0) }
                 )) {
-                    Text("Email me a monthly report")
+                    Text("Email Me a Monthly Report")
                 }
                 .tint(Color.tulaBrandFallback)
                 .disabled(!account.canReceiveReportEmail || isUpdating)
@@ -790,15 +790,14 @@ struct ReportSettingsView: View {
                 NavigationLink {
                     MonthlyReportsListView()
                 } label: {
-                    Label("Past reports", systemImage: "calendar")
+                    Text("Past Reports")
                 }
             } footer: {
                 Text("Free on every plan.")
                     .font(.tula(.footnote))
             }
         }
-        .navigationTitle("Reports")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Reports")
         .alert("Couldn't change the email setting", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
