@@ -41,8 +41,7 @@ struct PlanSettingsView: View {
                     usageRow(.accounts, count: accounts.filter { !$0.isArchived }.count)
                     usageRow(.recurring, count: recurringRules.count)
                 } header: {
-                    Text("Free limits")
-                        .font(.tula(.subheadline, weight: .medium))
+                    SettingsHeader("Free Limits")
                 }
             }
 
@@ -57,23 +56,22 @@ struct PlanSettingsView: View {
             Section {
                 // The card's button already compares plans in those states.
                 if status.ctaAction != .comparePlans {
-                    row("Compare plans", icon: "arrow.left.arrow.right") {
+                    row("Compare Plans") {
                         paywallPlan = store.current.plan == .plus ? .pro : .plus
                         showingPaywall = true
                     }
                 }
                 if status.ctaAction != .manage {
-                    row("Manage subscription", icon: "arrow.up.forward.app") {
+                    row("Manage Subscription") {
                         manageSubscription()
                     }
                 }
-                row("Restore purchases", icon: "arrow.clockwise", trailing: isRestoring ? AnyView(ProgressView()) : nil) {
-                    restore()
+                HStack {
+                    SettingsActionRow(title: "Restore Purchases") { restore() }
+                    if isRestoring { ProgressView() }
                 }
                 .disabled(isRestoring || !purchases.isAvailable)
-                row("Redeem code", icon: "gift") {
-                    showingRedeem = true
-                }
+                SettingsActionRow(title: "Redeem a Code") { showingRedeem = true }
             } footer: {
                 Text("Your data is never locked. Logging, export and backup stay free on every plan.")
                     .font(.tula(.footnote))
@@ -81,7 +79,7 @@ struct PlanSettingsView: View {
 
             #if DEBUG
             Section {
-                Picker("Simulate plan", selection: Binding(
+                Picker("Simulate Plan", selection: Binding(
                     get: { store.debugPlanOverride },
                     set: { store.setDebugPlanOverride($0) }
                 )) {
@@ -91,16 +89,14 @@ struct PlanSettingsView: View {
                     }
                 }
             } header: {
-                Text("Debug")
-                    .font(.tula(.subheadline, weight: .medium))
+                SettingsHeader("Debug")
             } footer: {
                 Text("DEBUG builds only. Gating and AI routing follow the simulated plan; Tula AI calls still need the server to agree.")
                     .font(.tula(.footnote))
             }
             #endif
         }
-        .navigationTitle("Plan")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Plan")
         .refreshable { await AppServices.shared.refreshEntitlements(force: true) }
         .task { await purchases.loadOfferings() }
         .paywallSheet(isPresented: $showingPaywall, highlight: paywallPlan)
@@ -179,7 +175,7 @@ struct PlanSettingsView: View {
                 subtitle: current.expiresAt.map { "Until \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "No end date",
                 meters: meters(current),
                 note: AILimitCopy.fairUseLine(current),
-                cta: "Compare plans",
+                cta: "Compare Plans",
                 ctaIsPrimary: false,
                 ctaAction: .comparePlans
             )
@@ -197,7 +193,7 @@ struct PlanSettingsView: View {
                 subtitle: renewal,
                 meters: meters(current),
                 note: AILimitCopy.fairUseLine(current),
-                cta: "Manage subscription",
+                cta: "Manage Subscription",
                 ctaIsPrimary: false,
                 ctaAction: .manage
             )
@@ -366,36 +362,17 @@ struct PlanSettingsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss offer")
         }
-        .padding(Spacing.lg)
+        .padding(SettingsMetrics.cardPadding)
         .background(
-            RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+            RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
                 .fill(Color.tulaBrandFallback.opacity(0.10))
         )
     }
 
     // MARK: Rows / actions
 
-    private func row(_ title: String, icon: String, trailing: AnyView? = nil,
-                     action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            HStack {
-                Label(title, systemImage: icon)
-                    .foregroundStyle(.primary)
-                Spacer()
-                if let trailing {
-                    trailing
-                } else {
-                    Image(systemName: "chevron.right")
-                        .font(.tula(.caption2, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    private func row(_ title: String, action: @escaping () -> Void) -> some View {
+        SettingsNavRow(title: title, action: action)
     }
 
     /// Customer Center when available (cancel, refund, plan change in-app);

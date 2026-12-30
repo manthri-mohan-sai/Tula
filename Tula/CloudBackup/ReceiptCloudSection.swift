@@ -35,14 +35,14 @@ struct ReceiptCloudSection: View {
 
     var body: some View {
         Section {
-            Toggle("Sync receipt photos", isOn: Binding(
+            Toggle("Sync Receipt Photos", isOn: Binding(
                 get: { receipts.isEnabled },
                 set: { receipts.setEnabled($0, context: context) }
             ))
             .tint(Color.tulaBrandFallback)
             if let usage = receipts.usage {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Receipt photos in the cloud").font(.tula(.subheadline, weight: .semibold))
+                    Text("Receipt Photos in the Cloud").font(.tula(.subheadline, weight: .semibold))
                     ProgressView(value: min(usage.fraction, 1))
                         .tint(usage.fraction >= Self.warnAt ? .orange : Color.tulaBrandFallback)
                     Text("\(Self.size(usage.bytes)) of \(Self.size(usage.capBytes))")
@@ -86,7 +86,7 @@ struct ReceiptCloudSection: View {
                 }
             }
         } header: {
-            Text("Receipt photos")
+            Text("Receipt Photos")
                 .font(.tula(.subheadline, weight: .medium))
         } footer: {
             Text(receipts.isEnabled ? "Photos sync encrypted with your passphrase, up to \(Self.size(receipts.usage?.capBytes ?? ReceiptUsage.defaultCap)). Saving a ZIP downloads and decrypts them on this iPhone into Files › On My iPhone › Tula › Receipts, and keeps going if you leave Tula. Nothing is deleted unless you choose to." : "Off on this iPhone: photos stay here and are included in backups. Photos already in the cloud stay there, and you can still save them as a ZIP.")
@@ -94,7 +94,7 @@ struct ReceiptCloudSection: View {
         }
         .task { await receipts.loadUsage() }
         .confirmationDialog("Which receipts?", isPresented: $choosingYear, titleVisibility: .visible) {
-            Button("All receipts") { save(year: nil) }
+            Button("All Receipts") { save(year: nil) }
             ForEach(years, id: \.self) { y in Button(String(y)) { save(year: y) } }
             Button("Cancel", role: .cancel) {}
         }
@@ -112,7 +112,7 @@ struct ReceiptCloudSection: View {
         .onChange(of: job.lastError) { _, error in if let error { message = error } }
         .alert(deleteTitle, isPresented: $askDelete, presenting: result) { r in
             if let removalDate {
-                Button("Delete now", role: .destructive) { confirmDeleteNow = true }
+                Button("Delete Now", role: .destructive) { confirmDeleteNow = true }
                 Button("Keep until \(removalDate.formatted(date: .abbreviated, time: .omitted))", role: .cancel) { self.result = nil }
             } else if (receipts.usage?.fraction ?? 0) >= Self.warnAt {
                 Button("Delete from cloud", role: .destructive) { deleteCloudCopies(r) }
@@ -125,7 +125,7 @@ struct ReceiptCloudSection: View {
             Text(deleteMessage(r))
         }
         .alert("Delete cloud copies now?", isPresented: $confirmDeleteNow, presenting: result) { r in
-            Button("Delete now", role: .destructive) { deleteCloudCopies(r) }
+            Button("Delete Now", role: .destructive) { deleteCloudCopies(r) }
             Button("Cancel", role: .cancel) { self.result = nil }
         } message: { r in
             Text("\(r.cloudIDs.count) receipts leave the cloud now instead of on \(removalDate?.formatted(date: .abbreviated, time: .omitted) ?? "the removal date"). Your other devices keep receipts they've already opened.")

@@ -91,18 +91,16 @@ struct RecurringRulesView: View {
                 } else {
                     let groups = MonthGroups(activeRules)
                     ruleList(sections:
-                        (groups.due.isEmpty ? [] : [("Due this month", groups.due)])
-                        + (groups.paid.isEmpty ? [] : [("Paid this month", groups.paid)])
+                        (groups.due.isEmpty ? [] : [("Due This Month", groups.due)])
+                        + (groups.paid.isEmpty ? [] : [("Paid This Month", groups.paid)])
                         + (groups.later.isEmpty ? [] : [("Later", groups.later)])
                         + (pausedRules.isEmpty ? [] : [("Paused", pausedRules)])
                         + (endedRules.isEmpty ? [] : [("Ended", endedRules)])
                     )
                 }
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(showOnlyOverdue ? "Overdue" : "Recurring")
+            .tulaSettingsList(showOnlyOverdue ? "Overdue" : "Recurring Payments")
             .tulaNavigationSubtitle(showOnlyOverdue ? "" : monthlySubtitle)
-            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 if !pushed {
                     ToolbarItem(placement: .topBarLeading) {
@@ -254,20 +252,20 @@ struct RecurringRulesView: View {
                         .contextMenu {
                             if rule.hasEnded() {
                                 Button { editingRule = rule } label: {
-                                    Label("Extend end date", systemImage: "calendar.badge.plus")
+                                    Label("Extend End Date", systemImage: "calendar.badge.plus")
                                 }
                             } else if !rule.isPaused {
                                 Button { markPaid(rule) } label: {
-                                    Label("Mark paid", systemImage: "checkmark.circle.fill")
+                                    Label("Mark Paid", systemImage: "checkmark.circle.fill")
                                 }
                                 Button { skipNextOccurrence(rule) } label: {
-                                    Label("Skip next", systemImage: "forward.fill")
+                                    Label("Skip Next", systemImage: "forward.fill")
                                 }
                                 Button { snoozeRule(rule, days: 7) } label: {
-                                    Label("Snooze a week", systemImage: "moon.zzz.fill")
+                                    Label("Snooze a Week", systemImage: "moon.zzz.fill")
                                 }
                                 Button { snoozeRule(rule, days: 30) } label: {
-                                    Label("Snooze a month", systemImage: "calendar.badge.clock")
+                                    Label("Snooze a Month", systemImage: "calendar.badge.clock")
                                 }
                             } else {
                                 Button { resumeRule(rule) } label: {
@@ -282,17 +280,15 @@ struct RecurringRulesView: View {
                                 ruleToDelete = rule
                                 showingDeleteConfirm = true
                             } label: {
-                                Label("Delete payment", systemImage: "trash")
+                                Label("Delete Payment", systemImage: "trash")
                             }
                         }
                     }
                 } header: {
-                    Text(section.title)
-                        .font(.tula(.subheadline, weight: .medium))
+                    SettingsHeader(section.title)
                 }
             }
         }
-        .listStyle(.insetGrouped)
         // Container-level ALERTS (not per-row confirmationDialogs). Per-row
         // attachment auto-dismissed on list re-renders; a container-level
         // confirmationDialog anchored as a popover on iPad. An alert is centered
@@ -565,17 +561,29 @@ private struct RuleRow: View {
         }
         if rule.isBill {
             // The badge has the countdown; this has the date.
-            guard let due = RecurringEngine.pendingDate(for: rule) else { return rule.cadenceLabel.capitalized }
+            guard let due = RecurringEngine.pendingDate(for: rule) else { return cadence(rule) }
             // Once it's due, say why Tula hasn't logged it.
             let waits = rule.confirmationRequired && (due < .now || Calendar.current.isDateInToday(due))
-            return "Due \(due.formatted(.dateTime.day().month(.abbreviated))) · \(waits ? "asks first" : rule.cadenceLabel)"
+            return "Due \(due.formatted(.dateTime.day().month(.abbreviated))) · \(waits ? "Asks first" : cadence(rule))"
         }
         if let next = RecurringEngine.pendingDate(for: rule) {
             let nextStr = next.formatted(.dateTime.day().month(.abbreviated))
-            if Calendar.current.isDateInToday(next) { return "Due today · \(rule.cadenceLabel)" }
-            return "\(next < .now ? "Not logged" : "Next"): \(nextStr) · \(rule.cadenceLabel)"
+            if Calendar.current.isDateInToday(next) { return "Due today · \(cadence(rule))" }
+            return "\(next < .now ? "Not logged" : "Due") \(nextStr) · \(cadence(rule))"
         }
-        return rule.cadenceLabel.capitalized
+        return cadence(rule)
+    }
+
+    /// "Weekly", "Monthly", "Yearly", or the weekday or custom schedule, capitalised.
+    private func cadence(_ rule: RecurringRule) -> String {
+        switch rule.frequency {
+        case .monthly: return "Monthly"
+        case .yearly: return "Yearly"
+        case .weekly where rule.weekdaysSummary == nil: return "Weekly"
+        default:
+            let label = rule.cadenceLabel
+            return label.prefix(1).uppercased() + label.dropFirst()
+        }
     }
 
     /// True when a relationship this rule depends on has been deleted.

@@ -58,8 +58,8 @@ struct ImportView: View {
                     summaryView
                 }
             }
-            .navigationTitle("Import CSV")
-            .navigationBarTitleDisplayMode(.inline)
+            // The mapping and preview steps are lists; the others are centred single messages.
+            .tulaSettingsList("Import")
             .toolbar {
                 if !pushed {
                     ToolbarItem(placement: .cancellationAction) {
@@ -150,17 +150,10 @@ struct ImportView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, Spacing.xxl)
 
-                Button {
+                SettingsPrimaryButton(title: "Choose File") {
                     showingFilePicker = true
-                } label: {
-                    Text("Choose File")
-                        .font(.tula(.headline))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, Spacing.xxl)
-                        .frame(minHeight: 44)
-                        .background(Color.indigo, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .settingsHorizontalMargin()
             }
             .frame(maxWidth: .infinity)
         }
@@ -170,19 +163,21 @@ struct ImportView: View {
     // MARK: - Column Mapping
 
     private var columnMappingView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.xl) {
+        List {
+            Section {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Map your columns")
+                    Text("Map Your Columns")
                         .font(.tula(.title3, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
                     Text("Tell us which columns contain which data. Date and Amount are required.")
                         .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, Spacing.lg)
+                .padding(.horizontal, SettingsMetrics.rowHorizontal)
+                .clearSettingsRow()
+            }
 
-                VStack(spacing: Spacing.md) {
+            Section {
                     mappingPicker(label: "Date", icon: "calendar", selection: Binding(
                         get: { mapping.dateCol },
                         set: { mapping.dateCol = $0 }
@@ -207,13 +202,10 @@ struct ImportView: View {
                         get: { mapping.noteCol },
                         set: { mapping.noteCol = $0 }
                     ))
-                }
-                .padding(.horizontal, Spacing.lg)
+            } header: {
+                SettingsHeader("Columns")
             }
-            .padding(.top, Spacing.lg)
-            .padding(.bottom, Spacing.xxxl)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
     }
 
     /// Label + picker side by side when there's room; stacked when the
@@ -236,9 +228,7 @@ struct ImportView: View {
                 }
             }
         }
-        .padding(Spacing.md)
-        .frame(minHeight: 44)
-        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
+        .frame(minHeight: SettingsMetrics.rowMinHeight)
     }
 
     private func mappingPicker(label: String, icon: String, selection: Binding<Int>) -> some View {
@@ -269,40 +259,36 @@ struct ImportView: View {
     // MARK: - Preview
 
     private var previewView: some View {
-        VStack(spacing: 0) {
-            // Stats bar
-            WrapLayout(spacing: Spacing.sm, alignment: .leading) {
-                statPill(
-                    count: nonDuplicateCount,
-                    label: "to import",
-                    icon: "checkmark.circle.fill",
-                    color: .green
-                )
-                if duplicateCount > 0 {
+        List {
+            Section {
+                WrapLayout(spacing: Spacing.sm, alignment: .leading) {
                     statPill(
-                        count: duplicateCount,
-                        label: "duplicates",
-                        icon: "doc.on.doc.fill",
-                        color: .orange
+                        count: nonDuplicateCount,
+                        label: "to import",
+                        icon: "checkmark.circle.fill",
+                        color: .green
                     )
-                }
-            }
-            .padding(.horizontal, Spacing.lg)
-            .padding(.vertical, Spacing.md)
-
-            Divider()
-
-            ScrollView {
-                LazyVStack(spacing: Spacing.sm) {
-                    ForEach(parsedRows) { row in
-                        importRowView(row)
+                    if duplicateCount > 0 {
+                        statPill(
+                            count: duplicateCount,
+                            label: "duplicates",
+                            icon: "doc.on.doc.fill",
+                            color: .orange
+                        )
                     }
                 }
-                .padding(.horizontal, Spacing.lg)
-                .padding(.vertical, Spacing.md)
+                .padding(.horizontal, SettingsMetrics.rowHorizontal)
+                .clearSettingsRow()
+            }
+
+            Section {
+                ForEach(parsedRows) { row in
+                    importRowView(row)
+                }
+            } header: {
+                SettingsHeader("Expenses")
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
     }
 
     /// Count in `.primary`, status colour only on the glyph.
@@ -361,8 +347,6 @@ struct ImportView: View {
                 }
             }
         }
-        .padding(Spacing.md)
-        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.small, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityValue(row.isDuplicate ? "Duplicate, will be skipped" : "")
     }
@@ -429,20 +413,11 @@ struct ImportView: View {
                     }
                 }
 
-                Button {
+                SettingsPrimaryButton(title: "Done") {
                     Haptics.tap()
                     dismiss()
-                } label: {
-                    Text("Done")
-                        .font(.tula(.headline))
-                        .foregroundStyle(Color.onBrand)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 44)
-                        .padding(.vertical, Spacing.xs)
-                        .background(Color.tulaBrandFallback, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, Spacing.xl)
+                .settingsHorizontalMargin()
             }
             .frame(maxWidth: .infinity)
         }

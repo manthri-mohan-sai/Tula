@@ -39,7 +39,7 @@ struct CloudBackupView: View {
     static let minPassphrase = 6
 
     var body: some View {
-        Form {
+        List {
             statusSection
             planSection
             if center.availability == .ready && !center.hasPassphrase { passphraseSection }
@@ -51,8 +51,7 @@ struct CloudBackupView: View {
                 Section { Text(message).font(.tula(.footnote)) }
             }
         }
-        .navigationTitle("Backup & sync")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Backup & Sync")
         .disabled(busyMessage != nil)
         .overlay {
             if let busyMessage {
@@ -76,8 +75,8 @@ struct CloudBackupView: View {
             NavigationStack { AccountSettingsView() }
         }
         .alert("This account already syncs", isPresented: $confirmReplace) {
-            Button("Merge and sync") { enableSync(join: .merge) }
-            Button("Replace this iPhone's data", role: .destructive) { enableSync(join: .replace) }
+            Button("Merge and Sync") { enableSync(join: .merge) }
+            Button("Replace This iPhone's Data", role: .destructive) { enableSync(join: .replace) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Merge keeps this iPhone's data and joins it with your synced data. Items that are the same on both are matched, not doubled. Replace drops this iPhone's data and uses the synced data only. Private expenses and the vault come across either way; this iPhone's lock protects them.")
@@ -166,7 +165,7 @@ struct CloudBackupView: View {
                     backUpNow()
                 }
             } label: {
-                Text(turnOnNeeded ? "Turn on cloud backup" : "Back up now")
+                Text(turnOnNeeded ? "Turn On Cloud Backup" : "Back Up Now")
                     .font(.tula(.subheadline, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 36)
             }
@@ -209,7 +208,7 @@ struct CloudBackupView: View {
                 }
             } else {
                 Section {
-                    Button("Refresh my plan") { refreshPlan() }
+                    Button("Refresh My Plan") { refreshPlan() }
                 } footer: {
                     Text("Your plan includes cloud backup, but this iPhone hasn't heard that from Tula's servers yet.")
                         .font(.tula(.footnote))
@@ -226,14 +225,14 @@ struct CloudBackupView: View {
                 .focused($passphraseFocused)
             SecureField("Confirm passphrase", text: $confirmPassphrase)
                 .textContentType(.newPassword)
-            Button("Save passphrase") {
+            Button("Save Passphrase") {
                 center.setPassphrase(newPassphrase)
                 newPassphrase = ""
                 confirmPassphrase = ""
             }
             .disabled(newPassphrase.count < Self.minPassphrase || newPassphrase != confirmPassphrase)
         } header: {
-            Text("Passphrase").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Passphrase")
         } footer: {
             Text("At least \(Self.minPassphrase) characters. You'll need it to restore on a new phone. Nobody can reset it, so keep it in your Passwords app.")
                 .font(.tula(.footnote))
@@ -244,14 +243,14 @@ struct CloudBackupView: View {
 
     private var dailySection: some View {
         Section {
-            Toggle("Daily backup", isOn: $center.automatic)
+            Toggle("Daily Backup", isOn: $center.automatic)
             if photosKeptBySync {
                 // Sync already carries the photos, so backups leave them out: a plain row, no switch to misread.
                 LabeledContent("Receipt photos") {
-                    Text("Kept by sync").foregroundStyle(.secondary)
+                    Text("Kept by Sync").foregroundStyle(.secondary)
                 }
             } else {
-                Toggle("Include receipt photos", isOn: $center.includeReceipts)
+                Toggle("Include Receipt Photos", isOn: $center.includeReceipts)
             }
         } footer: {
             Text(photosKeptBySync || !center.includeReceipts
@@ -273,13 +272,13 @@ struct CloudBackupView: View {
             if !sync.canUse && !sync.isEnabled {
                 Button("See Pro") { showingProPaywall = true }
             } else {
-                Toggle("Sync across devices", isOn: Binding(get: { sync.isEnabled },
+                Toggle("Sync Across Devices", isOn: Binding(get: { sync.isEnabled },
                                                             set: { $0 ? enableSync(join: nil) : sync.disable() }))
                 if sync.isEnabled {
                     switch sync.pause {
                     case .plan:
                         Button { showingProPaywall = true } label: {
-                            LabeledContent("Paused · part of Pro") { Text("See Pro") }
+                            LabeledContent("Paused · Part of Pro") { Text("See Pro") }
                         }
                     case .signedOut, .otherAccount:
                         LabeledContent("Paused") {
@@ -293,7 +292,7 @@ struct CloudBackupView: View {
                 }
             }
         } header: {
-            Text("Sync across devices · Beta").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Sync Across Devices · Beta")
         } footer: {
             Text(sync.pause == .plan
                  ? "Your data stays here and in the cloud. Sync starts again when Pro is back."
@@ -307,12 +306,12 @@ struct CloudBackupView: View {
     @ViewBuilder
     private var syncStatusRow: some View {
         if sync.needsPassphrase {
-            Button("Enter passphrase to keep syncing") { showingSyncPassphrase = true }
+            Button("Enter Passphrase to Keep Syncing") { showingSyncPassphrase = true }
         } else {
             Button {
                 Task { await sync.sync(container: context.container) }
             } label: {
-                LabeledContent(sync.isSyncing ? "Syncing…" : "Sync now") {
+                LabeledContent(sync.isSyncing ? "Syncing…" : "Sync Now") {
                     if let error = sync.lastError {
                         Text(error).font(.tula(.caption)).foregroundStyle(.red)
                     } else if let last = sync.lastSyncedAt {
@@ -338,7 +337,7 @@ struct CloudBackupView: View {
                 NavigationLink {
                     CloudRestoreView(onRestored: { dismiss() })
                 } label: {
-                    LabeledContent("Restore from backup") {
+                    LabeledContent("Restore From Backup") {
                         Text(backups.count == 1 ? "1 backup" : "\(backups.count) backups")
                     }
                 }
@@ -346,7 +345,7 @@ struct CloudBackupView: View {
             NavigationLink {
                 ExportRestoreView()
             } label: {
-                Text("Export & restore")
+                Text("Export & Restore")
             }
         } footer: {
             Text("Export a backup file, restore from a file, or use the copies saved on this phone.")
@@ -470,7 +469,7 @@ struct CloudRestoreView: View {
     @State private var message: String?
 
     var body: some View {
-        Form {
+        List {
             Section {
                 ForEach(backups) { file in
                     Button {
@@ -494,8 +493,7 @@ struct CloudRestoreView: View {
                 Section { Text(message).font(.tula(.footnote)) }
             }
         }
-        .navigationTitle("Restore from backup")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Restore From Backup")
         .disabled(busyMessage != nil)
         .overlay {
             if let busyMessage {

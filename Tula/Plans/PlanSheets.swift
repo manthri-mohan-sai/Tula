@@ -146,21 +146,21 @@ struct AIConsentSheet: View {
     private var lead: String {
         switch subject {
         case .tulaAI:
-            return "Tula AI reads your entries using Google Vertex AI. Nothing is stored; only the number of entries and scans is counted."
+            return "Tula AI sends your entries to Tula's servers, where Google Cloud's Vertex AI processes them to fill in your expenses. Google doesn't use them to train its models. Tula doesn't keep your entries after processing."
         case .byok(let provider):
-            return "\(provider.keyName) reads your entries using your API key. \(provider.companyName)'s terms apply, and Tula never sees what's sent."
+            return "Your entries go straight from your iPhone to \(provider.keyName) using your API key, not through Tula's servers. " + AISharing.ownKeyTerms(provider)
         }
     }
 
     private var allowTitle: String {
         switch (subject, context) {
         case (.tulaAI, _): return "Use Tula AI"
-        case (.byok, .keyFlow): return "Allow and save key"
+        case (.byok, .keyFlow): return "Allow and Save Key"
         case (.byok, .choice): return "Allow"
         }
     }
 
-    private var declineTitle: String { context == .keyFlow ? "Don't save key" : "Not now" }
+    private var declineTitle: String { context == .keyFlow ? "Don't Save Key" : "Not Now" }
 
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
@@ -188,9 +188,13 @@ struct AIConsentSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(spacing: Spacing.sm) {
-                card("Sent", sent: true, AISharing.sent)
-                card("Never sent", sent: false, AISharing.notSent)
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Text("For each AI request, here's what is and isn't included")
+                    .font(.tula(.footnote, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                card("Included", sent: true, AISharing.included)
+                card("Not Included", sent: false, AISharing.notIncluded)
             }
 
             VStack(spacing: Spacing.xs) {
@@ -213,17 +217,30 @@ struct AIConsentSheet: View {
                 .foregroundStyle(Color.tulaBrandFallback)
                 .frame(maxWidth: .infinity, minHeight: 44)
 
-                if case .tulaAI = subject, context == .choice {
-                    Text("Not now keeps your current choice.")
-                        .font(.tula(.caption))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
+                Text(footnote)
+                    .font(.tula(.caption))
+                    .foregroundStyle(.secondary)
+                    .tint(Color.tulaBrandFallback)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, Spacing.xl)
         .padding(.top, Spacing.xxl)
         .padding(.bottom, Spacing.lg)
+        .opensLegalPagesInApp()
+    }
+
+    /// How to withdraw, and where the privacy policy is.
+    private var footnote: AttributedString {
+        let lead: String
+        switch subject {
+        case .tulaAI: lead = "Not now keeps your current choice. You can change this anytime in Settings. "
+        case .byok: lead = "Remove your key anytime to stop. "
+        }
+        var link = AttributedString("Learn\u{00A0}more")
+        link.link = TulaLegal.privacyURL
+        return AttributedString(lead) + link
     }
 
     private func card(_ heading: String, sent: Bool, _ lines: [String]) -> some View {
@@ -244,7 +261,7 @@ struct AIConsentSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel((sent ? "Sent: " : "Never sent: ") + line)
+                .accessibilityLabel((sent ? "Included: " : "Not included: ") + line)
             }
         }
         .padding(Spacing.lg)

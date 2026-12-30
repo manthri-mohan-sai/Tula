@@ -61,7 +61,7 @@ struct RemindersView: View {
     }
 
     private var content: some View {
-        Form {
+        List {
             if permissionDenied {
                 deniedSection
             }
@@ -69,7 +69,7 @@ struct RemindersView: View {
             nudgesSection
 
             Section {
-                Toggle("Log reminder", isOn: $reminderEnabled)
+                Toggle("Log Reminder", isOn: $reminderEnabled)
                     .disabled(permissionDenied)
                     .onChange(of: reminderEnabled) { _, enabled in
                         if enabled {
@@ -110,7 +110,7 @@ struct RemindersView: View {
             }
 
             Section {
-                Toggle("Daily summary", isOn: $summaryEnabled)
+                Toggle("Daily Summary", isOn: $summaryEnabled)
                     .disabled(permissionDenied)
                     .onChange(of: summaryEnabled) { _, enabled in
                         if enabled {
@@ -143,7 +143,7 @@ struct RemindersView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Group {
                         if summaryEnabled {
-                            Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
+                            Text("Get a personalised spending summary with insights — top categories, comparisons to your average, and budget tracking.")
                         } else {
                             Text("A summary of what you spent each evening, and what stood out.")
                         }
@@ -154,7 +154,7 @@ struct RemindersView: View {
             }
 
             Section {
-                Toggle("Budget alerts", isOn: Binding(
+                Toggle("Budget Alerts", isOn: Binding(
                     get: { budgetAlertsEnabled },
                     set: { toggleBudgetAlerts(to: $0) }
                 ))
@@ -168,7 +168,7 @@ struct RemindersView: View {
             }
 
             Section {
-                Toggle("Ask about new bank spends", isOn: $reviewPromptsEnabled)
+                Toggle("Ask About New Bank Spends", isOn: $reviewPromptsEnabled)
                     .disabled(permissionDenied)
             } header: {
                 Text("Bank Alerts")
@@ -178,8 +178,7 @@ struct RemindersView: View {
                     .font(.tula(.footnote))
             }
         }
-        .navigationTitle("Notifications")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Notifications")
         .task {
             await refreshAuthStatus()
         }
@@ -250,7 +249,7 @@ struct RemindersView: View {
             }
             .accessibilityElement(children: .combine)
 
-            Button("Open iOS Settings") { openSystemSettings() }
+            SettingsActionRow(title: "Open iOS Settings") { openSystemSettings() }
         }
     }
 

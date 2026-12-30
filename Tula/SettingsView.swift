@@ -72,6 +72,8 @@ struct SettingsView: View {
             }
             // Canvas row rhythm: 56pt for one line; rows with a subtitle grow to fit.
             .environment(\.defaultMinListRowHeight, 56)
+            .scrollContentBackground(.hidden)
+            .background { TulaSettingsBackground() }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -222,10 +224,10 @@ struct SettingsView: View {
             settingsLinkRow(title: "Categories", icon: "tag.fill", color: .pink) {
                 route = .categories
             }
-            settingsLinkRow(title: "Recurring", icon: "repeat", color: .orange) {
+            settingsLinkRow(title: "Recurring Payments", icon: "repeat", color: .orange) {
                 route = .recurring
             }
-            settingsLinkRow(title: "Daily deliveries", icon: "shippingbox.fill", color: .brown) { route = .deliveries }
+            settingsLinkRow(title: "Daily Deliveries", icon: "shippingbox.fill", color: .brown) { route = .deliveries }
             settingsLinkRow(title: "Renewals", icon: "shield.fill", color: .indigo) { route = .renewals }
         } header: {
             Text("General")
@@ -241,7 +243,7 @@ struct SettingsView: View {
         Section {
             settingsLinkRow(title: "Reports", icon: "calendar.badge.checkmark", color: .teal) { route = .reports }
 
-            settingsLinkRow(title: "Backup & sync", icon: "externaldrive.fill", color: .gray) {
+            settingsLinkRow(title: "Backup & Sync", icon: "externaldrive.fill", color: .gray) {
                 route = .backup
             }
 
@@ -257,10 +259,10 @@ struct SettingsView: View {
             }
             Picker(selection: autoDeleteSelection) {
                 Text("Never").tag(0)
-                Text("30 days").tag(30)
-                Text("90 days").tag(90)
-                Text("6 months").tag(180)
-                Text("1 year").tag(365)
+                Text("30 Days").tag(30)
+                Text("90 Days").tag(90)
+                Text("6 Months").tag(180)
+                Text("1 Year").tag(365)
             } label: {
                 settingsLabel("Auto-Delete Receipts", icon: "clock.badge.xmark", color: .orange)
             }
@@ -340,7 +342,7 @@ struct SettingsView: View {
 
     private var privacySummary: String {
         switch PrivacySession.shared.lockMode {
-        case .off: return PrivacyDisplay.shared.hideNumbers ? "Numbers hidden" : "Off"
+        case .off: return PrivacyDisplay.shared.hideNumbers ? "Amounts Hidden" : "Off"
         case .device: return AppLockManager.biometricTypeName
         case .pinOnly: return "PIN"
         case .pinAndBiometrics: return "PIN + \(AppLockManager.biometricTypeName)"
@@ -415,13 +417,7 @@ struct SettingsView: View {
 
     // MARK: - Row Builders
 
-    /// The one trailing chevron every Settings row uses.
-    private var rowChevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.tula(.caption2, weight: .semibold))
-            .foregroundStyle(.tertiary)
-            .accessibilityHidden(true)
-    }
+    private var rowChevron: some View { SettingsChevron() }
 
     /// A row that opens one of Tula's pages in the in-app browser.
     private func legalRow(title: String, icon: String, color: Color, url: URL) -> some View {

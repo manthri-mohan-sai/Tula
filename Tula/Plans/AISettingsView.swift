@@ -41,8 +41,7 @@ struct AISettingsView: View {
                 Section { sharedLink }
             }
         }
-        .navigationTitle("Tula AI")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Tula AI")
         .navigationDestination(isPresented: $showingShared) { AIDataDisclosureView() }
         .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
         .task { await store.refresh() }
@@ -72,12 +71,12 @@ struct AISettingsView: View {
             if let keyProvider {
                 choice(.ownKey, title: keyProvider.keyName, subtitle: "Your API key, billed by \(keyProvider.companyName)")
             }
-            choice(.onDevice, title: "This iPhone only", subtitle: "Less accurate. Nothing is sent.")
+            choice(.onDevice, title: "This iPhone Only", subtitle: "Less accurate. Entries are read on this iPhone.")
         } header: {
-            Text("Read entries with").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Read Entries With")
         } footer: {
             if reader == .onDevice {
-                Text("Voice is still turned into text by Apple.").font(.tula(.footnote))
+                Text("Voice entries are sent to Apple's servers to turn speech into text.").font(.tula(.footnote))
             } else if SmartExpenseParser.isFMAvailable {
                 Text("Without a connection, Apple Intelligence reads typed and spoken entries.").font(.tula(.footnote))
             }
@@ -152,8 +151,8 @@ struct AISettingsView: View {
                     }
                 )) {
                     Text(reader == .tulaAI
-                         ? "Use \(keyProvider.keyName) when Tula AI runs out"
-                         : "Use Tula AI when \(keyProvider.keyName) fails")
+                         ? "Use \(keyProvider.keyName) as Backup"
+                         : "Use Tula AI as Backup")
                 }
                 .tint(Color.tulaBrandFallback)
             }
@@ -168,13 +167,13 @@ struct AISettingsView: View {
                 UseYourOwnKeyView()
             } label: {
                 if let keyProvider {
-                    LabeledContent("\(keyProvider.keyName) API key") {
+                    LabeledContent("\(keyProvider.keyName) API Key") {
                         Text("••••\(AIReaderUsage.keySuffix(keyProvider))")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("Add a Gemini or OpenAI API key").foregroundStyle(Color.tulaBrandFallback)
+                    Text("Add a Gemini or OpenAI API Key").foregroundStyle(Color.tulaBrandFallback)
                 }
             }
             sharedLink
@@ -182,7 +181,7 @@ struct AISettingsView: View {
     }
 
     private var sharedLink: some View {
-        NavigationLink("What's shared") { AIDataDisclosureView() }
+        NavigationLink("What's Shared") { AIDataDisclosureView() }
     }
 
     // MARK: Free
@@ -190,10 +189,10 @@ struct AISettingsView: View {
     @ViewBuilder private var freeSection: some View {
         Section {
             lockedRow("Tula AI")
-            lockedRow("Your API key")
+            lockedRow("Your API Key")
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("This iPhone only")
+                    Text("This iPhone Only")
                     Text("Typed entries. Receipts are kept, not read.")
                         .font(.tula(.footnote)).foregroundStyle(.secondary)
                 }
@@ -205,7 +204,7 @@ struct AISettingsView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isSelected)
         } header: {
-            Text("Read entries with").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Read Entries With")
         }
         Section {
             Button {
@@ -254,7 +253,7 @@ struct AIUsageSection: View {
             }
             .padding(.vertical, Spacing.xs)
         } header: {
-            Text("This month").font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("This Month")
         }
     }
 
@@ -278,7 +277,7 @@ struct AIUsageSection: View {
     private func proBar(_ e: Entitlements) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Tula AI allowance").font(.tula(.subheadline))
+                Text("Tula AI Allowance").font(.tula(.subheadline))
                 Spacer()
                 Text("Resets \(AIReaderUsage.resetDay)").font(.tula(.subheadline)).foregroundStyle(.secondary)
             }
@@ -387,14 +386,14 @@ enum AIReaderUsage {
     /// Settings › Tula AI row value.
     static var summary: String {
         let e = EntitlementsStore.shared.current
-        guard e.plan > .free else { return "This iPhone only" }
+        guard e.plan > .free else { return "This iPhone Only" }
         switch AIReaderSettings.reader {
         case .tulaAI:
-            if isUsedUp(e) { return "Used up until \(resetDay)" }
-            if used(e) >= 0.8 { return "Almost used up" }
+            if isUsedUp(e) { return "Used Up Until \(resetDay)" }
+            if used(e) >= 0.8 { return "Almost Used Up" }
             return "Tula AI"
         case .ownKey: return keyProvider?.keyName ?? "Tula AI"
-        case .onDevice: return "This iPhone only"
+        case .onDevice: return "This iPhone Only"
         }
     }
 }
@@ -402,110 +401,107 @@ enum AIReaderUsage {
 /// What reaches Tula AI or the user's own key, for What's shared and the consent sheet,
 /// so the two can't drift. Both readers get the context `FMContextBuilder.cloudContext` builds.
 enum AISharing {
-    static let sent = [
-        "What you type or say, or the receipt photo",
-        "Category and account names, last 4 digits only",
-        "Shops you use often and usual amounts",
-        "Today's date and time",
+    static let included = [
+        "The text you type or the voice transcript, or the receipt image",
+        "Category, subcategory and account names. Account numbers: last 4 digits only",
+        "Shops you use often and their usual amounts",
+        "Past corrections, and today's date and time",
     ]
-    static let notSent = [
-        "Private expenses and private categories",
-        "Balances and your list of expenses",
-        "Contacts, location and your Tula ID",
+    static let notIncluded = [
+        "Voice recordings",
+        "Private items, vault accounts, balances, your expense list, contacts or location",
     ]
+
+    /// Google's unpaid Gemini API tier lets Google use content to improve its products, with human review.
+    static let geminiFreeTier = "On Google's free tier, Google may use them to improve its products, and reviewers may read them."
+
+    static func ownKeyTerms(_ provider: ByokProvider) -> String {
+        "\(provider.companyName) processes them under its API terms." + (provider == .gemini ? " " + geminiFreeTier : "")
+    }
 }
 
 /// "What's shared": a privacy label per path, matching what the apps and the server actually send.
 struct AIDataDisclosureView: View {
+    private var ownKeyKept: String {
+        guard let provider = AIReaderUsage.keyProvider else {
+            return "Sent directly to your provider, not through Tula's servers. Their API terms apply."
+        }
+        return "Sent directly to \(provider.companyName), not through Tula's servers. \(provider.companyName)'s API terms apply."
+            + (provider == .gemini ? " " + AISharing.geminiFreeTier : "")
+    }
+
     var body: some View {
         List {
             Section {
-                VStack(spacing: Spacing.sm) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(Color.green.gradient)
-                            .frame(width: 52, height: 52)
-                        Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityHidden(true)
-                    Text("Only what's needed to read an entry leaves your iPhone.")
-                        .font(.tula(.subheadline))
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, Spacing.sm)
-            }
-            .listRowBackground(Color.clear)
-
-            Section {
-                label(title: "Tula AI", detail: "Google Vertex AI", icon: "sparkles", tint: Color.tulaBrandFallback)
-                group("Sent", sent: true, AISharing.sent)
-                group("Not sent", sent: false, AISharing.notSent)
-                kept("Tula doesn't store it. Only the number of entries and scans you used is kept.")
+                label(title: "Tula AI", detail: "Via Tula to Google Vertex AI · Plus & Pro")
+                group("Sent", mark: .sent, AISharing.included)
+                group("Not Sent", mark: .notSent, AISharing.notIncluded)
+                kept("Processed by Google Cloud for Tula. Google doesn't use it to train its models. Tula doesn't keep your entries after processing; usage is recorded to manage your allowance.")
+            } header: {
+                // The page's one-line intro sits in the first section's header, so it's spaced like any
+                // other header instead of adding an empty section above the cards.
+                Text("When Tula AI or your API key processes an entry, this is included in the AI request.")
+                    .font(.tula(.subheadline))
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
             }
 
             Section {
-                label(title: AIReaderUsage.keyProvider?.keyName ?? "Your API key",
-                      detail: AIReaderUsage.keyProvider.map { "\($0.companyName), with your key" } ?? "Google or OpenAI, with your key",
-                      icon: "key.fill", tint: .orange)
-                group("Sent", sent: true, AISharing.sent)
-                group("Not sent", sent: false, AISharing.notSent)
-                kept("Your provider's terms apply. Tula never sees it.")
+                label(title: "\(AIReaderUsage.keyProvider?.keyName ?? "Your API Key") · With Your Key",
+                      detail: AIReaderUsage.keyProvider.map { "Sent straight to \($0.companyName)" } ?? "Sent straight to Google or OpenAI")
+                group("Sent", mark: .sent, AISharing.included)
+                group("Not Sent", mark: .notSent, AISharing.notIncluded)
+                kept(ownKeyKept)
             }
 
             Section {
-                label(title: "This iPhone only", detail: "Works offline", icon: "iphone", tint: .gray)
-                group(nil, sent: true, ["Nothing leaves your iPhone"])
+                label(title: "This iPhone Only", detail: "Works offline")
+                group(nil, mark: .sent, ["Typed entries and receipts are read on this iPhone"])
+                // Not a "not sent" item: voice still goes through Apple, so it's a neutral note.
+                group(nil, mark: .info, ["Voice uses Apple's speech recognition"])
             }
 
             Section {
                 SensitiveDataNotice()
             }
         }
-        .navigationTitle("What's shared")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("What's Shared")
     }
 
-    private func label(title: String, detail: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: Spacing.md) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint).frame(width: 28, height: 28)
-                Image(systemName: icon).font(.tula(.subheadline, weight: .medium)).foregroundStyle(.white)
-            }
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.tula(.body, weight: .semibold))
-                Text(detail).font(.tula(.footnote)).foregroundStyle(.secondary)
-            }
+    private func label(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.tula(.body, weight: .semibold))
+            Text(detail).font(.tula(.footnote)).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func group(_ heading: String?, sent: Bool, _ lines: [String]) -> some View {
+    /// ✓ sent, ✕ never sent, ⓘ a neutral note that's neither.
+    private enum Mark { case sent, notSent, info }
+
+    private func group(_ heading: String?, mark: Mark, _ lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let heading {
                 Text(heading).font(.tula(.footnote, weight: .semibold)).foregroundStyle(.secondary)
             }
             ForEach(lines, id: \.self) { line in
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-                    Image(systemName: sent ? "checkmark" : "xmark")
+                    Image(systemName: mark == .sent ? "checkmark" : mark == .notSent ? "xmark" : "info.circle")
                         .font(.tula(.caption, weight: .bold))
-                        .foregroundStyle(sent ? Color.green : Color.red)
+                        .foregroundStyle(mark == .sent ? Color.green : mark == .notSent ? Color.red : Color.secondary)
                         .frame(width: 16)
                         .accessibilityHidden(true)
                     Text(line).font(.tula(.subheadline))
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel((sent ? "" : "Not sent: ") + line)
+                .accessibilityLabel((mark == .notSent ? "Not sent: " : "") + line)
             }
         }
         .padding(.vertical, 2)
     }
 
     private func kept(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
             Text("Kept").font(.tula(.footnote, weight: .semibold)).foregroundStyle(.secondary)
             Text(text).font(.tula(.subheadline))
         }

@@ -122,24 +122,25 @@ struct ExportView: View {
 
     var body: some View {
         StackUnlessPushed(pushed: pushed) {
-            ScrollView {
-                VStack(spacing: Spacing.xl) {
-                    TulaFormHero(icon: "square.and.arrow.up", title: countTitle, subtitle: periodLine, numericTitle: true)
-                    periodSection
-                    formatSection
-                    privacySection
+            List {
+                Section {
+                    VStack(spacing: Spacing.lg) {
+                        TulaFormHero(icon: "square.and.arrow.up", title: countTitle, subtitle: periodLine, numericTitle: true)
+                        TulaSegmented(options: PeriodMode.allCases, selection: periodMode,
+                                      label: { $0.label },
+                                      onSelect: { selectPeriodMode($0) })
+                    }
+                    .clearSettingsRow()
                 }
-                .padding(.horizontal, Spacing.lg)
-                .padding(.top, Spacing.sm)
-                .padding(.bottom, Spacing.xl)
-                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: encrypt)
-                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: periodMode)
+                periodSection
+                formatSection
+                privacySection
             }
-            .background(Color.tulaBackground)
+            .animation(AppAnimation.adaptive(AppAnimation.gentle), value: encrypt)
+            .animation(AppAnimation.adaptive(AppAnimation.gentle), value: periodMode)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { exportBar }
-            .navigationTitle("Export")
-            .navigationBarTitleDisplayMode(.inline)
+            .tulaSettingsList("Export")
             .toolbar {
                 if !pushed {
                     ToolbarItem(placement: .cancellationAction) {
@@ -180,29 +181,24 @@ struct ExportView: View {
     // MARK: Period
 
     private var periodSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionHeader(title: "Period")
-            TulaSegmented(options: PeriodMode.allCases, selection: periodMode,
-                          label: { $0.label },
-                          onSelect: { selectPeriodMode($0) })
-            TulaFormCard {
-                switch periodMode {
-                case .month:
-                    periodStepper(.month, name: "month", start: $monthStart)
-                        .transition(.opacity)
-                case .year:
-                    periodStepper(.year, name: "year", start: $yearStart)
-                        .transition(.opacity)
-                case .allTime:
-                    TulaFormRow(icon: "calendar", label: allTimeLine) { EmptyView() }
-                        .transition(.opacity)
-                case .custom:
-                    customDateRows
-                        // Compact date pickers change width with the date; animated, that reads as a stutter.
-                        .transaction { $0.animation = nil }
-                        .transition(.opacity)
-                }
+        Section {
+            switch periodMode {
+            case .month:
+                periodStepper(.month, name: "month", start: $monthStart)
+                    .formListRow()
+            case .year:
+                periodStepper(.year, name: "year", start: $yearStart)
+                    .formListRow()
+            case .allTime:
+                TulaFormRow(icon: "calendar", label: allTimeLine) { EmptyView() }
+                    .formListRow()
+            case .custom:
+                customDateRows
+                    // Compact date pickers change width with the date; animated, that reads as a stutter.
+                    .transaction { $0.animation = nil }
             }
+        } header: {
+            SettingsHeader("Period")
         }
     }
 
@@ -257,12 +253,13 @@ struct ExportView: View {
                        in: ...Date.now, displayedComponents: .date)
                 .labelsHidden()
         }
-        TulaFormDivider()
+        .formListRow()
         TulaFormRow(icon: "calendar", label: "To") {
             DatePicker("To", selection: Binding(get: { toDate }, set: { setTo($0) }),
                        in: ...Date.now, displayedComponents: .date)
                 .labelsHidden()
         }
+        .formListRow()
     }
 
     private func setFrom(_ date: Date) {
@@ -280,13 +277,15 @@ struct ExportView: View {
     // MARK: Format
 
     private var formatSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionHeader(title: "Save as")
+        Section {
             HStack(alignment: .top, spacing: Spacing.md) {
                 formatCard(.pdf, tag: "PDF", tint: .red, title: "Report", detail: "To read, save or print", locked: !pdfGranted)
                 formatCard(.csv, tag: "CSV", tint: .green, title: "Spreadsheet", detail: "For Excel, Numbers or Sheets", locked: false)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .clearSettingsRow()
+        } header: {
+            SettingsHeader("Save As")
         }
     }
 
@@ -321,13 +320,13 @@ struct ExportView: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(Spacing.lg - 2)
+            .padding(SettingsMetrics.cardPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
                 .fill(selected ? Color.tulaBrandFallback.opacity(0.12) : Color.tulaCardSurface))
-            .overlay(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+            .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous)
                 .strokeBorder(selected ? Color.tulaBrandFallback : Color.clear, lineWidth: 1.5))
-            .contentShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
         }
         .buttonStyle(PressableScaleStyle())
         .accessibilityElement(children: .combine)
@@ -337,59 +336,63 @@ struct ExportView: View {
     // MARK: Privacy
 
     private var privacySection: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            TulaFormCard {
-                if hasPrivateExpenses {
-                    TulaFormRow(icon: "eye.slash", label: "Include private") {
-                        HStack(spacing: Spacing.sm) {
-                            if !PrivacyActions.canMarkPrivate { LockedPlanPill(plan: .pro) }
-                            Toggle("Include private expenses", isOn: Binding(
-                                get: { includePrivate },
-                                set: { include in
-                                    if !include {
-                                        includePrivate = false
-                                    } else if PrivacyActions.canMarkPrivate {
-                                        showingIncludePrivateConfirm = true
-                                    } else {
-                                        proPaywallPlan = .pro
-                                        showingPaywall = true
-                                    }
+        Section {
+            if hasPrivateExpenses {
+                TulaFormRow(icon: "eye.slash", label: "Include private") {
+                    HStack(spacing: Spacing.sm) {
+                        if !PrivacyActions.canMarkPrivate { LockedPlanPill(plan: .pro) }
+                        Toggle("Include private expenses", isOn: Binding(
+                            get: { includePrivate },
+                            set: { include in
+                                if !include {
+                                    includePrivate = false
+                                } else if PrivacyActions.canMarkPrivate {
+                                    showingIncludePrivateConfirm = true
+                                } else {
+                                    proPaywallPlan = .pro
+                                    showingPaywall = true
                                 }
-                            ))
-                            .labelsHidden()
-                            .tint(Color.tulaBrandFallback)
-                        }
-                    }
-                    TulaFormDivider()
-                }
-                TulaFormRow(icon: "lock", label: "Lock with a password") {
-                    Toggle("Lock with a password", isOn: $encrypt)
+                            }
+                        ))
                         .labelsHidden()
                         .tint(Color.tulaBrandFallback)
-                }
-                if encrypt {
-                    TulaFormDivider()
-                    TulaFormRow(icon: "key", label: "Password") {
-                        SecureField("At least \(EncryptedExport.minimumPasswordLength) characters", text: $password)
-                            .textContentType(.newPassword)
-                            .font(.tula(.subheadline, weight: .medium))
-                            .multilineTextAlignment(.trailing)
-                            .frame(minHeight: 44)
-                    }
-                    TulaFormDivider()
-                    TulaFormRow(icon: "key", label: "Once more") {
-                        SecureField("Type it again", text: $passwordConfirm)
-                            .textContentType(.newPassword)
-                            .font(.tula(.subheadline, weight: .medium))
-                            .multilineTextAlignment(.trailing)
-                            .frame(minHeight: 44)
                     }
                 }
+                .formListRow()
             }
-            if let passwordProblem, !password.isEmpty {
-                TulaFormHint(text: passwordProblem, icon: "exclamationmark.circle", color: .red)
+            TulaFormRow(icon: "lock", label: "Lock with a password") {
+                Toggle("Lock with a password", isOn: $encrypt)
+                    .labelsHidden()
+                    .tint(Color.tulaBrandFallback)
             }
-            if let privacyNote { TulaFormHint(text: privacyNote) }
+            .formListRow()
+            if encrypt {
+                TulaFormRow(icon: "key", label: "Password") {
+                    SecureField("At least \(EncryptedExport.minimumPasswordLength) characters", text: $password)
+                        .textContentType(.newPassword)
+                        .font(.tula(.subheadline, weight: .medium))
+                        .multilineTextAlignment(.trailing)
+                        .frame(minHeight: 44)
+                }
+                .formListRow()
+                TulaFormRow(icon: "key", label: "Once more") {
+                    SecureField("Type it again", text: $passwordConfirm)
+                        .textContentType(.newPassword)
+                        .font(.tula(.subheadline, weight: .medium))
+                        .multilineTextAlignment(.trailing)
+                        .frame(minHeight: 44)
+                }
+                .formListRow()
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                if let passwordProblem, !password.isEmpty {
+                    Label(passwordProblem, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                }
+                if let privacyNote { Text(privacyNote) }
+            }
+            .font(.tula(.footnote))
         }
     }
 
@@ -419,11 +422,11 @@ struct ExportView: View {
                     if isExporting {
                         ProgressView().tint(Color.onBrand)
                     } else if pdfLocked {
-                        Label("PDF reports are in Plus", systemImage: "lock.fill")
+                        Label("PDF Reports Are in Plus", systemImage: "lock.fill")
                     } else if matchCount == 0 {
-                        Text("Nothing to export")
+                        Text("Nothing to Export")
                     } else {
-                        Label("Export \(matchCount) \(matchCount == 1 ? "expense" : "expenses")", systemImage: "square.and.arrow.up")
+                        Label("Export \(matchCount) \(matchCount == 1 ? "Expense" : "Expenses")", systemImage: "square.and.arrow.up")
                     }
                 }
                 .font(.tula(.body, weight: .bold))
@@ -442,7 +445,7 @@ struct ExportView: View {
                     .multilineTextAlignment(.center)
             }
         }
-        .padding(.horizontal, Spacing.lg)
+        .settingsHorizontalMargin()
         .padding(.top, Spacing.md)
         .padding(.bottom, Spacing.sm)
         .background(Color.tulaBackground)

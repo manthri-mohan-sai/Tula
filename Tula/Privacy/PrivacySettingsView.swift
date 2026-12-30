@@ -58,8 +58,7 @@ struct PrivacySettingsView: View {
             reportSection
             notificationsSection
         }
-        .navigationTitle("Privacy")
-        .navigationBarTitleDisplayMode(.inline)
+        .tulaSettingsList("Privacy & App Lock")
         .sheet(item: $pinSetup) { purpose in
             PINSetupView(
                 title: purpose.id == "change" ? "Choose a new PIN" : "Set a Tula PIN",
@@ -92,17 +91,16 @@ struct PrivacySettingsView: View {
                 get: { display.hideNumbers },
                 set: { newValue in setHideNumbers(newValue) }
             )) {
-                SettingsRowLabel(title: "Hide numbers", icon: "eye.slash.fill", color: .indigo)
+                SettingsRowText(title: "Hide Amounts")
             }
             Toggle(isOn: $shakeToHide) {
-                SettingsRowLabel(title: "Shake to hide numbers", icon: "iphone.radiowaves.left.and.right", color: .indigo)
+                SettingsRowText(title: "Shake to Hide")
             }
         } header: {
-            Text("Hide numbers")
-                .font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Hide Amounts")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Shows every amount as ₹ •••• — in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
+                Text("Shows every amount as ₹ •••• in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
                     .font(.tula(.footnote))
                 SyncedSettingNote()
             }
@@ -132,11 +130,11 @@ struct PrivacySettingsView: View {
                 set: { mode in changeLockMode(to: mode) }
             )) {
                 Text("Off").tag(AppLockMode.off)
-                Text(biometricName == "Passcode" ? "Device passcode" : "Device \(biometricName)").tag(AppLockMode.device)
-                Text("Tula PIN only").tag(AppLockMode.pinOnly)
+                Text(biometricName == "Passcode" ? "Device Passcode" : "Device \(biometricName)").tag(AppLockMode.device)
+                Text("Tula PIN Only").tag(AppLockMode.pinOnly)
                 Text("Tula PIN + \(biometricName)").tag(AppLockMode.pinAndBiometrics)
             } label: {
-                SettingsRowLabel(title: "App lock", icon: "lock.fill", color: .blue)
+                SettingsRowText(title: "App Lock")
             }
             .pickerStyle(.menu)
 
@@ -146,11 +144,11 @@ struct PrivacySettingsView: View {
                     set: { value in changeAutoLock(to: value) }
                 )) {
                     Text("Immediately").tag(0)
-                    Text("After 1 minute").tag(60)
-                    Text("After 5 minutes").tag(300)
-                    Text("After 15 minutes").tag(900)
+                    Text("After 1 Minute").tag(60)
+                    Text("After 5 Minutes").tag(300)
+                    Text("After 15 Minutes").tag(900)
                 } label: {
-                    SettingsRowLabel(title: "Auto-lock", icon: "timer", color: .blue)
+                    SettingsRowText(title: "Auto-Lock")
                 }
                 .pickerStyle(.menu)
             }
@@ -162,13 +160,12 @@ struct PrivacySettingsView: View {
                         pinSetup = .change
                     }
                 } label: {
-                    SettingsRowLabel(title: "Change PIN", icon: "key.fill", color: .gray)
+                    SettingsRowText(title: "Change PIN")
                 }
                 .buttonStyle(.plain)
             }
         } header: {
-            Text("App lock")
-                .font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("App Lock")
         } footer: {
             Text(appLockFooter)
                 .font(.tula(.footnote))
@@ -240,10 +237,10 @@ struct PrivacySettingsView: View {
                     get: { session.privateRevealed },
                     set: { value in Task { await session.setPrivateRevealed(value) } }
                 )) {
-                    SettingsRowLabel(title: "Show private expenses", icon: "lock.open.fill", color: .gray)
+                    SettingsRowText(title: "Show Private Expenses")
                 }
             } else {
-                proRow(title: "Private expenses", icon: "lock.fill")
+                proRow(title: "Private Expenses", icon: "lock.fill")
             }
 
             if privateAccess.isGranted || !session.scope.isEmpty {
@@ -254,11 +251,9 @@ struct PrivacySettingsView: View {
                     }
                 } label: {
                     HStack {
-                        SettingsRowLabel(title: "Private merchants", icon: "storefront.fill", color: .gray)
+                        SettingsRowText(title: "Private Merchants")
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.tula(.caption2, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                        SettingsChevron()
                     }
                     .contentShape(Rectangle())
                 }
@@ -273,23 +268,20 @@ struct PrivacySettingsView: View {
                     }
                 } label: {
                     HStack {
-                        SettingsRowLabel(title: "Private vault", icon: "lock.rectangle.stack.fill", color: .black)
+                        SettingsRowText(title: "Private Vault")
                         Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.tula(.caption2, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                        SettingsChevron()
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             } else {
-                proRow(title: "Private vault", icon: "lock.rectangle.stack.fill")
+                proRow(title: "Private Vault", icon: "lock.rectangle.stack.fill")
             }
         } header: {
-            Text("Private expenses")
-                .font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Private Expenses")
         } footer: {
-            Text("Mark an expense, category or merchant private from its menu, or add merchants under Private merchants. Private items are hidden until you unlock, count in totals as one \u{201C}Private\u{201D} line, never appear on the widget or watch, and never go to cloud AI.")
+            Text("Mark any expense, category or merchant as private from its menu. Private items stay hidden until you unlock, appear in totals as one \u{201C}Private\u{201D} line, and never show in widgets, Apple Watch or Tula AI.")
                 .font(.tula(.footnote))
         }
     }
@@ -304,7 +296,7 @@ struct PrivacySettingsView: View {
             showingPaywall = true
         } label: {
             HStack {
-                SettingsRowLabel(title: title, icon: icon, color: .gray)
+                SettingsRowText(title: title)
                 Spacer()
                 LockedPlanPill(plan: .pro)
             }
@@ -322,17 +314,16 @@ struct PrivacySettingsView: View {
                     get: { reportIncludesPrivate },
                     set: { value in setReportIncludesPrivate(value) }
                 )) {
-                    SettingsRowLabel(title: "Include private items as one total", icon: "doc.text.fill", color: .teal)
+                    SettingsRowText(title: "Include Private Total")
                 }
             } else {
-                proRow(title: "Include private items in reports", icon: "doc.text.fill")
+                proRow(title: "Include Private Total", icon: "doc.text.fill")
             }
         } header: {
-            Text("Monthly report")
-                .font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Monthly Report")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Off: private items are left out of the report and its email. On: they're added as a single \u{201C}Private\u{201D} total, never itemised.")
+                Text("When on, private expenses appear in your monthly report and its email as one \u{201C}Private\u{201D} total, never itemised. When off, they're left out.")
                     .font(.tula(.footnote))
                 SyncedSettingNote()
             }
@@ -356,7 +347,7 @@ struct PrivacySettingsView: View {
             Picker(selection: $notificationDetail) {
                 ForEach(NotificationDetail.allCases, id: \.self) { Text($0.title).tag($0) }
             } label: {
-                SettingsRowLabel(title: "Notification details", icon: "bell.badge.fill", color: .red)
+                SettingsRowText(title: "Notification Details")
             }
             if notificationDetail == .lockScreen, previewsWhenUnlocked == false {
                 Button {
@@ -364,12 +355,12 @@ struct PrivacySettingsView: View {
                         UIApplication.shared.open(url)
                     }
                 } label: {
-                    Label("Set Show Previews to When Unlocked", systemImage: "arrow.up.forward.app")
+                    Text("Set Show Previews to When Unlocked")
+                        .foregroundStyle(Color.tulaBrandFallback)
                 }
             }
         } header: {
-            Text("Notifications")
-                .font(.tula(.subheadline, weight: .medium))
+            SettingsHeader("Notifications")
         } footer: {
             Text(notificationFooter)
                 .font(.tula(.footnote))

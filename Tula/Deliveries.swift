@@ -299,19 +299,24 @@ struct DeliveriesView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.xxl) {
+            VStack(alignment: .leading, spacing: SettingsMetrics.cardGap) {
                 if suppliers.isEmpty {
                     emptyState
                 } else {
                     LegacyNavigationSubtitle(text: summary)
                     FeatureIntroCard(intro: .deliveries)
                     ForEach(suppliers.filter(\.hasEarlierDue)) { EarlierDueCard(supplier: $0) }
-                    VStack(alignment: .leading, spacing: Spacing.md) {
-                        SectionHeader(title: "Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
+                    VStack(alignment: .leading, spacing: SettingsMetrics.headerToCard) {
+                        SettingsHeader("Today · \(Date.now.formatted(.dateTime.weekday(.abbreviated).day()))")
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, SettingsMetrics.rowHorizontal)
                         DeliveriesTimelineCard(suppliers: suppliers)
                     }
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        SectionHeader(title: "This month")
+                    // Related cards in one section sit 8 pt apart; sections are 24 pt apart.
+                    VStack(alignment: .leading, spacing: SettingsMetrics.headerToCard) {
+                        SettingsHeader("This Month")
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, SettingsMetrics.rowHorizontal)
                         ForEach(suppliers) { supplier in
                             NavigationLink {
                                 SupplierDetailView(supplier: supplier)
@@ -329,11 +334,10 @@ struct DeliveriesView: View {
                     }
                 }
             }
-            .adaptiveContentWidth()
-            .padding(.vertical, Spacing.md)
+            .adaptiveContentWidth(compactPadding: 0)
+            .padding(.vertical, Spacing.sm)
         }
-        .background(Color.tulaBackground)
-        .navigationTitle("Daily deliveries")
+        .tulaSettingsPage("Daily Deliveries")
         .tulaNavigationSubtitle(summary)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -349,7 +353,7 @@ struct DeliveriesView: View {
         let tally = supplier.loggedFrom == nil ? supplier.tally() : supplier.loggedThisMonth()
         let category = categories.first { $0.id == supplier.categoryID }
         let tint = supplier.tint(category: category)
-        return Card {
+        return SettingsCard(padding: SettingsMetrics.cardPadding) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(spacing: Spacing.md) {
                     Image(systemName: supplier.symbol(category: category))
@@ -382,27 +386,24 @@ struct DeliveriesView: View {
                                 .lineLimit(1)
                         }
                     }
-                    Image(systemName: "chevron.right")
-                        .font(.tula(.caption, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    SettingsChevron()
                 }
                 if supplier.billingKind == .perDelivery {
                     MonthStrip(supplier: supplier, tint: tint)
                 }
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
     private var emptyState: some View {
-        FeatureHero(intro: .deliveries, actionTitle: "Add a delivery", action: { adding = true })
+        FeatureHero(intro: .deliveries, actionTitle: "Add a Delivery", action: { adding = true })
     }
 
     private func wayToPay(_ s: Supplier) -> String {
-        guard s.loggedFrom != nil else { return "settle up here" }
-        return "pay from \(accounts.first { $0.id == s.accountID }?.name ?? "its account")"
+        guard s.loggedFrom != nil else { return "Settle" }
+        return "Paid from \(accounts.first { $0.id == s.accountID }?.name ?? "its account")"
     }
 
     private func subtitle(_ s: Supplier, _ t: Supplier.Tally) -> String {
@@ -410,10 +411,10 @@ struct DeliveriesView: View {
         var parts = [s.item.isEmpty ? nil : s.item]
         switch s.billingKind {
         case .monthly:
-            parts.append("monthly")
+            parts.append("Monthly")
             if t.skipped > 0 { parts.append("\(t.skipped) \(s.isService ? (t.skipped == 1 ? "leave" : "leaves") : "missed")") }
         case .perDelivery:
-            parts.append("\(t.delivered) \(t.delivered == 1 ? "day" : "days")")
+            parts.append("\(t.delivered) \(t.delivered == 1 ? "Delivery" : "Deliveries")")
             if t.skipped > 0 { parts.append("\(t.skipped) \(s.missedWord.lowercased())") }
             if t.extra > 0 { parts.append("\(t.extra) extra") }
         }
@@ -490,7 +491,7 @@ struct SupplierDetailView: View {
                         if supplier.hasEarlierDue { EarlierDueCard(supplier: supplier) }
                         loggedCard
                     } else {
-                        Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
+                        Card(padding: Spacing.lg, cornerRadius: SettingsMetrics.cardRadius) {
                             VStack(alignment: .leading, spacing: Spacing.md) {
                                 HStack(alignment: .bottom) {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -529,7 +530,7 @@ struct SupplierDetailView: View {
                 }
 
                 if supplier.billingKind == .perDelivery {
-                    Card(padding: Spacing.md, cornerRadius: CornerRadius.large) {
+                    Card(padding: Spacing.md, cornerRadius: SettingsMetrics.cardRadius) {
                         DeliveryCalendar(supplier: supplier, monthOffset: $monthOffset) { day in
                             Haptics.selection()
                             DeliveryBook.change(supplier, days: [day], in: context) { $0.cycle(day) }
@@ -594,7 +595,7 @@ struct SupplierDetailView: View {
     private var loggedCard: some View {
         let logged = supplier.loggedThisMonth()
         let account = accounts.first { $0.id == supplier.accountID }
-        return Card(padding: Spacing.lg, cornerRadius: CornerRadius.large) {
+        return Card(padding: Spacing.lg, cornerRadius: SettingsMetrics.cardRadius) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 2) {

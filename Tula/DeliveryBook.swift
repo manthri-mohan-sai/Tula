@@ -337,10 +337,10 @@ struct EarlierDueCard: View {
             }
             .padding(.top, Spacing.xs)
         }
-        .padding(Spacing.md)
+        .padding(SettingsMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.tulaBrandFallback.opacity(0.1),
-                    in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: SettingsMetrics.cardRadius, style: .continuous))
     }
 
     /// "9 deliveries, 9 Dec – 21 Dec".
