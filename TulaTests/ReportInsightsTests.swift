@@ -233,8 +233,8 @@ struct ReportInsightsTests {
         #expect(ReportRules.kind(ofCategory: "Fdance") == .spend)
     }
 
-    @Test("set-aside is excluded from spend and reported separately")
-    func builderExcludesSetAside() {
+    @Test("investments count as spend and are also called out as set aside")
+    func builderReportsSetAside() {
         let investments = UUID()
         let food = UUID()
         let expenses = [
@@ -248,12 +248,12 @@ struct ReportInsightsTests {
         let report = MonthlyReportBuilder.build(month: TestCalendar.day(2026, 11, 15), expenses: expenses,
                                                 budgets: [], noSpendKeys: [], streakDays: 0,
                                                 currency: "INR", calendar: calendar)
-        #expect(report.total == 100_000)
-        #expect(report.topCategories.map(\.name) == ["Food"])
+        #expect(report.total == 4_050_001)
+        #expect(report.topCategories.map(\.name) == ["Investments", "Food"])
         #expect(report.setAside?.total == 3_950_001)
-        #expect(report.verdict?.tone == .great)
+        #expect(report.verdict?.tone == .watch)
         #expect(report.wins?.contains { $0.kind == "setAside" } == true)
-        #expect(report.biggestExpense?.category == "Food")
+        #expect(report.biggestExpense?.category == "Investments")
     }
 
     @Test("amounts are whole rupees with Indian grouping")

@@ -327,8 +327,8 @@ struct TulaAITransportTests {
         #expect(!TulaAIQuota.markExhausted(for: .parseText, error: .unavailable, now: day))
     }
 
-    @Test("receipt without an image never reaches Tula AI")
-    func receiptNeedsImage() async {
+    @Test("receipt text reaches Tula AI as a document, never as an empty image")
+    func receiptTextIsADocument() async {
         let recorder = Recorder()
         TulaAIBridge.transport = TulaAITransport { request in
             recorder.requests.append(request)
@@ -336,9 +336,10 @@ struct TulaAITransportTests {
         }
         defer { TulaAIBridge.transport = nil }
 
-        let result = await CloudAIParser.parseReceipt("TOTAL 140", categories: categories,
-                                                      backend: .tulaAI(includeReceiptItems: false))
-        #expect(result == nil)
-        #expect(recorder.requests.isEmpty)
+        _ = await CloudAIParser.parseReceipt("TOTAL 140", categories: categories,
+                                             backend: .tulaAI(includeReceiptItems: false))
+        #expect(recorder.requests.count == 1)
+        #expect(recorder.requests.first?.v2?.document == "TOTAL 140")
+        #expect(recorder.requests.first?.imageBase64 == nil)
     }
 }

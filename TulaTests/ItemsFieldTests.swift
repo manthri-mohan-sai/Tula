@@ -60,7 +60,10 @@ struct ItemsFieldTests {
         let tally = ItemsTally.of(rows, tax: 92, discount: 0, expense: 993)
         #expect(tally?.matches == true)
         #expect(ItemsTally.of(rows, tax: 0, discount: 0, expense: 993)?.gap == 92)
-        #expect(ItemsTally.of(rows, tax: 92, discount: 50, expense: 993)?.gap == 50)
+        // The lines were printed after the discount: counting it again would leave ₹50 unexplained.
+        #expect(ItemsTally.of(rows, tax: 92, discount: 50, expense: 993)?.matches == true)
+        // No reading of the bill adds up, so the gap is as printed.
+        #expect(ItemsTally.of(rows, tax: 92, discount: 50, expense: 1500)?.gap == 557)
     }
 
     @Test("no prices, nothing to check")

@@ -21,7 +21,7 @@ struct EntitlementsTests {
             "usage": ["month": "2027-01", "scans": 2, "aiCredits": 21,
                       "today": ["scans": 1, "aiCredits": 4], "fairUsePct": 72],
             "features": ["byok", "pdfExport", "scanCloud", "receiptItems", "tulaAi", "askTula", "aiReview",
-                         "privateExpenses", "privateVault"],
+                         "privateExpenses", "privateVault", "cloudBackup", "cloudSync"],
             "tulaId": "AB12-CD34", "serverTime": 1_767_225_600_000,
         ]
         let entitlements = try Entitlements.decode(jsonObject: json)

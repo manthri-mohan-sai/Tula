@@ -47,7 +47,7 @@ struct ExpenseFilterTests {
         var filter = ExpenseFilter()
         filter.hasReceipt = true
         let withPhoto = Expense(amount: 1)
-        withPhoto.receiptImageData = Data([1])
+        withPhoto.setReceipt(Data([1]))
         #expect(filter.matches(withPhoto))
         #expect(!filter.matches(Expense(amount: 1)))
     }
