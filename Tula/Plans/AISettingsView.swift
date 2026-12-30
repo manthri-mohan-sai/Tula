@@ -242,7 +242,7 @@ struct AIUsageSection: View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 if AIReaderUsage.isPaidPro(e) {
-                    proBar(e)
+                    TulaAIAllowanceBar(entitlements: e)
                 } else {
                     meter("Entries", used: e.usage.aiCredits, cap: e.limits.aiCreditsPerMonth)
                     meter("Receipts", used: e.usage.scans, cap: e.limits.scanPerMonth)
@@ -274,7 +274,15 @@ struct AIUsageSection: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func proBar(_ e: Entitlements) -> some View {
+}
+
+/// Paid Pro's allowance: one bar with no numbers (Pro's limit is a fair-use budget, so no figure is promised).
+/// Shared by Settings › Tula AI and Settings › Plan.
+struct TulaAIAllowanceBar: View {
+    let entitlements: Entitlements
+
+    var body: some View {
+        let e = entitlements
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Tula AI Allowance").font(.tula(.subheadline))

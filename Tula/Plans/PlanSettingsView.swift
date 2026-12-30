@@ -235,7 +235,11 @@ struct PlanSettingsView: View {
                         .tint(Color.tulaBrandFallback)
                         .accessibilityLabel("Trial progress")
                 }
-                ForEach(status.meters) { meter in meterView(meter) }
+                if AIReaderUsage.isPaidPro(store.current) {
+                    TulaAIAllowanceBar(entitlements: store.current)
+                } else {
+                    ForEach(status.meters) { meter in meterView(meter) }
+                }
                 if let note = status.note, !note.isEmpty {
                     Text(note)
                         .font(.tula(.footnote))
