@@ -242,6 +242,25 @@ enum SmartExpenseParser {
         return nil
     }
 
+    /// Whether anyone may correct a misheard sentence. Apple's on-device model isn't asked: it can't be trusted with this.
+    static func canRepairVoice(_ said: String) -> Bool {
+        routes(for: .repair, input: said).contains { $0 != .onDeviceModel }
+    }
+
+    /// The sentence as it was probably said, from the first reader that answers.
+    static func repairVoice(_ heard: String, alternatives: [String], accounts: [AccountEntry]) async -> String? {
+        for route in routes(for: .repair, input: ([heard] + alternatives).joined(separator: " ")) {
+            let backend: CloudAIParser.Backend
+            switch route {
+            case .tulaAI: backend = .tulaAI(includeReceiptItems: false)
+            case .byok(let provider): backend = .byok(byokConfig(provider))
+            case .onDeviceModel: continue
+            }
+            if let text = await CloudAIParser.repairVoice(heard, alternatives: alternatives, accounts: accounts, backend: backend) { return text }
+        }
+        return nil
+    }
+
     /// Multi-expense voice parse. Extracts TWO or more expenses from a
     /// single voice transcript that contains conjunctions ("350 food and
     /// 400 groceries"). Uses a single FM call so the model can apply

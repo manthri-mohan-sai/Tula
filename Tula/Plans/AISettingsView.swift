@@ -410,7 +410,7 @@ enum AIReaderUsage {
 /// so the two can't drift. Both readers get the context `FMContextBuilder.cloudContext` builds.
 enum AISharing {
     static let included = [
-        "The text you type or the voice transcript, or the receipt image",
+        "The text you type or the voice transcript (with other ways it may have been heard), or the receipt image",
         "Category, subcategory and account names. Account numbers: last 4 digits only",
         "Shops you use often and their usual amounts",
         "Past corrections, and today's date and time",

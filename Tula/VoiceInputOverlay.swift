@@ -75,6 +75,8 @@ struct VoiceInputOverlay: View {
     @State private var parsedMerchants: [String] = []
     /// The other whole reading, when it could be one expense or two.
     @State private var alternative: [ExpenseDraft] = []
+    /// A misheard word was corrected. Holds the reading of what was really heard, for Undo.
+    @State private var correction: (fix: VoiceRepair.Fix, heard: ExpenseReading, odd: [String])?
 
     // Word gathering animation
     @State private var wordGatheringActive = false
@@ -661,6 +663,12 @@ struct VoiceInputOverlay: View {
                 .padding(.horizontal, Spacing.xl)
                 .padding(.top, Spacing.md)
 
+            if let correction {
+                correctionRow(correction.fix.text)
+                    .padding(.horizontal, Spacing.xl)
+                    .padding(.top, Spacing.xs)
+            }
+
             Spacer(minLength: Spacing.md)
 
             if !alternative.isEmpty {
@@ -785,6 +793,40 @@ struct VoiceInputOverlay: View {
         .accessibilityLabel("You said: \(frozenTranscript)")
     }
 
+    /// What it was read as instead, and the way back.
+    private func correctionRow(_ text: String) -> some View {
+        VStack(spacing: 0) {
+            Text("Read as “\(text)”")
+                .font(.tula(.caption))
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Haptics.selection()
+                undoCorrection()
+            } label: {
+                Text("Undo")
+                    .font(.tula(.caption, weight: .semibold))
+                    .foregroundStyle(Color.tulaBrandFallback)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Undo, use what was heard")
+        }
+    }
+
+    private func undoCorrection() {
+        guard let correction else { return }
+        EntryRepairMemory().markFine(correction.odd)
+        alternative = correction.heard.alternative
+        usedProviderLabel = "On-device"
+        withAnimation(AppAnimation.snappy) {
+            show(cards(for: correction.heard))
+            self.correction = nil
+        }
+    }
+
     private var draftsTotal: Double { drafts.reduce(0) { $0 + $1.amount } }
 
     private var canSaveResult: Bool {
@@ -799,6 +841,8 @@ struct VoiceInputOverlay: View {
     /// Commit the result — all valid drafts for multi-expense, or the single
     /// draft otherwise — then dismiss.
     private func commitResult() {
+        // Saved as corrected, so the same mishearing is fixed on this phone next time.
+        if let correction { EntryRepairMemory().learn(heard: frozenTranscript, fixed: correction.fix.text) }
         if !drafts.isEmpty {
             for (index, draft) in drafts.enumerated() where draft.isValid {
                 learnMerchantCorrection(from: draft, at: index)
@@ -855,6 +899,7 @@ struct VoiceInputOverlay: View {
         draft = nil
         drafts = []
         alternative = []
+        correction = nil
         classifiedWords = []
         revealedWordCount = 0
         wordGatheringActive = false
@@ -983,10 +1028,12 @@ struct VoiceInputOverlay: View {
         }
 
         // On-device and deterministic: the same reading every surface uses.
-        let reading = ExpenseInterpreter(
+        let interpreter = ExpenseInterpreter(
             accounts: accounts, categories: categories,
             merchantRules: merchantRules, defaultAccount: defaultAccount
-        ).read(rawText, alternatives: speech.alternatives)
+        )
+        let alternatives = speech.alternatives
+        let reading = interpreter.read(rawText, alternatives: alternatives)
 
         // Classify words for the reveal animation.
         classifiedWords = Self.classifyWords(raw: rawText, parsed: reading.drafts.first)
@@ -995,7 +1042,7 @@ struct VoiceInputOverlay: View {
         revealedWordCount = 0
         animateWordReveal()
 
-        Task { await reveal(reading, rawText: rawText) }
+        Task { await reveal(reading, rawText: rawText, alternatives: alternatives, interpreter: interpreter) }
     }
 
     private func animateWordReveal() {
@@ -1012,7 +1059,7 @@ struct VoiceInputOverlay: View {
     }
 
     @MainActor
-    private func reveal(_ reading: ExpenseReading, rawText: String) async {
+    private func reveal(_ heard: ExpenseReading, rawText: String, alternatives: [String], interpreter: ExpenseInterpreter) async {
         let startedAt = Date()
         // The parse is instant/deterministic; keep just enough of a beat for the
         // reveal to read as intentional, not a stall. Snappy > padded.
@@ -1026,18 +1073,28 @@ struct VoiceInputOverlay: View {
             }
         }
 
-        // Transparency only — parsing itself is fully on-device / deterministic.
+        // Parsing is on-device; the label changes only when AI corrected a word or filled a gap.
         withAnimation(.easeIn(duration: 0.3)) { usedProviderLabel = "On-device" }
 
-        var produced = reading.drafts
-        if !produced.isEmpty { produced[0].question = produced[0].question ?? reading.question }
+        let outcome = await VoiceRepair.check(heard, heard: rawText, alternatives: alternatives, interpreter: interpreter)
+        var reading = heard, isOnline = true
+        switch outcome {
+        case .fixed(let fix):
+            reading = fix.reading
+            correction = (fix, heard, interpreter.unknownItems(in: heard))
+            if fix.byAI { withAnimation(.easeIn(duration: 0.3)) { usedProviderLabel = "AI-assisted" } }
+        case .unanswered: isOnline = false
+        case .notNeeded, .unchanged: break
+        }
+        var produced = cards(for: reading)
 
         // P4 — optional grounded LLM assist. Only fires for a single expense
         // that's missing a category AND an engine is configured (user's AI, or
         // Apple FM). It fills ONLY the gap; deterministic amount/account/date
         // and any resolved category are never touched. With no engine, this is
         // skipped entirely and the deterministic result stands.
-        produced = await assistFillingMerchant(produced, rawText: rawText)
+        // Not after a check that went unanswered: that would be a second wait for the same slow network.
+        if isOnline { produced = await assistFillingMerchant(produced, rawText: rawText) }
 
         withAnimation(AppAnimation.snappy) { processingStep = .almostReady }
         let elapsed = Date().timeIntervalSince(startedAt)
@@ -1088,6 +1145,13 @@ struct VoiceInputOverlay: View {
                 showResultButtons = true
             }
         }
+    }
+
+    /// The reading's drafts, with its overall question on the first card.
+    private func cards(for reading: ExpenseReading) -> [ExpenseDraft] {
+        var drafts = reading.drafts
+        if !drafts.isEmpty { drafts[0].question = drafts[0].question ?? reading.question }
+        return drafts
     }
 
     /// Puts a reading on the cards and remembers its merchants, so an edit can be learned on save.

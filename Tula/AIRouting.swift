@@ -24,11 +24,13 @@ import Foundation
 /// `ai` callable task names (CONTRACT.md).
 nonisolated enum TulaAITask: String, Sendable, CaseIterable {
     case parseText, parseVoice, receipt, review
+    /// One misheard spoken sentence, corrected (CONTRACT.md v3.1).
+    case repair
 
     /// Feature that entitles the task on Tula AI.
     var requiredFeature: PlanFeature {
         switch self {
-        case .parseText, .parseVoice: return .tulaAi
+        case .parseText, .parseVoice, .repair: return .tulaAi
         case .receipt: return .scanCloud
         case .review: return .aiReview
         }
@@ -36,7 +38,11 @@ nonisolated enum TulaAITask: String, Sendable, CaseIterable {
 
     /// Server quota bucket the task draws from.
     var quotaBucket: TulaAIQuota.Bucket {
-        self == .receipt ? .scans : .credits
+        switch self {
+        case .receipt: return .scans
+        case .repair: return .repairs
+        case .parseText, .parseVoice, .review: return .credits
+        }
     }
 }
 
@@ -251,9 +257,11 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
     struct Account: Equatable, Sendable { let name: String; let kind: String; let last4: String? }
     struct Page: Equatable, Sendable { let base64: String; let mime: String }
 
-    /// parseText | parseVoice | parseVoiceMulti | receipt
+    /// parseText | parseVoice | parseVoiceMulti | receipt | repair
     var task: String
     var text: String?
+    /// Repair only: the recogniser's other transcripts, best first.
+    var alternatives: [String] = []
     var categories: [String]
     var accounts: [Account] = []
     var context: TulaAICloudContext = .empty
@@ -300,6 +308,7 @@ nonisolated struct TulaAIV2Input: Equatable, Sendable {
             "ranges": Array(context.ranges.prefix(10)).map { ["merchant": String($0.merchant.prefix(60)), "low": $0.low, "high": $0.high] },
         ]
         if let text { input["text"] = String(text.prefix(4_000)) }
+        if !alternatives.isEmpty { input["alternatives"] = alternatives.prefix(3).map { String($0.prefix(300)) } }
         if let document {
             input["document"] = String(document.prefix(Self.maxDocumentChars))
             return input
@@ -597,7 +606,7 @@ nonisolated enum ByokPreferences {
 /// month so we stop calling the server and parse on device instead.
 nonisolated enum TulaAIQuota {
     nonisolated enum Bucket: String, Sendable {
-        case scans, credits
+        case scans, credits, repairs
     }
 
     private static func key(_ bucket: Bucket) -> String { "tulaAI.quotaExhausted.\(bucket.rawValue)" }
@@ -627,7 +636,7 @@ nonisolated enum TulaAIQuota {
     }
 
     /// Marks the buckets an error closes: a daily or monthly limit closes the
-    /// task's own bucket, fair use closes both. Returns true when something
+    /// task's own bucket, fair use closes all. Returns true when something
     /// was newly marked (toast once).
     @discardableResult
     static func markExhausted(for task: TulaAITask, error: TulaAIError, now: Date = .now) -> Bool {
@@ -636,7 +645,8 @@ nonisolated enum TulaAIQuota {
         switch error {
         case .quotaExhausted: buckets = [task.quotaBucket]; period = monthKey(for: now)
         case .dailyLimit: buckets = [task.quotaBucket]; period = dayKey(for: now)
-        case .fairUseReached: buckets = [.scans, .credits]; period = monthKey(for: now)
+        // A repair is a background check: it must not close scans and entries without a word.
+        case .fairUseReached: buckets = task == .repair ? [.repairs] : [.scans, .credits, .repairs]; period = monthKey(for: now)
         default: return false
         }
         // A bucket closed for the day still takes a month-long close: the
@@ -654,7 +664,7 @@ nonisolated enum TulaAIQuota {
 
     static func clear() {
         let defaults = UserDefaults(suiteName: AIAppGroup.id)
-        for bucket in [Bucket.scans, .credits] {
+        for bucket in [Bucket.scans, .credits, .repairs] {
             defaults?.removeObject(forKey: key(bucket))
         }
     }
@@ -682,7 +692,7 @@ nonisolated struct AIUsageCounters: Equatable, Sendable {
         switch task {
         case .parseText, .parseVoice: key = expensesKey
         case .receipt: key = receiptsKey
-        case .review: return
+        case .review, .repair: return
         }
         defaults.set(defaults.integer(forKey: key) + count, forKey: key)
     }
