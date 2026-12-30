@@ -11,6 +11,8 @@ struct EntryParser {
     let defaultAccount: Account?
     var referenceDate = Date()
     var knownMerchants: [String] = []
+    /// See `CategoryReader.remembered`.
+    var rememberedItems: [String: Category] = [:]
     var lexicon = ParserLexicon.standard
     var intents = IntentWords.standard
 
@@ -30,7 +32,7 @@ struct EntryParser {
         let portion = settlePortions(annotated.filter { if case .word(let w) = $0 { return !verbs.contains(w.lowercased()) }; return true })
 
         let decoded = EntrySegmenter(lexicon: lexicon).decode(portion.elements)
-        let category = CategoryReader(categories: active, rules: merchantRules)
+        let category = CategoryReader(categories: active, rules: merchantRules, remembered: rememberedItems)
         let reader = SlotReader(parser: self, category: category, payVerb: tokens.contains { lexicon.payVerbs.contains($0.norm) })
         var (drafts, alternative) = decoded.segments.isEmpty ? ([], []) : reader.read(decoded)
         if drafts.isEmpty, let card = cardForUnclearFigure(tokens, annotated, reader) { drafts = [card] }

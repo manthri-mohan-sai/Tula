@@ -24,6 +24,17 @@ struct ExpenseDraft: Equatable {
     var question: String? = nil
     /// Other amounts it could be, best first.
     var amountChoices: [Double] = []
+    /// Categories it could be, likeliest first. Empty when there is no doubt.
+    var categoryChoices: [Category] = []
+    /// The person chose the category, so it is worth remembering.
+    var categoryPicked = false
+
+    mutating func pick(_ category: Category) {
+        self.category = category
+        confidence.category = .high
+        categoryChoices = []
+        categoryPicked = true
+    }
 
     /// The person has said what the amount is.
     mutating func settle(amount: Double) {
@@ -44,7 +55,9 @@ struct ExpenseDraft: Equatable {
         lhs.account?.id == rhs.account?.id &&
         lhs.confidence == rhs.confidence &&
         lhs.question == rhs.question &&
-        lhs.amountChoices == rhs.amountChoices
+        lhs.amountChoices == rhs.amountChoices &&
+        lhs.categoryChoices.map(\.id) == rhs.categoryChoices.map(\.id) &&
+        lhs.categoryPicked == rhs.categoryPicked
     }
 
     var isValid: Bool { AmountLimits.isAcceptable(amount) && account != nil }
@@ -99,6 +112,9 @@ struct EditableExpenseCard: View {
             divider(catColor.opacity(0.12), inset: Spacing.xxl)
             amountField
             DraftQuestion(draft: $draft, currencyCode: currencyCode)
+                .padding(.horizontal, Spacing.lg)
+                .padding(.bottom, Spacing.sm)
+            CategoryQuestion(choices: draft.categoryChoices) { draft.pick($0) }
                 .padding(.horizontal, Spacing.lg)
                 .padding(.bottom, Spacing.sm)
             itemsSection
@@ -228,7 +244,7 @@ struct EditableExpenseCard: View {
         ForEach(activeCategories, id: \.id) { category in
             Button {
                 Haptics.selection()
-                draft.category = category
+                draft.pick(category)
             } label: {
                 Label(category.name, systemImage: category.iconKey)
             }

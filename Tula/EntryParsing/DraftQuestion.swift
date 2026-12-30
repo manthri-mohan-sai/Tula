@@ -41,6 +41,41 @@ struct DraftQuestion: View {
     }
 }
 
+/// The words point to more than one category: each is one tap away. Saving without answering keeps the first.
+struct CategoryQuestion: View {
+    let choices: [Category]
+    let onPick: (Category) -> Void
+
+    var body: some View {
+        if choices.count > 1 {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Label("Which category?", systemImage: "questionmark.circle.fill")
+                    .font(.tula(.caption, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Spacing.sm) {
+                        ForEach(choices, id: \.id) { category in
+                            Button {
+                                Haptics.selection()
+                                onPick(category)
+                            } label: {
+                                Label(category.name, systemImage: category.iconKey)
+                                    .font(.tula(.subheadline, weight: .semibold))
+                                    .foregroundStyle(Color.orange)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 44)
+                                    .background(Capsule().fill(Color.orange.opacity(0.15)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// Swaps to the other whole reading: two expenses instead of one, or the reverse.
 struct SwitchReadingButton: View {
     let count: Int

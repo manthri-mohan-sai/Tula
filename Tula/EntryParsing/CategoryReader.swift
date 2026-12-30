@@ -4,6 +4,11 @@ import Foundation
 struct CategoryReader {
     let categories: [Category]
     let rules: [MerchantRule]
+    /// Item → the category the person once picked for it, keyed by `rememberedKey`.
+    var remembered: [String: Category] = [:]
+
+    /// "Butter Chicken" and "butter chickens" are the same item.
+    static func rememberedKey(_ name: String) -> String { ItemTaxonomy.words(name).map(ItemTaxonomy.singular).joined(separator: " ") }
 
     func isThing(_ word: String) -> Bool { EntryVocabulary.isItem(word) || CategoryClassifier.classify(word, into: categories) != nil }
 
@@ -12,9 +17,29 @@ struct CategoryReader {
         name.split(separator: " ").contains { EntryVocabulary.isItem(String($0)) } || CategoryClassifier.classify(name, into: categories) != nil || byRule(name) != nil
     }
 
+    /// The category, and the others it could be. More than one choice means the words disagree, so the card offers them.
+    func read(items: [String], shop: String?) -> (field: ParsedField<Category?>, choices: [Category]) {
+        let sure = field(items: items, shop: shop)
+        guard let picked = sure.value, sure.confidence < .high || shop == nil else { return (sure, []) }
+        var choices = [picked]
+        func offer(_ c: Category?) { if let c, !choices.contains(where: { $0 === c }) { choices.append(c) } }
+        if let shop {
+            if sure.confidence == .low { offer(of(shop: shop)) }
+        } else {
+            items.forEach { offer(remembered[Self.rememberedKey($0)] ?? of(items: [$0])) }
+            if items.count == 1, picked.name == "Groceries", remembered[Self.rememberedKey(items[0])] == nil, EntryVocabulary.mayBeDish(items[0]) {
+                offer(categories.first { $0.name == "Food" })
+            }
+        }
+        guard choices.count > 1 else { return (sure, []) }
+        return (ParsedField(value: picked, confidence: .low), Array(choices.prefix(3)))
+    }
+
     func field(items: [String], shop: String?) -> ParsedField<Category?> {
         // A rule the person made for this shop beats every shipped list.
         if let shop, let own = byRule(shop.lowercased(), userOnly: true) { return ParsedField(value: own, confidence: .high) }
+        let known = items.map { remembered[Self.rememberedKey($0)] }
+        if let first = known.first, let c = first, known.allSatisfy({ $0 === c }) { return ParsedField(value: c, confidence: .high) }
         if let c = of(items: items) {
             let shopSays = shop.flatMap(of(shop:))
             return ParsedField(value: c, confidence: shopSays == nil || shopSays === c ? .high : .low)
@@ -100,7 +125,18 @@ enum EntryVocabulary {
         if isMedical(head), words.dropLast().contains(where: ailments.contains) { return "Health" }
         // A rice bag is rice. A school bag is a bag.
         if head == "bag", words.dropLast().contains(where: isGrocery) { return nil }
+        // "Ginger tea" is a cup of it. A pack is "tea powder".
+        if ["tea", "coffee", "juice"].contains(head) { return "Food" }
         return heads[head]
+    }
+
+    private static let phrases = Set(ItemTaxonomy.table.flatMap { $0.subcategories.flatMap(\.keywords) }.filter { $0.contains(" ") })
+    private static let dishHeads = Set((ItemTaxonomy.table.first { $0.category == "Food" }?.subcategories ?? []).flatMap(\.keywords).map(ItemTaxonomy.singular)).intersection(groceries)
+    /// "butter chicken" could be a dish or the ingredients. "Toor dal" is listed, so it is known.
+    static func mayBeDish(_ name: String) -> Bool {
+        let words = ItemTaxonomy.words(name)
+        guard words.count > 1, !phrases.contains(words.joined(separator: " ")), let head = words.last else { return false }
+        return dishHeads.contains(ItemTaxonomy.singular(head))
     }
 
     static func isGrocery(_ w: String) -> Bool { groceries.contains(w) || groceries.contains(ItemTaxonomy.singular(w)) }

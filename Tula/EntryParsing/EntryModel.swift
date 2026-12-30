@@ -48,6 +48,8 @@ struct EntryDraft {
     var items: [ItemDraft]
     var account: ParsedField<Account?>
     var category: ParsedField<Category?>
+    /// The categories it could be, likeliest first, when the words point to more than one.
+    var categoryChoices: [Category] = []
     var date: ParsedField<Date>
     /// Who or what it was for: "For Sunitha".
     var note: String? = nil

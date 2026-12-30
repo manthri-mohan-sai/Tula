@@ -49,6 +49,7 @@ struct VoiceInputOverlay: View {
     let accounts: [Account]
     let categories: [Category]
     let merchantRules: [MerchantRule]
+    var itemRules: [ItemRule] = []
     let defaultAccount: Account?
     let currencyCode: String
     let topMerchants: [String]
@@ -846,6 +847,7 @@ struct VoiceInputOverlay: View {
         if !drafts.isEmpty {
             for (index, draft) in drafts.enumerated() where draft.isValid {
                 learnMerchantCorrection(from: draft, at: index)
+                ItemRules.learn(from: draft, in: modelContext)
             }
             let expenses = createExpenses()
             if !expenses.isEmpty {
@@ -854,7 +856,10 @@ struct VoiceInputOverlay: View {
                 onSaveMany(expenses)
             }
         } else if let expense = createExpense() {
-            if let d = draft { learnMerchantCorrection(from: d, at: 0) }
+            if let d = draft {
+                learnMerchantCorrection(from: d, at: 0)
+                ItemRules.learn(from: d, in: modelContext)
+            }
             Haptics.success()
             SoundEffects.voiceEnd()
             onSave(expense)
@@ -1030,7 +1035,7 @@ struct VoiceInputOverlay: View {
         // On-device and deterministic: the same reading every surface uses.
         let interpreter = ExpenseInterpreter(
             accounts: accounts, categories: categories,
-            merchantRules: merchantRules, defaultAccount: defaultAccount
+            merchantRules: merchantRules, defaultAccount: defaultAccount, itemRules: itemRules
         )
         let alternatives = speech.alternatives
         let reading = interpreter.read(rawText, alternatives: alternatives)

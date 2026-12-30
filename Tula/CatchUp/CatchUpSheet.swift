@@ -17,6 +17,7 @@ struct CatchUpSheet: View {
     let accounts: [Account]
     let categories: [Category]
     let merchantRules: [MerchantRule]
+    var itemRules: [ItemRule] = []
     let defaultAccount: Account?
     let currencyCode: String
 
@@ -587,6 +588,7 @@ struct CatchUpSheet: View {
                 categories: categories,
                 merchantRules: merchantRules,
                 defaultAccount: defaultAccount,
+                itemRules: itemRules,
                 referenceDate: reference
             ).interpret(text)
         }

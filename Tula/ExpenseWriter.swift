@@ -90,6 +90,7 @@ enum ExpenseWriter {
                 expense.items = draft.items.map { LineItem($0) }
             }
             built.append(expense)
+            if options.learn { ItemRules.learn(from: draft, in: context) }
         }
 
         return commit(built: built, in: context, options: options, budgets: budgets)

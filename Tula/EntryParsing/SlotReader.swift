@@ -395,13 +395,14 @@ struct SlotReader {
     private func finish(_ bill: Bill) -> EntryDraft {
         let shop = bill.parts.first { $0.merchant != nil }
         let account = bill.parts.compactMap(\.account).first
+        let kind = category.read(items: bill.items.map(\.name), shop: shop?.merchant)
         return EntryDraft(
             amount: ParsedField(value: bill.amount, confidence: bill.question == nil ? .high : .low, question: bill.question),
             amountChoices: bill.parts.flatMap(\.choices),
             merchant: ParsedField(value: shop?.merchant?.capitalized, confidence: shop == nil ? .low : (shop!.markedMerchant ? .high : .medium)),
             items: bill.items,
             account: ParsedField(value: account?.account, confidence: account?.confidence ?? .low, question: account?.question.map { EntryQuestion(kind: .account, text: $0) }),
-            category: category.field(items: bill.items.map(\.name), shop: shop?.merchant),
+            category: kind.field, categoryChoices: kind.choices,
             date: date(bill.parts.compactMap(\.date).first, clock: bill.parts.compactMap(\.clock).first),
             note: bill.parts.compactMap(\.purpose).first,
             groupingUnsure: bill.unsure)

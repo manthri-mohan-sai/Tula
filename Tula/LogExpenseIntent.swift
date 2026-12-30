@@ -87,7 +87,8 @@ struct LogExpenseIntent: AppIntent {
             accounts: accounts,
             categories: categories,
             merchantRules: merchantRules,
-            defaultAccount: defaultAccount
+            defaultAccount: defaultAccount,
+            itemRules: (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
         )
         let reading = interpreter.read(expenseDescription)
         let drafts = reading.drafts.filter { $0.isValid }

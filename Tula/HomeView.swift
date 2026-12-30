@@ -66,6 +66,7 @@ struct HomeView: View {
     @Query(sort: [SortDescriptor(\Account.sortOrder), SortDescriptor(\Account.createdAt)]) private var queriedAccounts: [Account]
     @Query(sort: \Category.sortOrder) private var queriedCategories: [Category]
     @Query private var allMerchantRules: [MerchantRule]
+    @Query private var allItemRules: [ItemRule]
     @Query private var queriedRecurringRules: [RecurringRule]
     @Query(filter: #Predicate<Budget> { $0.isActive == true }) private
         var queriedBudgets: [Budget]
@@ -789,6 +790,7 @@ struct HomeView: View {
                         accounts: allAccounts.filter { !$0.isArchived },
                         categories: allCategories.filter { !$0.isArchived },
                         merchantRules: allMerchantRules,
+                        itemRules: allItemRules,
                         defaultAccount: defaultAccount,
                         currencyCode: currencyCode,
                         topMerchants: frequentMerchantNames,
@@ -853,6 +855,7 @@ struct HomeView: View {
                     accounts: allAccounts,
                     categories: allCategories,
                     merchantRules: allMerchantRules,
+                    itemRules: allItemRules,
                     defaultAccount: defaultAccount,
                     currencyCode: currencyCode,
                     onCommitDrafts: commitCatchUp,
@@ -1473,6 +1476,7 @@ struct HomeView: View {
             accounts: allAccounts,
             categories: allCategories,
             merchantRules: allMerchantRules,
+            itemRules: allItemRules,
             defaultAccount: defaultAccount,
             currencyCode: currencyCode,
             onSaveDrafts: { expenses in
@@ -3716,6 +3720,7 @@ private struct QuickLogBar: View {
     let accounts: [Account]
     let categories: [Category]
     let merchantRules: [MerchantRule]
+    let itemRules: [ItemRule]
     let defaultAccount: Account?
     let currencyCode: String
     /// Save callback for typed input — receives the fully-built expenses
@@ -3735,6 +3740,7 @@ private struct QuickLogBar: View {
 
     @State private var input: String = ""
     @FocusState private var focused: Bool
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Inline corrections applied to the live single-expense preview without
     /// retyping. Cleared whenever the field is cleared/submitted.
@@ -3757,7 +3763,7 @@ private struct QuickLogBar: View {
     private var drafts: [ExpenseDraft] {
         guard parsedDrafts.count == 1 else { return parsedDrafts }
         var produced = parsedDrafts
-        if let categoryOverride { produced[0].category = categoryOverride }
+        if let categoryOverride { produced[0].pick(categoryOverride) }
         if let accountOverride { produced[0].account = accountOverride }
         return produced
     }
@@ -3792,7 +3798,8 @@ private struct QuickLogBar: View {
             accounts: accounts,
             categories: categories,
             merchantRules: merchantRules,
-            defaultAccount: defaultAccount
+            defaultAccount: defaultAccount,
+            itemRules: itemRules
         ).read(text)
         parsedDrafts = reading.drafts
         // A doubt about the entry as a whole belongs to its first card.
@@ -4084,6 +4091,7 @@ private struct QuickLogBar: View {
                     ),
                     currencyCode: currencyCode
                 )
+                CategoryQuestion(choices: only.categoryChoices) { categoryOverride = $0 }
                 HStack(spacing: Spacing.sm) {
                     categoryPill(only.category)
                     accountPill(only.account)
@@ -4296,6 +4304,7 @@ private struct QuickLogBar: View {
             e.items = d.items.map { LineItem($0) }
             return e
         }
+        ds.forEach { ItemRules.learn(from: $0, in: modelContext) }
         onSaveDrafts(expenses)
         clearInput()
     }

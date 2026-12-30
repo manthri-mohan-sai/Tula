@@ -164,6 +164,35 @@ struct ExpenseInterpreterTests {
         #expect(drafts.first?.items.count == items)
     }
 
+    @Test("words that point to two categories offer both", arguments: [
+        ("milk and medicines 400", ["Groceries", "Health"]), ("butter chicken 300", ["Groceries", "Food"]),
+        ("milk 60", []), ("ginger tea 20", []), ("toor dal 180", []), ("milk and bread 90", []), ("chicken biryani 250", []), ("BP and sugar medicines 1020", []),
+    ] as [(String, [String])])
+    func categoryDoubt(text: String, choices: [String]) {
+        let draft = read(text).drafts.first
+        #expect(Set(draft?.categoryChoices.map(\.name) ?? []) == Set(choices))
+        #expect((draft?.confidence.category == .low) == !choices.isEmpty)
+        // Doubt about the category never stops a save.
+        #expect(read(text).question == nil)
+    }
+
+    @Test("a category picked once for an item is used from then on")
+    func rememberedItem() throws {
+        let food = try #require(categories.first { $0.name == "Food" }), transport = try #require(categories.first { $0.name == "Transport" })
+        let rules = [ItemRule(pattern: "butter chicken", categoryID: food.id, subcategory: nil), ItemRule(pattern: "engine oil", categoryID: transport.id, subcategory: nil),
+                     ItemRule(pattern: "curd", categoryID: UUID(), subcategory: nil)]
+        func draft(_ text: String) -> ExpenseDraft? {
+            ExpenseInterpreter(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, itemRules: rules, referenceDate: now).interpret(text).first
+        }
+        #expect(draft("butter chicken 300")?.category === food)
+        #expect(draft("butter chicken 300")?.categoryChoices.isEmpty == true)
+        #expect(draft("butter chicken 300")?.confidence.category == .high)
+        #expect(draft("Engine Oil 600")?.category === transport)
+        #expect(draft("coconut oil 200")?.category?.name == "Groceries")
+        // The picked category is gone: back to the lists.
+        #expect(draft("curd 40")?.category?.name == "Groceries")
+    }
+
     @Test("weights stay in the item's name, counts become its quantity")
     func lineItems() {
         let onion = LineItem(ItemDraft(name: "onion", quantity: 2, unit: "kg", linePrice: 80))

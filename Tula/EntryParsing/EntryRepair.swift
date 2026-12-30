@@ -9,8 +9,8 @@ extension ExpenseInterpreter {
 
     /// Things on the cards that nobody sells and no rule knows: "6 aches", "2 mango lazy".
     func unknownItems(in reading: ExpenseReading) -> [String] {
-        let known = CategoryReader(categories: categories.filter { !$0.isArchived }, rules: merchantRules)
-        return reading.drafts.flatMap(\.items).map { $0.name.lowercased() }.filter { !known.knows($0) }
+        let known = CategoryReader(categories: categories.filter { !$0.isArchived }, rules: merchantRules, remembered: rememberedItems)
+        return reading.drafts.flatMap(\.items).map { $0.name.lowercased() }.filter { !known.knows($0) && known.remembered[CategoryReader.rememberedKey($0)] == nil }
     }
 
     /// The reading of `text` if it can stand in for `original`, else nil.

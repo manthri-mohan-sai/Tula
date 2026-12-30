@@ -254,7 +254,8 @@ final class WatchSyncManager: NSObject {
                 accounts: accounts,
                 categories: categories,
                 merchantRules: merchantRules,
-                defaultAccount: account
+                defaultAccount: account,
+                itemRules: (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
             ).read(text)
             var drafts = reading.drafts.filter(\.isValid)
             if let category {

@@ -47,7 +47,8 @@ enum QuickLogNotificationHandler {
             accounts: accounts,
             categories: categories,
             merchantRules: merchantRules,
-            defaultAccount: account
+            defaultAccount: account,
+            itemRules: (try? context.fetch(FetchDescriptor<ItemRule>())) ?? []
         ).read(trimmed)
 
         let valid = reading.drafts.filter(\.isValid)

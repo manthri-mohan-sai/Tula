@@ -8,6 +8,9 @@ struct ExpenseInterpreter {
     let merchantRules: [MerchantRule]
     let defaultAccount: Account?
 
+    /// What the person picked for an item before, here or on a receipt.
+    var itemRules: [ItemRule] = []
+
     /// Anchor for "yesterday" and the like. Catch-up sets it to the day being filled in.
     var referenceDate: Date = .now
 
@@ -17,13 +20,20 @@ struct ExpenseInterpreter {
     func read(_ text: String, alternatives: [String] = []) -> ExpenseReading {
         let entry = EntryParser(
             accounts: accounts, categories: categories, merchantRules: merchantRules, defaultAccount: defaultAccount,
-            referenceDate: referenceDate, knownMerchants: merchantRules.filter(\.isUserDefined).map(\.pattern)
+            referenceDate: referenceDate, knownMerchants: merchantRules.filter(\.isUserDefined).map(\.pattern),
+            rememberedItems: rememberedItems
         ).parse(hypotheses: [text] + alternatives)
 
         var reading = ExpenseReading(drafts: entry.drafts.map { draft($0, text) }, alternative: entry.alternative.map { draft($0, text) })
         if case .review(let reasons) = entry.disposition { reading.question = reasons.first }
         if let note = entry.note, !reading.drafts.isEmpty { reading.drafts[0].question = note }
         return reading
+    }
+
+    var rememberedItems: [String: Category] {
+        let active = Dictionary(categories.filter { !$0.isArchived }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let picked = itemRules.compactMap { rule in rule.categoryID.flatMap { active[$0] }.map { (CategoryReader.rememberedKey(rule.pattern), $0) } }
+        return Dictionary(picked, uniquingKeysWith: { first, _ in first })
     }
 
     private func draft(_ entry: EntryDraft, _ text: String) -> ExpenseDraft {
@@ -41,7 +51,7 @@ struct ExpenseInterpreter {
                                         account: assumed && entry.account.value != nil ? .medium : entry.account.confidence),
             question: (entry.amount.question ?? entry.date.question ?? entry.account.question)?.text
                 ?? (entry.groupingUnsure ? "One bill or separate expenses?" : nil),
-            amountChoices: entry.amountChoices)
+            amountChoices: entry.amountChoices, categoryChoices: entry.categoryChoices)
     }
 }
 
