@@ -3,7 +3,7 @@ import Foundation
 struct NumberValue: Equatable {
     var value: Double
     var hasCurrency = false
-    /// Written as a word: "two dosas" is a count, never ₹2.
+    /// Written as a word, or with an x: "two dosas" and "6x bread" are counts, never ₹2 or ₹6.
     var isSmallWord = false
     /// What to ask when the figure could be read another way ("1 20", "350,400"). Nil when certain.
     var doubt: String? = nil
@@ -66,6 +66,7 @@ struct EntryTokenizer {
     private func scan(_ text: String) -> [EntryToken] {
         // "Rs500" is a currency word and a figure, not a name.
         let text = text.replacingOccurrences(of: #"(?i)\b(rs|inr)\.?(?=\d)"#, with: "$1 ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)(?<=\p{L})['’]ll\b"#, with: " will", options: .regularExpression)
         let ns = text as NSString
         var out: [EntryToken] = []
         var lastEnd = -1
@@ -122,9 +123,15 @@ struct EntryTokenizer {
 
     /// "6x bread" is six breads. With nothing bought after it, "6x" stays as it was said: it could be anything.
     private func readCounts(_ tokens: [EntryToken]) -> [EntryToken] {
-        var out: [EntryToken] = []
-        for (i, t) in tokens.enumerated() {
+        var out: [EntryToken] = [], tokens = tokens, i = -1
+        while i + 1 < tokens.count {
+            i += 1
+            let t = tokens[i]
             guard t.isWord, t.norm == lexicon.timesSign, let last = out.last else { out.append(t); continue }
+            // "6x 500ml bottles": the size is part of what was counted, not another count.
+            if i + 2 < tokens.count, tokens[i + 1].number != nil, ["kg", "g", "mg", "l", "ml"].contains(lexicon.units[tokens[i + 2].norm] ?? "") {
+                tokens.replaceSubrange(i + 1...i + 2, with: [EntryToken(text: tokens[i + 1].text + tokens[i + 2].text, kind: .word)])
+            }
             let next = tokens.indices.contains(i + 1) ? tokens[i + 1] : nil
             let countsNext = next.map { $0.isWord && !endsThing($0.norm) } ?? false
             if countsNext, isEnglishNumber(last.norm) { continue }      // "six x bread"

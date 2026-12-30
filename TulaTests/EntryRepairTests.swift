@@ -47,6 +47,12 @@ struct EntryRepairTests {
     ])
     func refuses(text: String) { #expect(repaired("spent 47 on 6 aches using SBI", text) == nil) }
 
+    @Test("a fix for an item never renames the shop")
+    func shopStays() {
+        #expect(repaired("pioneer 180 at Pioneer Stores", "paneer 180 at Paneer Stores") == nil)
+        #expect(repaired("pioneer 180 at DMart", "paneer 180 at DMart")?.drafts.first?.merchant == "Dmart")
+    }
+
     @Test("a saved fix is reused without asking, and an odd word that was right is left alone")
     func remembers() throws {
         let suite = "EntryRepairTests.\(UUID())"

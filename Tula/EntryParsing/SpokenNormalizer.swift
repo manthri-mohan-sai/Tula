@@ -264,7 +264,7 @@ struct NumberReader {
             } else if end < t.count, lexicon.paise.contains(t[end].norm), n.value < 100 { n.value /= 100; money(); end += 1 }
 
             n.value = (n.value * 100).rounded() / 100
-            n.isSmallWord = !n.hasCurrency && r.end == i + 1 && t[i].isWord && n.value < 10
+            n.isSmallWord = !n.hasCurrency && r.end == i + 1 && (t[i].isWord && n.value < 10 || t[i].number?.isSmallWord == true)
             let said = t[max(0, start)..<end].map(\.text).joined(separator: " ")
             if !certain { n.doubt = t[i..<end].compactMap { $0.number?.doubt }.first ?? "“\(said)”: \(Self.plain(n.value))?" }
             // "petrol 1 100": 1100 with a pause, or one for 100.

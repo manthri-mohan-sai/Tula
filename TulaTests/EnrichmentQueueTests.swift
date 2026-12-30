@@ -252,7 +252,7 @@ struct EnrichmentQueueTests {
 
     @Test("a guess the person corrects while waiting stays corrected")
     func correctedGuess() async throws {
-        let world = try World(), id = try queued("sugar medicines", guess: nil, in: world)
+        let world = try World(), id = try queued("sugar medicines", guess: "Groceries", in: world)
         world.meanwhile = {
             try? world.edit(id) { expense, context in expense.category = try context.fetch(FetchDescriptor<Tula.Category>()).first { $0.name == "Health" } }
         }

@@ -1,7 +1,8 @@
 import Foundation
 
 /// A spoken entry that was probably misheard, and the checks a corrected sentence must pass before it replaces one.
-/// A correction can change words only: any other figure, amount, day or account, and it is thrown away.
+/// A correction can change words only: any other figure, amount, day, shop or account, and it is
+/// thrown away.
 extension ExpenseInterpreter {
     /// Longer than this is not one spoken entry. The server refuses it too.
     static let longestRepair = 300
@@ -23,7 +24,7 @@ extension ExpenseInterpreter {
               new.question == nil || original.question != nil,
               unknownItems(in: new).count < unknownItems(in: original).count else { return nil }
         let same = zip(new.drafts, original.drafts).allSatisfy { a, b in
-            a.amount == b.amount && a.date == b.date && a.account?.id == b.account?.id
+            a.amount == b.amount && a.date == b.date && a.account?.id == b.account?.id && a.merchant == b.merchant
         }
         guard same else { return nil }
         // The entry keeps what was really heard.

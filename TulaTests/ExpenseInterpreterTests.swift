@@ -147,9 +147,32 @@ struct ExpenseInterpreterTests {
         #expect(reading.drafts.first?.items.contains { $0.name.contains("egg") } == false)
     }
 
+    @Test("money not spent yet is asked about, and \"I'll\" is not a shop", arguments: ["I'll pay 500 parso", "I’ll pay 500 kal", "we'll pay rent 5000 parso"])
+    func notYet(text: String) {
+        let reading = read(text)
+        #expect(reading.question != nil)
+        #expect(reading.drafts.first?.merchant == nil)
+    }
+
+    @Test("Parson's Cafe is a shop, not a day", arguments: ["50 at Parson's Cafe", "50 at Parsons Cafe yesterday"])
+    func parson(text: String) {
+        let draft = read(text).drafts.first
+        #expect(draft?.merchant?.hasPrefix("Parson") == true)
+        #expect(draft?.amount == 50)
+    }
+
+    @Test("rubai is rupees, not something bought")
+    func rubai() {
+        #expect(read("chai 50 rubai").drafts.first?.items.map(\.name) == ["chai"])
+        #expect(read("50 rubai").drafts.first?.items.isEmpty == true)
+    }
+
+    @Test("a figure is needed: a count alone is not an amount", arguments: ["6x", "6x bread", "2x coffee at DMart", "12x dolls", "6x 500ml bottles"])
+    func noAmount(text: String) { #expect(read(text).drafts.isEmpty) }
+
     @Test("a count stuck to its item, or written with an x", arguments: [
         ("spent 47 on 6eggs at Vijaya Super Market using HDFC", "eggs", 6), ("6 x milk 120", "milk", 6), ("6x dolls 200", "dolls", 6),
-        ("six x bread 80", "bread", 6), ("6x bread 80", "bread", 6), ("2dosas 120 at Udupi", "dosas", 2),
+        ("six x bread 80", "bread", 6), ("6x bread 80", "bread", 6), ("6x 500ml bottles 120", "500ml bottles", 6), ("2dosas 120 at Udupi", "dosas", 2),
     ] as [(String, String, Double)])
     func gluedCounts(text: String, item: String, count: Double) {
         let entry = EntryParser(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now).parse(text)
@@ -164,7 +187,7 @@ struct ExpenseInterpreterTests {
     @Test("the last word says what was bought, not the first one", arguments: [
         ("spent 1020 for BP and sugar medicines using HDFC", "Health", 1), ("sugar and BP tablets 300", "Health", 1), ("sugar medicines 500", "Health", 1),
         ("sugar test 250", "Health", 1), ("rice cooker 2500", "Shopping", 1), ("tea kettle 1500", "Shopping", 1),
-        ("sugar 50", "Groceries", 1), ("sugar and tea powder 200", "Groceries", 2), ("egg tray 180", "Groceries", 1), ("train ticket 620", "Transport", 1), ("rice bag 1500", "Groceries", 1), ("school bag 900", "Shopping", 1), ("chicken biryani 250", "Food", 1),
+        ("sugar 50", "Groceries", 1), ("sugar-free biscuits 90", "Groceries", 1), ("sugar medicine 220", "Health", 1), ("rice cooker 1899", "Shopping", 1), ("sugar and tea powder 200", "Groceries", 2), ("egg tray 180", "Groceries", 1), ("train ticket 620", "Transport", 1), ("rice bag 1500", "Groceries", 1), ("school bag 900", "Shopping", 1), ("chicken biryani 250", "Food", 1),
     ] as [(String, String, Int)])
     func compounds(text: String, category: String, items: Int) {
         let drafts = read(text).drafts
