@@ -99,11 +99,8 @@ struct PrivacySettingsView: View {
         } header: {
             SettingsHeader("Hide Amounts")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Shows every amount as ₹ •••• in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
-                    .font(.tula(.footnote))
-                SyncedSettingNote()
-            }
+            Text("Shows every amount as ₹ •••• in the app, widgets and Apple Watch. Tap the eye on Home to switch quickly.")
+                .font(.tula(.footnote))
         }
     }
 
@@ -322,11 +319,8 @@ struct PrivacySettingsView: View {
         } header: {
             SettingsHeader("Monthly Report")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("When on, private expenses appear in your monthly report and its email as one \u{201C}Private\u{201D} total, never itemised. When off, they're left out.")
-                    .font(.tula(.footnote))
-                SyncedSettingNote()
-            }
+            Text("When on, private expenses appear in your monthly report and its email as one \u{201C}Private\u{201D} total, never itemised. When off, they're left out.")
+                .font(.tula(.footnote))
         }
     }
 

@@ -297,7 +297,7 @@ struct CloudBackupView: View {
             Text(sync.pause == .plan
                  ? "Your data stays here and in the cloud. Sync starts again when Pro is back."
                  : sync.canUse || sync.isEnabled
-                 ? "Keeps Tula the same on your iPhone and Android phones, private items included. Uses your passphrase, so only your devices can read it."
+                 ? "Keeps Tula the same on your iPhone and Android phones, private items included. Uses your passphrase, so only your devices can read it. With sync on, most settings follow you to your other phones. App lock, reminders and notifications stay on each phone."
                  : "Part of Pro. Keeps Tula the same on your iPhone and Android phones, encrypted end to end.")
                 .font(.tula(.footnote))
         }

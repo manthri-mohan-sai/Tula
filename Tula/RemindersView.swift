@@ -143,13 +143,12 @@ struct RemindersView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Group {
                         if summaryEnabled {
-                            Text("A personalised daily recap of your top categories, budgets, and spending against your average. Syncs across your devices.")
+                            Text("A personalised daily recap of your top categories, budgets, and spending against your average.")
                         } else {
                             Text("Get a personalised daily recap of your top categories, budgets, and spending against your average at a time you choose.")
                         }
                     }
                     .font(.tula(.footnote))
-                    SyncedSettingNote()
                 }
             }
 

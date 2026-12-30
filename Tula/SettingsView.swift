@@ -297,7 +297,7 @@ struct SettingsView: View {
         } footer: {
             if receiptAutoDeleteDays > 0 {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Receipt photos older than \(receiptAutoDeleteLabel) are removed from this device and the cloud. Your expenses are kept. Syncs across your devices.")
+                    Text("Receipt photos older than \(receiptAutoDeleteLabel) are removed from this device and the cloud. Your expenses are kept.")
                         .font(.tula(.footnote))
                 }
             }
