@@ -218,7 +218,7 @@ struct SettingsView: View {
             }
             settingsLinkRow(
                 title: "Currency",
-                icon: "banknote.fill",
+                icon: Currency.signSymbol(for: primaryCurrencyCode),
                 color: .green,
                 trailing: "\(Currency.symbol(for: primaryCurrencyCode)) \(primaryCurrencyCode)"
             ) { showingCurrencyPicker = true }

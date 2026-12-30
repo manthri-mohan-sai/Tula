@@ -58,6 +58,18 @@ enum Currency {
         "\(symbol(for: code)) \(longName(for: code)) (\(code))"
     }
 
+    /// The SF Symbol for the currency's sign, for icons such as the Settings Currency row.
+    nonisolated static func signSymbol(for code: String) -> String {
+        switch code {
+        case "INR": return "indianrupeesign"
+        case "USD", "SGD", "AUD", "CAD": return "dollarsign"
+        case "EUR": return "eurosign"
+        case "GBP": return "sterlingsign"
+        case "JPY": return "yensign"
+        default: return "banknote.fill"
+        }
+    }
+
     nonisolated static func symbol(for code: String) -> String {
         switch code {
         case "INR": return "₹"
