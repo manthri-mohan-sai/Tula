@@ -230,8 +230,6 @@ struct SettingsView: View {
         } header: {
             Text("General")
                 .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            SyncedSettingNote(subject: "Currency")
         }
     }
 
@@ -274,7 +272,7 @@ struct SettingsView: View {
                 Button("Remove", role: .destructive) { receiptAutoDeleteDays = days }
                 Button("Cancel", role: .cancel) {}
             } message: { days in
-                Text("Photos older than \(Self.autoDeleteLabel(days).lowercased()) will be removed from \(CloudSyncCenter.shared.isEnabled ? "your phones" : "this phone") and the cloud. This can't be undone.")
+                Text("Receipt photos older than \(Self.autoDeleteLabel(days).lowercased()) will be deleted from \(CloudSyncCenter.shared.isEnabled ? "your devices and the cloud" : "this device"). Your expenses are kept. This can\u{2019}t be undone.")
             }
         } header: {
             Text("Data")
@@ -282,9 +280,8 @@ struct SettingsView: View {
         } footer: {
             if receiptAutoDeleteDays > 0 {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Receipt photos older than \(receiptAutoDeleteLabel.lowercased()) are removed from this phone and the cloud. The expenses themselves are kept.")
+                    Text("Receipt photos older than \(receiptAutoDeleteLabel) are removed from this device and the cloud. Your expenses are kept. Syncs across your devices.")
                         .font(.tula(.footnote))
-                    SyncedSettingNote()
                 }
             }
         }
@@ -365,9 +362,6 @@ struct SettingsView: View {
         } header: {
             Text("App")
                 .font(.tula(.subheadline, weight: .medium))
-        } footer: {
-            Text("Say \"Hey Siri, log expense in Tula\" to log without opening the app.")
-                .font(.tula(.footnote))
         }
     }
 

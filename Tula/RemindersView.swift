@@ -101,9 +101,9 @@ struct RemindersView: View {
             } footer: {
                 Group {
                     if reminderEnabled {
-                        Text("A gentle nudge to log any expenses you might have missed.")
+                        Text("A daily reminder to log any expenses you might have missed.")
                     } else {
-                        Text("Get reminded to log expenses at a specific time each day.")
+                        Text("Get a daily reminder to log missed expenses at a time you choose.")
                     }
                 }
                 .font(.tula(.footnote))
@@ -143,9 +143,9 @@ struct RemindersView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Group {
                         if summaryEnabled {
-                            Text("Get a personalized spending summary with insights — top categories, comparisons to your average, and budget tracking.")
+                            Text("A personalised daily recap of your top categories, budgets, and spending against your average. Syncs across your devices.")
                         } else {
-                            Text("A summary of what you spent each evening, and what stood out.")
+                            Text("Get a personalised daily recap of your top categories, budgets, and spending against your average at a time you choose.")
                         }
                     }
                     .font(.tula(.footnote))
@@ -163,8 +163,13 @@ struct RemindersView: View {
                 Text("Budget Alerts")
                     .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Text("Get notified when any budget reaches \(BudgetAttention.percentText) or goes over. Change this in Budgets.")
-                    .font(.tula(.footnote))
+                Group {
+                        if budgetAlertsEnabled {
+                            Text("Alerts you when a budget reaches \(BudgetAttention.percentText) or goes over. Adjust this threshold in Budgets.")
+                        } else {
+                            Text("Budget alerts are off. Turn this on to get notified when a budget reaches \(BudgetAttention.percentText) or goes over.")
+                        }
+                    }.font(.tula(.footnote))
             }
 
             Section {
@@ -174,7 +179,7 @@ struct RemindersView: View {
                 Text("Bank Alerts")
                     .font(.tula(.subheadline, weight: .medium))
             } footer: {
-                Text("Bank alerts without a category ask what they were. Press and hold the notification to pick one; Tula remembers the payee.")
+                Text("Asks you to pick a category when a bank alert doesn’t have one. Touch and hold the notification to choose—Tula remembers the merchant next time.")
                     .font(.tula(.footnote))
             }
         }
@@ -218,12 +223,12 @@ struct RemindersView: View {
     }
 
     private var nudgeFooter: String {
-        let limit = "At most one a day and three a week. They pause while notification details or numbers are hidden."
-        return switch nudgeTone {
-        case .playful: "\u{201C}Swiggy, 4 times in 7 days. Your kitchen is asking about you.\u{201D} \(limit)"
-        case .simple: "\u{201C}Swiggy: 4 times in 7 days. That\u{2019}s more than your usual week.\u{201D} \(limit)"
-        case .essentials: "No nudges. Bills, budgets and your other alerts still arrive."
-        }
+        let limit = "Up to once a day and three times a week. Paused while notification details or amounts are hidden."
+    return switch nudgeTone {
+    case .playful: "\u{201C}Food delivery, 4 times in 7 days. Your kitchen is asking about you.\u{201D} \(limit)"
+    case .simple: "\u{201C}Food delivery: 4 times in 7 days. That\u{2019}s more than your usual week.\u{201D} \(limit)"
+    case .essentials: "No nudges. Bills, budgets, and other alerts still arrive."
+    }
     }
 
     private func updateNudges() {
