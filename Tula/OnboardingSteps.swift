@@ -318,7 +318,7 @@ struct FirstSpendStep: View {
 
     private func tokens(for draft: ExpenseDraft) -> [Token] {
         var out: [Token] = []
-        if let item = draft.items.first { out.append(Token(label: "item", value: item)) }
+        if let item = draft.items.first { out.append(Token(label: "item", value: item.name)) }
         out.append(Token(label: "amount", value: Currency.format(draft.amount, code: draft.account?.currencyCode ?? "INR")))
         if let merchant = draft.merchant { out.append(Token(label: "place", value: merchant)) }
         return out
@@ -375,7 +375,7 @@ struct FirstSpendStep: View {
         let expense = Expense(amount: draft.amount, date: draft.date, merchant: draft.merchant, note: draft.note,
                               source: .manual, category: draft.category, account: account)
         expense.rawInput = draft.rawInput
-        expense.items = draft.items.map { LineItem(name: $0.capitalized) }
+        expense.items = draft.items.map { LineItem($0) }
         context.insert(expense)
         context.safeSave()
         WidgetRefresh.refresh(using: context)

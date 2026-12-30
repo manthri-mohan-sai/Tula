@@ -87,7 +87,7 @@ enum ExpenseWriter {
             let raw = draft.rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
             expense.rawInput = raw.isEmpty ? nil : raw
             if !draft.items.isEmpty {
-                expense.items = draft.items.map { LineItem(name: $0) }
+                expense.items = draft.items.map { LineItem($0) }
             }
             built.append(expense)
         }

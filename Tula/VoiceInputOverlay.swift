@@ -69,9 +69,12 @@ struct VoiceInputOverlay: View {
     @State private var processingStep: ProcessingStep = .analyzing
     @State private var processingSubPhase: ProcessingSubPhase = .analyzing
     @State private var frozenTranscript: String = ""
-    /// Merchant the parser produced per segment (keyed by the stable rawInput),
-    /// captured before the user edits — so a correction can be learned on save.
-    @State private var parsedMerchants: [String: String] = [:]
+    /// Merchant the parser produced for each draft, in order, captured before
+    /// the user edits — so a correction can be learned on save. Not keyed by
+    /// `rawInput`: every expense of one sentence shares it.
+    @State private var parsedMerchants: [String] = []
+    /// The other whole reading, when it could be one expense or two.
+    @State private var alternative: [ExpenseDraft] = []
 
     // Word gathering animation
     @State private var wordGatheringActive = false
@@ -584,7 +587,7 @@ struct VoiceInputOverlay: View {
     /// One-line summary for the preview pill: merchant if present, else items.
     private func pillSummary(for data: ExpenseDraft) -> String? {
         if let m = data.merchant, !m.isEmpty { return m }
-        return data.items.isEmpty ? nil : data.items.map { $0.capitalized }.joined(separator: ", ")
+        return data.items.isEmpty ? nil : data.items.map(\.title).joined(separator: ", ")
     }
 
     /// Gathered preview pill — appears at convergence after words gather
@@ -659,6 +662,20 @@ struct VoiceInputOverlay: View {
                 .padding(.top, Spacing.md)
 
             Spacer(minLength: Spacing.md)
+
+            if !alternative.isEmpty {
+                SwitchReadingButton(count: alternative.count) {
+                    Haptics.selection()
+                    let shown = drafts.isEmpty ? [draft].compactMap { $0 } : drafts
+                    let other = alternative.map { draft in
+                        var draft = draft
+                        draft.question = nil
+                        return draft
+                    }
+                    alternative = shown
+                    show(other)
+                }
+            }
 
             resultContent
 
@@ -783,7 +800,9 @@ struct VoiceInputOverlay: View {
     /// draft otherwise — then dismiss.
     private func commitResult() {
         if !drafts.isEmpty {
-            drafts.filter { $0.isValid }.forEach(learnMerchantCorrection)
+            for (index, draft) in drafts.enumerated() where draft.isValid {
+                learnMerchantCorrection(from: draft, at: index)
+            }
             let expenses = createExpenses()
             if !expenses.isEmpty {
                 Haptics.success()
@@ -791,7 +810,7 @@ struct VoiceInputOverlay: View {
                 onSaveMany(expenses)
             }
         } else if let expense = createExpense() {
-            if let d = draft { learnMerchantCorrection(from: d) }
+            if let d = draft { learnMerchantCorrection(from: d, at: 0) }
             Haptics.success()
             SoundEffects.voiceEnd()
             onSave(expense)
@@ -803,10 +822,11 @@ struct VoiceInputOverlay: View {
     /// this segment, remember the mapping so the same mishearing resolves
     /// correctly next time (feeds `contextualStrings` + parsing). Affinity/hour
     /// learning already happens in the host's onSave/onSaveMany handlers.
-    private func learnMerchantCorrection(from draft: ExpenseDraft) {
+    private func learnMerchantCorrection(from draft: ExpenseDraft, at index: Int) {
         guard let corrected = draft.merchant?.trimmingCharacters(in: .whitespaces),
               !corrected.isEmpty,
-              let raw = parsedMerchants[draft.rawInput]?.trimmingCharacters(in: .whitespaces),
+              parsedMerchants.indices.contains(index),
+              case let raw = parsedMerchants[index].trimmingCharacters(in: .whitespaces),
               !raw.isEmpty,
               raw.lowercased() != corrected.lowercased() else { return }
         UserLearningEngine.learnMerchantCorrection(raw: raw, corrected: corrected)
@@ -834,6 +854,7 @@ struct VoiceInputOverlay: View {
         Haptics.tap()
         draft = nil
         drafts = []
+        alternative = []
         classifiedWords = []
         revealedWordCount = 0
         wordGatheringActive = false
@@ -924,7 +945,8 @@ struct VoiceInputOverlay: View {
                     guard !phrase.isEmpty, seen.insert(key).inserted else { continue }
                     ordered.append(phrase)
                 }
-                speech.contextualPhrases = Array(ordered.prefix(200))
+                // Apple reads at most 100.
+                speech.contextualPhrases = Array(ordered.prefix(100))
 
                 Haptics.impact()
                 speech.start()
@@ -960,29 +982,20 @@ struct VoiceInputOverlay: View {
             ringBarStrength = 0.0
         }
 
-        // Step 1: Immediate rule parse
-        let ruleParsed = ExpenseParser.parse(
-            input: rawText,
-            accounts: accounts,
-            categories: categories,
-            merchantRules: merchantRules,
-            defaultAccount: defaultAccount
-        )
-        let firstValid = ruleParsed.first(where: { $0.isValid }) ?? ruleParsed.first
+        // On-device and deterministic: the same reading every surface uses.
+        let reading = ExpenseInterpreter(
+            accounts: accounts, categories: categories,
+            merchantRules: merchantRules, defaultAccount: defaultAccount
+        ).read(rawText, alternatives: speech.alternatives)
 
-        // Classify words for the reveal animation (uses the quick rule parse).
-        classifiedWords = Self.classifyWords(raw: rawText, parsed: firstValid)
+        // Classify words for the reveal animation.
+        classifiedWords = Self.classifyWords(raw: rawText, parsed: reading.drafts.first)
 
         // Animate word reveals with staggered timing
         revealedWordCount = 0
         animateWordReveal()
 
-        // Interpret deterministically off the main thread. The interpreter does
-        // its own normalization (abbreviations, number compounds), segmentation,
-        // and field extraction — one pipeline for voice and quick-log alike.
-        Task.detached(priority: .userInitiated) {
-            await runInterpretation(rawText: rawText)
-        }
+        Task { await reveal(reading, rawText: rawText) }
     }
 
     private func animateWordReveal() {
@@ -999,7 +1012,7 @@ struct VoiceInputOverlay: View {
     }
 
     @MainActor
-    private func runInterpretation(rawText: String) async {
+    private func reveal(_ reading: ExpenseReading, rawText: String) async {
         let startedAt = Date()
         // The parse is instant/deterministic; keep just enough of a beat for the
         // reveal to read as intentional, not a stall. Snappy > padded.
@@ -1016,22 +1029,11 @@ struct VoiceInputOverlay: View {
         // Transparency only — parsing itself is fully on-device / deterministic.
         withAnimation(.easeIn(duration: 0.3)) { usedProviderLabel = "On-device" }
 
-        // Recognition is already biased toward the user's vocabulary
-        // (contextualStrings) and the transcript has had the FM homophone pass;
-        // the interpreter then snaps mis-heard entities to real accounts/
-        // merchants phonetically. No generic re-transcription step.
-        let text = rawText
-
-        // Deterministic interpretation — the single source of truth. Same
-        // pipeline for every user, no AI required.
-        let interpreter = ExpenseInterpreter(
-            accounts: accounts, categories: categories,
-            merchantRules: merchantRules, defaultAccount: defaultAccount
-        )
-        var produced = interpreter.interpret(text)
+        var produced = reading.drafts
+        if !produced.isEmpty { produced[0].question = produced[0].question ?? reading.question }
 
         // P4 — optional grounded LLM assist. Only fires for a single expense
-        // that's missing a merchant AND an engine is configured (user's AI, or
+        // that's missing a category AND an engine is configured (user's AI, or
         // Apple FM). It fills ONLY the gap; deterministic amount/account/date
         // and any resolved category are never touched. With no engine, this is
         // skipped entirely and the deterministic result stands.
@@ -1043,18 +1045,8 @@ struct VoiceInputOverlay: View {
             try? await Task.sleep(for: .seconds(minAnimTime - elapsed))
         }
 
-        if produced.count > 1 {
-            drafts = produced
-        } else {
-            draft = produced.first
-        }
-
-        // Snapshot the parsed merchant per segment (before any edits) so a
-        // user correction on save can be learned for next time.
-        parsedMerchants = Dictionary(
-            produced.map { ($0.rawInput, $0.merchant ?? "") },
-            uniquingKeysWith: { first, _ in first }
-        )
+        show(produced)
+        alternative = reading.alternative
 
         // === Word gathering animation ===
 
@@ -1098,6 +1090,13 @@ struct VoiceInputOverlay: View {
         }
     }
 
+    /// Puts a reading on the cards and remembers its merchants, so an edit can be learned on save.
+    private func show(_ reading: [ExpenseDraft]) {
+        drafts = reading.count > 1 ? reading : []
+        draft = reading.count > 1 ? nil : reading.first
+        parsedMerchants = reading.map { $0.merchant ?? "" }
+    }
+
     /// P4 grounded LLM assist. Fills ONLY a missing merchant/category on a
     /// single-expense result, using the configured engine (user's AI, else
     /// Apple FM). Deterministic amount/account/date are never touched. Returns
@@ -1108,7 +1107,8 @@ struct VoiceInputOverlay: View {
                                        rawText: String) async -> [ExpenseDraft] {
         guard drafts.count == 1, var d = drafts.first,
               SmartExpenseParser.isAvailable,
-              d.merchant == nil || d.category == nil else { return drafts }
+              // Not for a missing merchant: usually nobody named one, and a model can only invent it.
+              d.category == nil else { return drafts }
 
         let categoryEntries = categories.filter { !$0.isArchived }
             .map { CategoryEntry(name: $0.name, iconKey: $0.iconKey) }
@@ -1161,7 +1161,7 @@ struct VoiceInputOverlay: View {
                 source: .smartParsed, category: d.category, account: d.account
             )
             expense.rawInput = d.rawInput
-            expense.items = d.items.map { LineItem(name: $0.capitalized) }
+            expense.items = d.items.map { LineItem($0) }
             return expense
         }
     }
@@ -1181,14 +1181,14 @@ struct VoiceInputOverlay: View {
             account: data.account
         )
         expense.rawInput = data.rawInput
-        expense.items = data.items.map { LineItem(name: $0.capitalized) }
+        expense.items = data.items.map { LineItem($0) }
         return expense
     }
 
     // MARK: - Word Classification
 
     static func classifyWords(raw: String,
-                              parsed: ParsedExpense?) -> [ClassifiedWord] {
+                              parsed: ExpenseDraft?) -> [ClassifiedWord] {
         let tokens = raw.components(separatedBy: .whitespaces)
             .filter { !$0.isEmpty }
 
@@ -1236,7 +1236,7 @@ struct VoiceInputOverlay: View {
                 return ClassifiedWord(text: token, role: .filler)
             }
             if parsed.category != nil,
-               ExpenseParser.isCategoryKeyword(lower) {
+               EntryVocabulary.isItem(lower) {
                 return ClassifiedWord(text: token, role: .category)
             }
 

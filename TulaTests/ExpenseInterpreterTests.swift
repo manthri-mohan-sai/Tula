@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+@testable import Tula
+
+/// What the text and voice parser must never get wrong, plus the entries that must ask.
+@MainActor
+@Suite("Expense interpreter")
+struct ExpenseInterpreterTests {
+    private let cash = Account(name: "Cash", kind: .cash)
+    private let hdfc = Account(name: "HDFC Bank", kind: .bank)
+    private let axis = Account(name: "Axis Credit Card", kind: .creditCard)
+    private let categories = SeedData.defaultCategories.map { Category(name: $0.name, iconKey: $0.icon, colorHex: $0.color) }
+    /// Wednesday 30 December 2026, 16:30, in the device's own time zone, which the parser also uses.
+    private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 16, minute: 30))!
+
+    private func read(_ text: String, alternatives: [String] = []) -> ExpenseReading {
+        ExpenseInterpreter(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now)
+            .read(text, alternatives: alternatives)
+    }
+    private func amounts(_ text: String) -> [Double] { read(text).drafts.map(\.amount) }
+
+    @Test("one figure is read whole", arguments: [
+        ("₹1,25,000 for laptop", 125_000), ("1,840.50 groceries", 1840.5), ("1.5 lakh rent", 150_000), ("5k for shoes", 5000),
+        ("two fifty five for juice", 255), ("nine ninety nine for headphones", 999), ("one and a half lakh for gold", 150_000),
+        ("100 rupees 50 paise for tea", 100.5), ("dedh sau rupaye chai", 150), ("dhai hazaar ka recharge", 2500),
+        ("saade teen sau ka biryani", 350), ("Rs. 349 recharge", 349),
+    ] as [(String, Double)])
+    func wholeFigure(text: String, amount: Double) { #expect(amounts(text) == [amount]) }
+
+    @Test("a count, weight, date or time is never the price", arguments: [
+        ("3 coffees 450 at Starbucks", 450), ("bought 2 kg tomatoes for 80 rupees", 80), ("dinner at 9 pm 800", 800), ("3 days ago petrol 500", 500),
+        ("amul butter 500 g 285", 285), ("prepaid 28 days 299", 299), ("iphone 15 cover 499", 499), ("lunch with 3 friends 1200", 1200),
+    ] as [(String, Double)])
+    func notThePrice(text: String, amount: Double) { #expect(amounts(text) == [amount]) }
+
+    @Test("several expenses, with or without separators")
+    func several() {
+        #expect(amounts("milk 60 petrol 500 haircut 200") == [60, 500, 200])
+        #expect(amounts("chai 20 aur auto 30") == [20, 30])
+        #expect(amounts("auto 60, lunch 150 and chai 20") == [60, 150, 20])
+        let two = read("500 petrol using Axis and 200 parking from cash").drafts
+        #expect(two.map { $0.account?.name } == ["Axis Credit Card", "Cash"])
+    }
+
+    @Test("one shop with a list is one bill, each item with its own price")
+    func bill() {
+        let bill = read("idli 40 and dosa 60 at Udupi").drafts
+        #expect(bill.count == 1)
+        #expect(bill.first?.amount == 100)
+        #expect(bill.first?.items.map(\.linePrice) == [40, 60])
+        #expect(amounts("450 at DMart, milk 60, rice 390") == [450])
+    }
+
+    @Test("accounts match by name, never by the sound of an item or person")
+    func accounts() {
+        #expect(read("curd 40").drafts.first?.account === hdfc)
+        #expect(read("paid 300 for cake").drafts.first?.account === hdfc)
+        #expect(read("lunch 300 cash").drafts.first?.account === cash)
+    }
+
+    @Test("dates and times", arguments: [("uber 320 on 25th december", 25), ("lunch 300 yesterday", 29), ("rent 15000 on monday", 28), ("kal 300 ka khana", 29)])
+    func dates(text: String, day: Int) {
+        let draft = read(text).drafts.first
+        #expect(draft.map { Calendar.current.component(.day, from: $0.date) } == day)
+        #expect(read("chai 20 at 5 pm yesterday").drafts.first?.merchant == nil)
+    }
+
+    @Test("a clear entry has no question", arguments: ["chai 20", "450 at Swiggy", "petrol 500 using Axis", "milk 60 bread 40", "paid 2000 to Suresh"])
+    func clear(text: String) { #expect(read(text).question == nil) }
+
+    @Test("doubt, lending and income are never saved unseen", arguments: [
+        "50 or 15 for tea", "between 200 and 300 for cab", "toll 85 twice", "dinner 900 split with Asha", "lent two thousand to Ravi",
+        "got salary 60000", "transfer 5000 to savings", "withdrew 2000 from atm", "need to pay rent 12000",
+    ])
+    func asks(text: String) { #expect(read(text).question != nil) }
+
+    @Test("a number in a shop's name is never money", arguments: [
+        ("7-Eleven 250", 250, "7 Eleven"), ("seven eleven 250", 250, "7 Eleven"), ("snacks 180 at 7 Eleven", 180, "7 Eleven"), ("99 Pancakes 450", 450, "99 Pancakes"),
+        ("340 at 24/7", 340, "24/7"), ("lunch 860 at 1947 restaurant", 860, "1947 Restaurant"), ("haircut 500 at Studio 11", 500, "Studio 11"),
+        ("200 Parson's Cafe", 200, "Parson's Cafe"),
+    ] as [(String, Double, String)])
+    func numberedShops(text: String, amount: Double, shop: String) {
+        #expect(amounts(text) == [amount])
+        #expect(read(text).drafts.first?.merchant == shop)
+    }
+
+    @Test("who or what it was for is a note, not an item")
+    func purpose() {
+        let gift = read("gift for Sunitha 500").drafts.first
+        #expect(gift?.items.map(\.name) == ["gift"])
+        #expect(gift?.note == "For Sunitha")
+        #expect(read("500 for petrol").drafts.first?.items.map(\.name) == ["petrol"])
+    }
+
+    @Test("items of one main category are one bill, without a shop")
+    func oneCategory() {
+        let reading = read("milk 60 bread 40 eggs 90")
+        #expect(reading.drafts.map(\.amount) == [190])
+        #expect(reading.drafts.first?.items.map(\.linePrice) == [60, 40, 90])
+        #expect(reading.drafts.first?.category?.name == "Groceries")
+        #expect(reading.question == nil)
+        #expect(reading.alternative.map(\.amount) == [60, 40, 90])
+        // Different subcategories of Groceries still go together.
+        #expect(amounts("rice 300 milk 60 onions 40") == [400])
+        #expect(amounts("sabzi 120 doodh 56 anda 84") == [260])
+        #expect(amounts("milk 100 bread 40 eggs 60") == [200])
+        // The parts already add up to the first figure: never the sum of everything.
+        #expect(read("medical shop 415, dolo 35 cough syrup 380").drafts.first?.amount == 415)
+    }
+
+    @Test("and stay separate when they can't be one bill", arguments: [
+        ("auto 60 lunch 150", 2), ("breakfast 80 lunch 150 dinner 200", 3), ("rent 12000 maid 2500", 2), ("milk 60 yesterday, bread 40 today", 2),
+        ("milk 60 from cash and bread 40 using Axis", 2), ("milk 60 bread 40 petrol 500", 3),
+    ] as [(String, Int)])
+    func staySeparate(text: String, count: Int) { #expect(read(text).drafts.count == count) }
+
+    @Test("a stated total with its shop at the end is one bill")
+    func totalFirst() {
+        let bill = read("total 300 idli 120 vada 180 at Udupi").drafts
+        #expect(bill.map(\.amount) == [300])
+        #expect(bill.first?.merchant == "Udupi")
+    }
+
+    @Test("a correction replaces the figure before it")
+    func corrections() {
+        #expect(amounts("350 swiggy no sorry 450") == [450])
+        #expect(amounts("milk 60, bread 40 scratch that") == [60])
+        #expect(amounts("milk 60 bread 40, no, bread 50") == [110])
+        #expect(read("chai 20 no samosa 30").question != nil)
+    }
+
+    @Test("fifteen against fifty asks and offers both")
+    func alternatives() {
+        let reading = read("chai fifteen rupees", alternatives: ["chai fifty rupees"])
+        #expect(reading.question != nil)
+        #expect(reading.drafts.first?.amount == 15)
+        #expect(reading.drafts.first?.amountChoices == [50])
+        #expect(read("chai fifteen rupees", alternatives: ["chai 15 rupees"]).question == nil)
+    }
+
+    @Test("weights stay in the item's name, counts become its quantity")
+    func lineItems() {
+        let onion = LineItem(ItemDraft(name: "onion", quantity: 2, unit: "kg", linePrice: 80))
+        #expect(onion.name == "Onion 2 kg" && onion.quantity == 1 && onion.price == 80)
+        let coffee = LineItem(ItemDraft(name: "coffees", quantity: 3, linePrice: 450))
+        #expect(coffee.name == "Coffees" && coffee.quantity == 3)
+    }
+}

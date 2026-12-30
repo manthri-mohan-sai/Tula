@@ -2,124 +2,36 @@ import Foundation
 import Testing
 @testable import Tula
 
-/// Covers the `relativeTo:` overload added for backfill, and — just as
-/// importantly — that the original signature's behaviour is unchanged for the
-/// existing call sites that still use it.
+/// Catch-up resolves dates against the day being filled in, not today.
+@MainActor
 @Suite("Relative date anchoring")
 struct DateAnchoringTests {
-
     private let calendar = Calendar.current
-
-    private func sameDay(_ a: Date, _ b: Date) -> Bool {
-        calendar.isDate(a, inSameDayAs: b)
-    }
 
     private func days(_ offset: Int, from date: Date) -> Date {
         calendar.date(byAdding: .day, value: offset, to: date) ?? date
     }
 
-    // MARK: - Anchored variant
-
-    @Test("plain text resolves to the anchor, not to today")
-    func plainTextUsesAnchor() {
-        // The user selected a past day in the catch-up sheet; text with no
-        // date token belongs to that day.
-        let anchor = days(-4, from: .now)
-
-        let result = ExpenseParser.extractRelativeDate(
-            from: "chai 30", relativeTo: anchor
-        )
-
-        #expect(sameDay(result.date, anchor))
+    private func day(of text: String, anchor: Date) -> Date? {
+        ExpenseInterpreter(accounts: [], categories: [], merchantRules: [], defaultAccount: nil, referenceDate: anchor)
+            .interpret(text).first?.date
     }
 
-    @Test("'yesterday' resolves relative to the anchor")
-    func yesterdayIsAnchorMinusOne() {
-        let anchor = days(-4, from: .now)
-
-        let result = ExpenseParser.extractRelativeDate(
-            from: "yesterday chai 30", relativeTo: anchor
-        )
-
-        #expect(sameDay(result.date, days(-1, from: anchor)))
-        #expect(!result.remaining.lowercased().contains("yesterday"))
-    }
-
-    @Test("'day before yesterday' resolves relative to the anchor")
-    func dayBeforeYesterdayIsAnchorMinusTwo() {
-        let anchor = days(-4, from: .now)
-
-        let result = ExpenseParser.extractRelativeDate(
-            from: "day before yesterday 200 groceries", relativeTo: anchor
-        )
-
-        #expect(sameDay(result.date, days(-2, from: anchor)))
-    }
-
-    @Test("'today' resolves to the anchor day")
-    func todayMeansTheAnchor() {
-        let anchor = days(-4, from: .now)
-
-        let result = ExpenseParser.extractRelativeDate(
-            from: "today 150 lunch", relativeTo: anchor
-        )
-
-        #expect(sameDay(result.date, anchor))
-        #expect(!result.remaining.lowercased().contains("today"))
-    }
-
-    @Test("Hindi 'kal' resolves relative to the anchor")
-    func hindiKalUsesAnchor() {
-        let anchor = days(-4, from: .now)
-
-        let result = ExpenseParser.extractRelativeDate(
-            from: "kal 80 auto", relativeTo: anchor
-        )
-
-        #expect(sameDay(result.date, days(-1, from: anchor)))
-    }
-
-    // MARK: - Source compatibility
-
-    @Test("the original signature still resolves against today")
-    func defaultOverloadUnchanged() {
-        #expect(
-            sameDay(
-                ExpenseParser.extractRelativeDate(from: "chai 30").date,
-                .now
-            )
-        )
-        #expect(
-            sameDay(
-                ExpenseParser.extractRelativeDate(from: "yesterday chai 30").date,
-                days(-1, from: .now)
-            )
-        )
-    }
-
-    @Test("both overloads agree when the anchor is now")
-    func overloadsAgreeAtNow() {
-        let inputs = ["chai 30", "yesterday 40", "parso 60", "today 20"]
-
-        for input in inputs {
-            let implicit = ExpenseParser.extractRelativeDate(from: input)
-            let explicit = ExpenseParser.extractRelativeDate(
-                from: input, relativeTo: .now
-            )
-            #expect(sameDay(implicit.date, explicit.date))
-            #expect(implicit.remaining == explicit.remaining)
+    @Test("day words count from the anchor", arguments: [
+        ("chai 30", 0), ("today 150 lunch", 0), ("yesterday chai 30", -1), ("kal 80 auto", -1),
+        ("day before yesterday 200 groceries", -2), ("parso 60 chai", -2),
+    ])
+    func anchored(text: String, offset: Int) throws {
+        for anchor in [Date.now, days(-4, from: .now)] {
+            let date = try #require(day(of: text, anchor: anchor))
+            #expect(calendar.isDate(date, inSameDayAs: days(offset, from: anchor)))
         }
     }
 
-    // MARK: - Interpreter threading
-
     @Test("ExpenseInterpreter defaults referenceDate to now")
     func interpreterDefaultsToNow() {
-        let interpreter = ExpenseInterpreter(
-            accounts: [], categories: [], merchantRules: [], defaultAccount: nil
-        )
-
-        #expect(sameDay(interpreter.referenceDate, .now))
+        let interpreter = ExpenseInterpreter(accounts: [], categories: [], merchantRules: [], defaultAccount: nil)
+        #expect(calendar.isDate(interpreter.referenceDate, inSameDayAs: .now))
     }
 }
 

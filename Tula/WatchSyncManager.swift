@@ -250,12 +250,13 @@ final class WatchSyncManager: NSObject {
             // Dictated entry — same deterministic pipeline as Siri, voice
             // and the Lock Screen quick-log.
             let merchantRules = (try? context.fetch(FetchDescriptor<MerchantRule>())) ?? []
-            var drafts = ExpenseInterpreter(
+            let reading = ExpenseInterpreter(
                 accounts: accounts,
                 categories: categories,
                 merchantRules: merchantRules,
                 defaultAccount: account
-            ).interpret(text).filter(\.isValid)
+            ).read(text)
+            var drafts = reading.drafts.filter(\.isValid)
             if let category {
                 for index in drafts.indices where drafts[index].category == nil {
                     drafts[index].category = category
@@ -263,6 +264,10 @@ final class WatchSyncManager: NSObject {
             }
             guard !drafts.isEmpty else {
                 return failure(request.id, "Couldn't find an amount in “\(text)”.")
+            }
+            // No review card on the watch, so an entry in doubt isn't saved.
+            if let question = reading.question {
+                return failure(request.id, "Not logged. \(question) Add it on iPhone.")
             }
             created = ExpenseWriter.commit(drafts, source: .watch, in: context)
         } else if let amount = request.amount, amount > 0 {

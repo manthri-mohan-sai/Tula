@@ -15,11 +15,24 @@ struct ExpenseDraft: Equatable {
     var merchant: String?
     var note: String?
     /// Individual purchased items ("apples", "tomatoes", "ginger garlic paste").
-    var items: [String] = []
+    var items: [ItemDraft] = []
     var category: Category?
     var account: Account?
     var rawInput: String
     var confidence: ParseConfidence
+    /// What the parser is unsure about. Shown on every review surface; an entry with one is never saved unseen.
+    var question: String? = nil
+    /// Other amounts it could be, best first.
+    var amountChoices: [Double] = []
+
+    /// The person has said what the amount is.
+    mutating func settle(amount: Double) {
+        self.amount = amount
+        if items.count == 1, items[0].linePrice != nil { items[0].linePrice = amount }
+        confidence.amount = .high
+        amountChoices = []
+        question = nil
+    }
 
     static func == (lhs: ExpenseDraft, rhs: ExpenseDraft) -> Bool {
         lhs.amount == rhs.amount &&
@@ -29,7 +42,9 @@ struct ExpenseDraft: Equatable {
         lhs.items == rhs.items &&
         lhs.category?.id == rhs.category?.id &&
         lhs.account?.id == rhs.account?.id &&
-        lhs.confidence == rhs.confidence
+        lhs.confidence == rhs.confidence &&
+        lhs.question == rhs.question &&
+        lhs.amountChoices == rhs.amountChoices
     }
 
     var isValid: Bool { AmountLimits.isAcceptable(amount) && account != nil }
@@ -66,11 +81,11 @@ struct EditableExpenseCard: View {
     /// chip animated the wrong one away.
     private struct IndexedItem: Identifiable {
         let index: Int
-        let text: String
-        var id: String { "\(index)-\(text)" }
+        let item: ItemDraft
+        var id: String { "\(index)-\(item.title)" }
     }
     private var indexedItems: [IndexedItem] {
-        draft.items.enumerated().map { IndexedItem(index: $0.offset, text: $0.element) }
+        draft.items.enumerated().map { IndexedItem(index: $0.offset, item: $0.element) }
     }
 
     private var activeAccounts: [Account] { accounts.filter { !$0.isArchived } }
@@ -83,6 +98,9 @@ struct EditableExpenseCard: View {
             categoryBanner
             divider(catColor.opacity(0.12), inset: Spacing.xxl)
             amountField
+            DraftQuestion(draft: $draft, currencyCode: currencyCode)
+                .padding(.horizontal, Spacing.lg)
+                .padding(.bottom, Spacing.sm)
             itemsSection
             detailsSection
         }
@@ -106,7 +124,7 @@ struct EditableExpenseCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(indexedItems) { item in
-                            itemChip(item.text, at: item.index)
+                            itemChip(item.item, at: item.index)
                         }
                     }
                 }
@@ -116,9 +134,16 @@ struct EditableExpenseCard: View {
         }
     }
 
-    private func itemChip(_ item: String, at index: Int) -> some View {
+    private func itemLabel(_ item: ItemDraft) -> String {
+        var label = item.title
+        if item.count > 1 { label += " × \(item.count)" }
+        if let price = item.linePrice, draft.items.count > 1 { label += " · \(Currency.format(price, code: currencyCode))" }
+        return label
+    }
+
+    private func itemChip(_ item: ItemDraft, at index: Int) -> some View {
         HStack(spacing: 0) {
-            Text(item.capitalized)
+            Text(itemLabel(item))
                 .font(.tula(.caption, weight: .medium))
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(.leading, 12)
@@ -136,7 +161,7 @@ struct EditableExpenseCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(item)")
+            .accessibilityLabel("Remove \(item.title)")
         }
         .background(Capsule().fill(.white.opacity(0.08)))
     }
@@ -144,7 +169,7 @@ struct EditableExpenseCard: View {
     // MARK: Confidence summary
 
     private var confidenceSummary: some View {
-        let needsReview = draft.confidence.needsReview
+        let needsReview = draft.confidence.needsReview || draft.question != nil
         return HStack(spacing: 6) {
             Image(systemName: needsReview ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
                 .font(.tula(.caption2))
@@ -335,6 +360,9 @@ struct EditableExpenseCard: View {
                     Button {
                         Haptics.selection()
                         draft.account = account
+                        draft.confidence.account = .high
+                        // With the amount certain, the account was what the question was about.
+                        if draft.confidence.amount == .high { draft.question = nil }
                     } label: {
                         Label(account.name, systemImage: Self.icon(for: account))
                     }
@@ -348,10 +376,10 @@ struct EditableExpenseCard: View {
                         .font(.tula(.caption2, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.6))
                 }
-                .reviewRing(active: draft.confidence.account < .high)
+                .reviewRing(active: draft.confidence.account == .low)
             }
             .accessibilityLabel("Account, \(draft.account?.name ?? "not set"). Tap to change.")
-            .accessibilityHint(draft.confidence.account < .high ? "Low confidence, please verify" : "")
+            .accessibilityHint(draft.confidence.account == .low ? "Low confidence, please verify" : "")
         }
         .padding(.horizontal, Spacing.lg)
         .frame(minHeight: 44)
@@ -444,9 +472,8 @@ struct EditableExpenseCard: View {
         let cleaned = amountText.replacingOccurrences(of: ",", with: "")
             .trimmingCharacters(in: .whitespaces)
         if let value = Double(cleaned), value > 0 {
-            draft.amount = value
-            // A user-confirmed amount is, by definition, fully trusted now.
-            draft.confidence.amount = .high
+            // The field also commits when it only loses focus; that settles nothing.
+            if value != draft.amount { draft.settle(amount: value) }
         }
         editingAmount = false
     }

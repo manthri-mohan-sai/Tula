@@ -1511,59 +1511,6 @@ struct HomeView: View {
         )
     }
 
-    /// Original rule-based save path, extracted so both the typed flow
-    /// and the voice fallback share one code path. Saves the parsed
-    /// expenses and kicks off background FM enrichment for any that
-    /// rules couldn't categorize.
-    private func saveParsedExpenses(_ parsedExpenses: [ParsedExpense]) {
-        let valid = parsedExpenses.filter { $0.isValid }
-        guard !valid.isEmpty else { return }
-        var lastAccount: Account?
-        var savedExpenses: [Expense] = []
-        for parsed in valid {
-            guard let account = parsed.account else { continue }
-            let expense = Expense(
-                amount: parsed.amount,
-                date: parsed.date,
-                merchant: parsed.merchant,
-                note: parsed.note,
-                source: .nlp,
-                category: parsed.category,
-                account: account
-            )
-            expense.rawInput = parsed.rawInput
-            lastAccount = account
-            savedExpenses.append(expense)
-        }
-        ExpenseWriter.commit(
-            built: savedExpenses,
-            in: context,
-            budgets: Array(activeBudgets)
-        )
-        if let last = lastAccount { lastUsedAccountID = last.id.uuidString }
-        Haptics.success()
-        triggerSavePulse()
-        let undoTargets = savedExpenses
-        showToast(
-            String(inflecting: "^[\(valid.count) expense](inflect: true) saved")
-        ) {
-            ExpenseWriter.revert(undoTargets, in: context)
-            Haptics.warning()
-        }
-
-        // ─── Smart enrichment ───────────────────────────────────────
-        // For any expense that rules couldn't categorize, fire Apple
-        // Foundation Models in the background. The expense is already
-        // saved — the user sees instant feedback. When FM returns
-        // (typically 100-500ms later), we update the category in place.
-        //
-        // Gates: only runs on devices where FM is available, when the
-        // user has the feature on (default), and only for inputs that
-        // actually need help (no category yet AND complex enough to
-        // benefit from LLM understanding).
-        enrichWithSmartParser(savedExpenses)
-    }
-
     /// Fires Foundation Models in the background to fill in categories
     /// the rule-based parser missed. No-op on unsupported devices, when
     /// the toggle is off, or when nothing needs enrichment. Updates
@@ -3799,6 +3746,10 @@ private struct QuickLogBar: View {
     /// NLTagger NER + regex, so recomputing it per character (and per view
     /// render) made typing lag. Debouncing keeps the field buttery.
     @State private var parsedDrafts: [ExpenseDraft] = []
+    /// The other whole reading, when it could be one expense or two.
+    @State private var parsedAlternative: [ExpenseDraft] = []
+    /// The text `parsedDrafts` came from, so submitting keeps an amount picked on the card.
+    @State private var parsedText = ""
     @State private var parsedDebt: DebtPhrase?
     @State private var parseTask: Task<Void, Never>?
 
@@ -3819,6 +3770,7 @@ private struct QuickLogBar: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             parsedDrafts = []
+            parsedAlternative = []
             parsedDebt = nil
             return
         }
@@ -3831,13 +3783,28 @@ private struct QuickLogBar: View {
                 return
             }
             parsedDebt = nil
-            parsedDrafts = ExpenseInterpreter(
-                accounts: accounts,
-                categories: categories,
-                merchantRules: merchantRules,
-                defaultAccount: defaultAccount
-            ).interpret(text)
+            read(text)
         }
+    }
+
+    private func read(_ text: String) {
+        let reading = ExpenseInterpreter(
+            accounts: accounts,
+            categories: categories,
+            merchantRules: merchantRules,
+            defaultAccount: defaultAccount
+        ).read(text)
+        parsedDrafts = reading.drafts
+        // A doubt about the entry as a whole belongs to its first card.
+        if !parsedDrafts.isEmpty { parsedDrafts[0].question = parsedDrafts[0].question ?? reading.question }
+        parsedAlternative = reading.alternative
+        parsedText = text
+    }
+
+    private func switchReading() {
+        Haptics.selection()
+        (parsedDrafts, parsedAlternative) = (parsedAlternative, parsedDrafts)
+        for index in parsedDrafts.indices { parsedDrafts[index].question = nil }
     }
 
     private var validDrafts: [ExpenseDraft] { drafts.filter { $0.isValid } }
@@ -4109,6 +4076,14 @@ private struct QuickLogBar: View {
                     Spacer(minLength: 0)
                     saveButton
                 }
+                DraftQuestion(
+                    // By value: the array empties on save while the card is still animating out.
+                    draft: Binding(
+                        get: { parsedDrafts.first ?? only },
+                        set: { if !parsedDrafts.isEmpty { parsedDrafts[0] = $0 } }
+                    ),
+                    currencyCode: currencyCode
+                )
                 HStack(spacing: Spacing.sm) {
                     categoryPill(only.category)
                     accountPill(only.account)
@@ -4120,6 +4095,12 @@ private struct QuickLogBar: View {
                     Spacer(minLength: 0)
                     saveButton
                 }
+                ForEach(Array(validDrafts.enumerated()), id: \.offset) { _, draft in
+                    previewLine(draft)
+                }
+            }
+            if !parsedAlternative.isEmpty {
+                SwitchReadingButton(count: parsedAlternative.count, action: switchReading)
             }
         }
         .padding(Spacing.md)
@@ -4133,14 +4114,37 @@ private struct QuickLogBar: View {
         .shimmering(active: isSmartParsing, tint: Color.tulaBrandFallback)
     }
 
-    /// Merchant + items summary line under the amount.
+    /// One expense of several: enough to catch a wrong split before saving.
+    private func previewLine(_ draft: ExpenseDraft) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Spacing.sm) {
+                Text(Currency.format(draft.amount, code: currencyCode))
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .monospacedDigit()
+                Text([previewSubtitle(draft), draft.account?.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.tula(.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let question = draft.question {
+                Text(question)
+                    .font(.tula(.caption2, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+            }
+        }
+    }
+
+    /// Merchant, items and any day other than today, under the amount.
     private func previewSubtitle(_ p: ExpenseDraft) -> String {
         var parts: [String] = []
         if let merchant = p.merchant, !merchant.isEmpty {
             parts.append(merchant)
         }
         if !p.items.isEmpty {
-            parts.append(p.items.map { $0.capitalized }.joined(separator: ", "))
+            parts.append(p.items.map(\.title).joined(separator: ", "))
+        }
+        if !Calendar.current.isDateInToday(p.date) {
+            parts.append(p.date.formatted(.dateTime.day().month(.abbreviated)))
         }
         return parts.joined(separator: " · ")
     }
@@ -4267,16 +4271,15 @@ private struct QuickLogBar: View {
             clearInput()
             return
         }
-        var ds = ExpenseInterpreter(
-            accounts: accounts,
-            categories: categories,
-            merchantRules: merchantRules,
-            defaultAccount: defaultAccount
-        ).interpret(input).filter { $0.isValid }
-        if ds.count == 1 {
-            if let categoryOverride { ds[0].category = categoryOverride }
-            if let accountOverride { ds[0].account = accountOverride }
+        if parsedText != input {
+            read(input)
+            // A doubt nobody has seen yet: show the card instead of saving.
+            if parsedDrafts.contains(where: { $0.question != nil }) {
+                Haptics.warning()
+                return
+            }
         }
+        let ds = validDrafts
         guard !ds.isEmpty else { return }
         let rawInput = input
         let expenses = ds.map { d -> Expense in
@@ -4290,7 +4293,7 @@ private struct QuickLogBar: View {
                 account: d.account
             )
             e.rawInput = rawInput
-            e.items = d.items.map { LineItem(name: $0.capitalized) }
+            e.items = d.items.map { LineItem($0) }
             return e
         }
         onSaveDrafts(expenses)
@@ -4304,6 +4307,8 @@ private struct QuickLogBar: View {
         input = ""
         focused = false
         parsedDrafts = []
+        parsedAlternative = []
+        parsedText = ""
         parsedDebt = nil
         categoryOverride = nil
         accountOverride = nil

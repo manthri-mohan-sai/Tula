@@ -99,12 +99,23 @@ final class SpeechRecognizer: ObservableObject {
     /// Interruption / route-change observers, removed on deinit.
     private var sessionObservers: [NSObjectProtocol] = []
 
+    /// What else the recogniser heard for the last segment, and the text before it.
+    private var segmentAlternates: [String] = []
+    private var textBeforeSegment = ""
+
+    /// Whole transcripts as the recogniser's other guesses would have them, best first. Read after `stop()`.
+    /// "fifteen" against "fifty" only shows up here.
+    var alternatives: [String] {
+        segmentAlternates.map { Self.processForIntents(textBeforeSegment.isEmpty ? $0 : textBeforeSegment + " " + $0) }
+    }
+
     /// Trigger phrases that clear everything up to and including themselves.
     /// Whole-phrase, case-insensitive. Applied only to finalized text.
+    /// "Scratch that" and "no wait" are not here: the parser takes back only
+    /// the last expense or figure, not everything said so far.
     private static let clearTriggers: [String] = [
-        "scratch that", "clear it", "clear that", "delete that",
-        "never mind", "nevermind", "start over", "ignore that",
-        "cancel that", "forget that", "erase that", "wait no", "no wait"
+        "clear it", "clear that", "never mind", "nevermind",
+        "start over", "ignore that", "forget that", "erase that"
     ]
 
     init(locale: Locale = Locale(identifier: "en-IN")) {
@@ -149,6 +160,8 @@ final class SpeechRecognizer: ObservableObject {
         transcript = ""
         committedText = ""
         volatilePartial = ""
+        segmentAlternates = []
+        textBeforeSegment = ""
         errorMessage = nil
         requireOnDevice = false
         didFallBackToOnDevice = false
@@ -293,8 +306,10 @@ final class SpeechRecognizer: ObservableObject {
             if let result {
                 let text = result.bestTranscription.formattedString
                 let isFinal = result.isFinal
+                let alternates = result.transcriptions.dropFirst().prefix(4).map(\.formattedString)
                 Task { @MainActor in
                     guard self.generation == gen, self.isRecording else { return }
+                    if !text.isEmpty { self.segmentAlternates = alternates }
                     if isFinal {
                         self.commit(segment: text)
                         self.volatilePartial = ""
@@ -358,6 +373,8 @@ final class SpeechRecognizer: ObservableObject {
     func clearTranscript() {
         committedText = ""
         volatilePartial = ""
+        segmentAlternates = []
+        textBeforeSegment = ""
         refreshTranscript()
         // Restart the recognition task so the recognizer's internal audio
         // buffer is flushed — otherwise the next partial result will carry
@@ -440,6 +457,7 @@ final class SpeechRecognizer: ObservableObject {
     private func commit(segment: String) {
         let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        textBeforeSegment = committedText
         let merged = committedText.isEmpty ? trimmed : committedText + " " + trimmed
         committedText = Self.processForIntents(merged)
     }
@@ -567,18 +585,15 @@ final class SpeechRecognizer: ObservableObject {
     /// apparent amount. Rejects corrections that would silently shrink the
     /// value — the most damaging failure mode of an AI cleanup pass.
     static func isCorrectionAmountSafe(original: String, corrected: String) -> Bool {
-        let origMax = largestNumber(in: ExpenseParser.normalizeNumberWords(in: original))
-        let correctedMax = largestNumber(in: ExpenseParser.normalizeNumberWords(in: corrected))
+        let origMax = largestNumber(in: original)
+        let correctedMax = largestNumber(in: corrected)
         if origMax == 0 { return true }
         if correctedMax == 0 { return false }
         return correctedMax >= origMax / 2
     }
 
-    private static func largestNumber(in text: String) -> Int {
-        var maxValue = 0
-        for match in text.matches(of: #/\d+/#) {
-            if let value = Int(match.output) { maxValue = max(maxValue, value) }
-        }
-        return maxValue
+    private static func largestNumber(in text: String) -> Double {
+        EntryTokenizer(lexicon: .standard, reference: .now).tokenize(text).compactMap { $0.number?.value }.max() ?? 0
     }
+
 }

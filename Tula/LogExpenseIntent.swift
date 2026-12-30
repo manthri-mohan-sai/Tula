@@ -89,10 +89,20 @@ struct LogExpenseIntent: AppIntent {
             merchantRules: merchantRules,
             defaultAccount: defaultAccount
         )
-        let drafts = interpreter.interpret(expenseDescription).filter { $0.isValid }
+        let reading = interpreter.read(expenseDescription)
+        let drafts = reading.drafts.filter { $0.isValid }
 
         guard !drafts.isEmpty else {
             return .result(dialog: IntentDialog("I couldn't understand that. Try something like \"450 at Swiggy\"."))
+        }
+
+        // Siri has no review card, so a doubt is asked out loud. Declining throws, and nothing is saved.
+        if let question = reading.question {
+            let heard = drafts.map { Currency.format($0.amount, code: $0.account?.currencyCode ?? "INR") }.joined(separator: " and ")
+            try await requestConfirmation(
+                conditions: [], actionName: .continue,
+                dialog: IntentDialog(stringLiteral: "\(question) I heard \(heard). Log it?")
+            )
         }
 
         var totalAmount: Double = 0
@@ -112,7 +122,7 @@ struct LogExpenseIntent: AppIntent {
                 account: account
             )
             expense.rawInput = expenseDescription
-            expense.items = d.items.map { LineItem(name: $0.capitalized) }
+            expense.items = d.items.map { LineItem($0) }
             context.insert(expense)
             UserLearningEngine.learn(
                 merchant: expense.merchant,

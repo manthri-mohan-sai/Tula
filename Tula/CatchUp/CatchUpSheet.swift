@@ -570,8 +570,7 @@ struct CatchUpSheet: View {
     }
 
     /// Debounced parse, matching `QuickLogBar`'s 180ms cadence — the
-    /// interpreter runs NLTagger NER plus regex, which is cheap once but not
-    /// once per keystroke.
+    /// interpreter is cheap once but not once per keystroke.
     private func scheduleParse(_ text: String, for day: Date) {
         parseTask?.cancel()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

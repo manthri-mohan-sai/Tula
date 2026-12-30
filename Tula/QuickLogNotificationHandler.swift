@@ -43,16 +43,21 @@ enum QuickLogNotificationHandler {
         // Same deterministic pipeline as Siri, voice and quick-log. No AI
         // round-trip: this path has to work offline, on the Lock Screen, in
         // the couple of seconds before iOS suspends the process again.
-        let drafts = ExpenseInterpreter(
+        let reading = ExpenseInterpreter(
             accounts: accounts,
             categories: categories,
             merchantRules: merchantRules,
             defaultAccount: account
-        ).interpret(trimmed)
+        ).read(trimmed)
 
-        let valid = drafts.filter(\.isValid)
+        let valid = reading.drafts.filter(\.isValid)
         guard !valid.isEmpty else {
             await notifyFailure(text: trimmed, reason: .unparsed)
+            return
+        }
+
+        if let question = reading.question {
+            await notifyFailure(text: trimmed, reason: .unsure(question))
             return
         }
 
@@ -101,6 +106,7 @@ enum QuickLogNotificationHandler {
 
     private enum FailureReason {
         case unparsed
+        case unsure(String)
         case noAccount
         case unavailable
 
@@ -108,6 +114,8 @@ enum QuickLogNotificationHandler {
             switch self {
             case .unparsed:
                 return "Couldn't find an amount in that. Tap to log it in Tula."
+            case .unsure(let question):
+                return "\(question) Tap to log it in Tula."
             case .noAccount:
                 return "No account set up yet. Tap to add one."
             case .unavailable:

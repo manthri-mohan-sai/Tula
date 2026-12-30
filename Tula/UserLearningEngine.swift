@@ -72,6 +72,11 @@ enum UserLearningEngine {
         return affinities.max(by: { $0.value < $1.value })?.key
     }
 
+    /// Shops the person has saved expenses at, lowercased.
+    static var savedMerchants: [String] {
+        (UserDefaults.standard.dictionary(forKey: categoryAffinityKey) ?? [:]).keys.sorted()
+    }
+
     /// Record that merchant X was saved with category Y.
     /// Called on every expense save (not just corrections).
     private static func recordCategoryChoice(merchant: String, category: String) {
