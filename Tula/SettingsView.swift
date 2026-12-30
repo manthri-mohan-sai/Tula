@@ -186,7 +186,7 @@ struct SettingsView: View {
     private var accountSection: some View {
         Section {
             settingsLinkRow(
-                title: "Account",
+                title: "Profile",
                 icon: "person.crop.circle.fill",
                 color: .gray,
                 trailing: UserName.fullName(first: firstName, last: lastName) ?? "Add your name"
@@ -222,16 +222,30 @@ struct SettingsView: View {
             settingsLinkRow(title: "Categories", icon: "tag.fill", color: .pink) {
                 route = .categories
             }
-            settingsLinkRow(title: "Recurring", icon: "repeat", color: .orange) {
-                route = .recurring
-            }
-            settingsLinkRow(title: "Daily deliveries", icon: "shippingbox.fill", color: .brown) { route = .deliveries }
-            settingsLinkRow(title: "Renewals", icon: "shield.fill", color: .indigo) { route = .renewals }
         } header: {
             Text("General")
                 .font(.tula(.subheadline, weight: .medium))
         }
     }
+
+    // MARK: Repeating
+
+    private var repeatingSection: some View {
+    Section {
+        settingsLinkRow(title: "Recurring Payments", icon: "repeat", color: .orange) {
+            route = .recurring
+        }
+        settingsLinkRow(title: "Daily Deliveries", icon: "shippingbox.fill", color: .brown) {
+            route = .deliveries
+        }
+        settingsLinkRow(title: "Renewals", icon: "shield.fill", color: .indigo) {
+            route = .renewals
+        }
+    } header: {
+        Text("Repeating")
+            .font(.tula(.subheadline, weight: .medium))
+    }
+}
 
     // MARK: Data
 
@@ -328,7 +342,7 @@ struct SettingsView: View {
             settingsLinkRow(title: "Privacy & App Lock", icon: "hand.raised.fill", color: .blue, trailing: privacySummary) {
                 route = .privacy
             }
-            legalRow(title: "Privacy Policy", icon: "doc.text.magnifyingglass", color: .blue, url: TulaLegal.privacyURL)
+            
         } header: {
             Text("AI & Privacy")
                 .font(.tula(.subheadline, weight: .medium))
@@ -378,6 +392,7 @@ struct SettingsView: View {
             settingsLinkRow(title: "Replay Onboarding", icon: "arrow.counterclockwise.circle.fill", color: .purple) {
                 showingOnboarding = true
             }
+            legalRow(title: "Privacy Policy", icon: "doc.text.magnifyingglass", color: .blue, url: TulaLegal.privacyURL)
             legalRow(title: "Terms of Service", icon: "doc.text.fill", color: .gray, url: TulaLegal.termsURL)
         } header: {
             Text("About")
