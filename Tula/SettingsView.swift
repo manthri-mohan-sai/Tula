@@ -65,6 +65,7 @@ struct SettingsView: View {
                 // themeSection — parked for now
                 accountSection
                 generalSection
+                repeatingSection
                 dataSection
                 aiPrivacySection
                 appSection
