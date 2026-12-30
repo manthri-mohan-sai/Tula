@@ -50,7 +50,7 @@ struct EntryTokenizer {
     func tokenize(_ text: String) -> [EntryToken] {
         let numbers = NumberReader(lexicon: lexicon)
         let dates = DateReader(lexicon: lexicon, numbers: numbers, reference: reference)
-        let raw = joinNames(scan(Self.joinSpelledLetters(in: text)))
+        let raw = joinNames(readCounts(scan(Self.joinSpelledLetters(in: text))))
         return applyCorrections(numbers.fold(dates.fold(raw)))
     }
 
@@ -101,7 +101,9 @@ struct EntryTokenizer {
         if ["st", "nd", "rd", "th"].contains(low) { out[out.count - 1] = EntryToken(text: last.text + s, kind: .symbol); return }
         let known = lexicon.units[low] != nil || lexicon.currency.contains(low) || lexicon.scaleLetters[low] != nil
             || lexicon.scales[low] != nil || ["am", "pm"].contains(low) || lexicon.months.contains { $0 == low || $0.prefix(3) == low }
-        if known { out.append(EntryToken(text: s, kind: .word)) } else { out[out.count - 1] = EntryToken(text: last.text + s, kind: .word) }
+        // "6eggs" is a count and a thing. "3roses" is split too, and joinNames puts it back together.
+        let isThing = last.number != nil && (low.count > 2 && EntryVocabulary.isItem(low) || lexicon.heardEggs.contains(low))
+        if known || isThing { out.append(EntryToken(text: s, kind: .word)) } else { out[out.count - 1] = EntryToken(text: last.text + s, kind: .word) }
     }
 
     /// "1,25,000" is one figure; "60,40" is two.
@@ -114,6 +116,38 @@ struct EntryTokenizer {
         // Indian grouping never has three digits before a lone comma.
         if matches(#"^\d{3}(,\d{3})+(\.\d+)?$"#) { return [token(s, doubt: "\(s): one amount or two?")] }
         return Array(s.split(separator: ",").flatMap { [token(String($0)), EntryToken(text: ",", kind: .separator(strong: true))] }.dropLast())
+    }
+
+    // MARK: Counts
+
+    /// "6x bread" is six breads. "6x at the market" names nothing bought: that is "six eggs", misheard.
+    private func readCounts(_ tokens: [EntryToken]) -> [EntryToken] {
+        var out: [EntryToken] = []
+        for (i, t) in tokens.enumerated() {
+            guard t.isWord, lexicon.heardEggs.contains(t.norm), let last = out.last else { out.append(t); continue }
+            let isSpoken = lexicon.units[last.norm] == "dozen" || isEnglishNumber(last.norm)
+            guard isSpoken || last.number.map({ !$0.hasCurrency && $0.value >= 1 && $0.value <= 100 && $0.value == $0.value.rounded() }) == true else { out.append(t); continue }
+            // "milk 2x 60": the count belongs to the noun before it.
+            if !isSpoken, out.count > 1, out[out.count - 2].isWord, EntryVocabulary.isItem(out[out.count - 2].norm) {
+                out[out.count - 1] = EntryToken(text: last.text + t.text, kind: .word); continue
+            }
+            let next = tokens.indices.contains(i + 1) ? tokens[i + 1] : nil
+            let times = next.map { $0.isWord && ($0.norm == "of" || EntryVocabulary.isItem($0.norm)) } ?? false
+            // Dropping the x before any other word could join two figures: "six x forty seven" is not 647.
+            guard times || next.map({ !$0.isWord || endsThing($0.norm) }) ?? true else { out.append(t); continue }
+            if !isSpoken, var n = last.number { n.isSmallWord = true; out[out.count - 1].kind = .number(n) }
+            if !times { out.append(EntryToken(text: "eggs", kind: .word)) }
+        }
+        return out
+    }
+
+    private func endsThing(_ w: String) -> Bool {
+        lexicon.places.contains(w) || lexicon.payWith.contains(w) || lexicon.postpositions.contains(w) || lexicon.currency.contains(w)
+            || lexicon.fillers.contains(w) || isEnglishNumber(w) || ["for", "on", "to", "with", "near", "or"].contains(w)
+    }
+
+    private func isEnglishNumber(_ w: String) -> Bool {
+        (lexicon.englishUnits + lexicon.englishTeens + lexicon.englishTens.flatMap { $0.split(separator: "/").map(String.init) }).contains(w)
     }
 
     // MARK: Names

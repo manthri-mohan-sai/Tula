@@ -138,6 +138,20 @@ struct ExpenseInterpreterTests {
         #expect(read("chai fifteen rupees", alternatives: ["chai 15 rupees"]).question == nil)
     }
 
+    @Test("a count stuck to its item, or \"eggs\" heard as x", arguments: [
+        ("spent 47 on 6eggs at Vijaya Super Market using HDFC", "eggs", 6), ("spent 47 on 6x at Vijaya Super Market using HDFC", "eggs", 6),
+        ("spent 47 on 6 x at Vijaya Super Market", "eggs", 6), ("6 ex 47", "eggs", 6), ("six x 47", "eggs", 6), ("six x forty seven rupees", "eggs", 6), ("6x bread 80", "bread", 6), ("2dosas 120 at Udupi", "dosas", 2),
+    ] as [(String, String, Double)])
+    func gluedCounts(text: String, item: String, count: Double) {
+        let entry = EntryParser(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now).parse(text)
+        #expect(entry.drafts.count == 1)
+        #expect(entry.drafts.first?.items.map(\.name) == [item])
+        #expect(entry.drafts.first?.items.first?.quantity == count)
+    }
+
+    @Test("names that start with a number stay whole", arguments: ["7up 40", "3roses 120", "2bhk rent 20000"])
+    func numberedNames(text: String) { #expect(read(text).drafts.count == 1 && read(text).question == nil) }
+
     @Test("weights stay in the item's name, counts become its quantity")
     func lineItems() {
         let onion = LineItem(ItemDraft(name: "onion", quantity: 2, unit: "kg", linePrice: 80))
