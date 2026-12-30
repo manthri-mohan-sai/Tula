@@ -78,6 +78,12 @@ struct EntryTokenizer {
             if first.isLetter {
                 if glued, let last = out.last, last.number != nil || last.kind == .symbol, last.text.last?.isNumber == true { attach(s, to: &out); continue }
                 let low = s.lowercased()
+                // "ninety-five" is a figure said in words.
+                let parts = s.split(separator: "-").map(String.init)
+                if parts.count == 2, isEnglishTens(parts[0].lowercased()), lexicon.englishUnits.contains(parts[1].lowercased()) {
+                    out += parts.map { EntryToken(text: $0, kind: .word) }
+                    continue
+                }
                 if lexicon.strongSeparators.contains(low) { out.append(EntryToken(text: s, kind: .separator(strong: true))) }
                 else if lexicon.softSeparators.contains(low) { out.append(EntryToken(text: s, kind: .separator(strong: false))) }
                 else { out.append(EntryToken(text: s, kind: .word)) }
@@ -156,6 +162,8 @@ struct EntryTokenizer {
             || (lexicon.weekdays + lexicon.vagueDates).contains { $0.split { $0 == "/" || $0 == " " }.contains(Substring(w)) }
             || isEnglishNumber(w) || ["for", "on", "to", "with", "near", "or"].contains(w)
     }
+
+    private func isEnglishTens(_ w: String) -> Bool { lexicon.englishTens.contains { $0.split(separator: "/").contains(Substring(w)) } }
 
     private func isEnglishNumber(_ w: String) -> Bool {
         (lexicon.englishUnits + lexicon.englishTeens + lexicon.englishTens.flatMap { $0.split(separator: "/").map(String.init) }).contains(w)

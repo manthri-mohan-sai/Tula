@@ -212,6 +212,11 @@ struct EntryAnnotator {
         if lexicon.perWords.contains(w), let unit = lexicon.units[next] { return ([.per(unit: unit)], 2) }
         guard let n = t[i].number else { return nil }
         if next == "%" || next == "percent" { return ([.question(EntryQuestion(kind: .reduction, text: "Is the amount before or after the \(t[i].text)%?"))], 2) }
+        // "2 kilo atta 42 rupaye kilo": money for one of a unit that was already counted.
+        if n.hasCurrency, let unit = lexicon.units[next],
+           t[..<i].indices.contains(where: { t[$0].number?.hasCurrency == false && lexicon.units[t[$0 + 1].norm] == unit }) {
+            return ([.number(n), .per(unit: unit)], 2)
+        }
         if !n.hasCurrency, let unit = lexicon.units[next] { return ([.quantity(n.value, unit: unit)], 2) }
         if n.isSmallWord { return ([.quantity(n.value, unit: nil)], 1) }
         return nil

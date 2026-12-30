@@ -72,7 +72,7 @@ struct ParserLexicon: Codable {
         "day": "day", "days": "day", "din": "day", "week": "week", "weeks": "week", "hafte": "week", "month": "month", "months": "month", "mahine": "month", "year": "year", "years": "year",
         "night": "night", "nights": "night", "hour": "hour", "hours": "hour", "ghante": "hour", "minute": "minute", "minutes": "minute", "mins": "minute",
         "people": "people", "persons": "people", "person": "people", "pax": "people", "guests": "people", "friends": "people", "adults": "people", "colleagues": "people", "members": "people", "km": "km", "kms": "km", "gb": "gb", "mb": "mb",
-        "watt": "watt", "watts": "watt", "inch": "inch", "inches": "inch", "ways": "way", "sqft": "sqft"]
+        "watt": "watt", "watts": "watt", "inch": "inch", "inches": "inch", "metre": "metre", "metres": "metre", "meter": "metre", "meters": "metre", "ways": "way", "sqft": "sqft"]
     var perWords: Set<String> = ["per", "a", "/"]
     var eachWords: Set<String> = ["each", "apiece"]
     var totalWords: Set<String> = ["total", "altogether"]

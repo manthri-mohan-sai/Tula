@@ -66,6 +66,15 @@ struct TextReader {
         draft.amountEvidence = AmountEvidence(role: .bankReport, excerpt: excerpt(of: found.amount, in: text))
         if TextEvidence(text).isCardBill { draft.question = "This looks like a card bill payment, not a spend." }
         else if found.direction == .unknown { draft.question = "Was this a payment?" }
+        // A ticket or bill can end in "debited" too, and then its total line has to say the same.
+        let labelled = DocumentAmount(text)
+        if [.paid, .total].contains(labelled.evidence?.role), let total = labelled.value, total != draft.amount {
+            draft.amountChoices = [total, draft.amount]
+            draft.question = "Which amount did you pay?"
+            draft.amount = 0
+            draft.amountEvidence = nil
+            draft.confidence.amount = .low
+        }
         return TextReading(kind: .payment, drafts: [draft])
     }
 
@@ -76,7 +85,7 @@ struct TextReader {
         var draft = draft(text, amount: amount.value ?? 0, shop: ShopName(in: text, rules: interpreter.merchantRules).name,
                           date: day, last4: nil)
         draft.amountEvidence = amount.evidence
-        draft.question = amount.question
+        draft.question = amount.question ?? (amount.evidence?.role != .paid && TextEvidence(text).isUnpaid ? "Not paid yet? Log it anyway?" : nil)
         draft.amountChoices = amount.choices
         if amount.value == nil { draft.confidence.amount = .low }
         return TextReading(kind: .document, drafts: [draft])
@@ -118,6 +127,9 @@ struct TextReader {
 }
 
 extension TextEvidence {
+    /// Says itself that no money has moved.
+    var isUnpaid: Bool { matches(#"\bno payment (?:has been )?(?:received|made)\b|\b(?:not|un) ?(?:yet )?paid\b|\b(?:is |falls )?due (?:on|by|in|next|tomorrow|this)\b|\brenew (?:now|by|before)\b"#) }
+
     /// Paying off a card moves money that was already counted when it was spent.
     var isCardBill: Bool { matches(#"\b(?:towards|for) (?:your )?(?:[\w]+ ){0,3}credit card\b|\bcard (?:bill|payment)\b"#) }
 }
