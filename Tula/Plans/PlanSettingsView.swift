@@ -19,6 +19,9 @@ struct PlanSettingsView: View {
 
     @State private var showingPaywall = false
     @State private var paywallPlan: PlanTier = .pro
+    #if DEBUG
+    @State private var showingVoiceTest = false
+    #endif
     @State private var showingRedeem = false
     @State private var showingCustomerCenter = false
     @State private var isRestoring = false
@@ -88,6 +91,8 @@ struct PlanSettingsView: View {
                         Text(plan.displayName).tag(PlanTier?.some(plan))
                     }
                 }
+                SettingsActionRow(title: "Voice Test") { showingVoiceTest = true }
+                    .sheet(isPresented: $showingVoiceTest) { VoiceTestView() }
             } header: {
                 SettingsHeader("Debug")
             } footer: {
