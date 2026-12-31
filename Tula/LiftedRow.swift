@@ -56,7 +56,7 @@ private struct DragHint: ViewModifier {
             .modifier(LiftedRow(lift: lift, offset: offset))
             .task(id: trigger) {
                 guard trigger > 0 else { return }
-                withAnimation(AppAnimation.lift) { lift = 0.7; offset = -7 }
+                withAnimation(AppAnimation.hint) { lift = 0.7; offset = -7 }
                 try? await Task.sleep(for: .seconds(0.75))
                 // Nothing held in the air is perfectly still.
                 for height in [-5, -7] as [CGFloat] where !Task.isCancelled {

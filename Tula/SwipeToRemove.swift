@@ -63,7 +63,7 @@ private struct SwipeToRemove: ViewModifier {
         let isRemoving = translation < -Self.removeDistance || velocity < -Self.flickSpeed
         let end = isRemoving ? -width : 0
         let distance = end - offset
-        let spring = Animation.interpolatingSpring(duration: isRemoving ? 0.25 : 0.4, bounce: isRemoving ? 0 : 0.2,
+        let spring = Animation.interpolatingSpring(duration: isRemoving ? 0.2 : 0.32, bounce: isRemoving ? 0 : 0.2,
                                                    initialVelocity: abs(distance) > 1 ? velocity / distance : 0)
         isLeaving = isRemoving
         withAnimation(AppAnimation.adaptive(spring)) {

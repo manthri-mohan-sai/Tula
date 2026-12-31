@@ -146,10 +146,10 @@ struct EditableExpenseCard<Item: Identifiable>: View {
             .transition(.opacity)
     }
 
-    /// What dropping here would make it, on the row that is under the held one.
+    /// What dropping now would make it. On the held row, which covers the one it is over.
     private func dropNote(on item: Item) -> String? {
-        guard let drag, drag.target == item.id, !drag.isEnding, let held = items.first(where: { $0.id == drag.id }) else { return nil }
-        return "Together \(Currency.format(item[keyPath: draft].amount + held[keyPath: draft].amount, code: currencyCode))"
+        guard let drag, drag.id == item.id, !drag.isEnding, let target = items.first(where: { $0.id == drag.target }) else { return nil }
+        return "Together \(Currency.format(item[keyPath: draft].amount + target[keyPath: draft].amount, code: currencyCode))"
     }
 
     /// By id: a row that is on its way out still reads its draft.
@@ -206,7 +206,7 @@ struct EditableExpenseCard<Item: Identifiable>: View {
     private func follow(_ offset: CGFloat) {
         frames.speed.move(to: offset)
         guard !reduceMotion else { drag?.offset = offset; return }
-        withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.82)) {
+        withAnimation(.interactiveSpring(response: 0.1, dampingFraction: 0.85)) {
             drag?.offset = offset
             drag?.tilt = max(-7, min(7, Double(frames.speed.value) / 130))
         }
@@ -223,7 +223,7 @@ struct EditableExpenseCard<Item: Identifiable>: View {
         guard let held = drag else { return }
         frames.levelling?.cancel()
         drag?.target = nil
-        let spring = Animation.interpolatingSpring(duration: 0.55, bounce: 0.3, initialVelocity: frames.speed.share(of: -held.offset))
+        let spring = Animation.interpolatingSpring(duration: 0.36, bounce: 0.26, initialVelocity: frames.speed.share(of: -held.offset))
         withAnimation(AppAnimation.adaptive(spring)) {
             drag?.isEnding = true
             drag?.offset = 0
@@ -345,7 +345,7 @@ private struct EditableExpenseRow: View {
     let currencyCode: String
     let interpreter: () -> ExpenseInterpreter
     let isOpen: Bool
-    /// Said in place of the details while another expense is held over this one.
+    /// Said in place of the details while this one is held over another.
     let dropNote: String?
     let origin: CGPoint?
     let landingDelay: Double

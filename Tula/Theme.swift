@@ -172,30 +172,36 @@ extension View {
 // MARK: - Physics Animations
 
 /// How things move. Every one is a spring, so a movement can be interrupted and carries its speed on, and each is named for
-/// what is moving: light things answer at once, heavy ones take longer and overshoot a little before they rest.
+/// what is moving. All of them answer a touch at once and are done in about a third of a second; heavier things only
+/// overshoot a little more before they rest.
 /// Fades keep an ease; only position and size have weight.
 enum AppAnimation {
+    // Each gives way to a short fade under Reduce Motion, so no screen has to remember to ask.
+
     /// Light and close at hand: a chip, a toggle, a number that rolls.
-    static let snappy: Animation = .spring(duration: 0.34, bounce: 0.14)
+    static var snappy: Animation { adaptive(.spring(duration: 0.24, bounce: 0.12)) }
 
     /// A sheet of paper sliding: sections that open, content that moves over.
-    static let gentle: Animation = .spring(duration: 0.52, bounce: 0.06)
+    static var gentle: Animation { adaptive(.spring(duration: 0.34, bounce: 0.05)) }
 
     /// Something that arrives and comes to rest.
-    static let bouncy: Animation = .spring(duration: 0.62, bounce: 0.3)
+    static var bouncy: Animation { adaptive(.spring(duration: 0.4, bounce: 0.25)) }
 
     /// A card: heavier than a chip, and the ones around it move with it.
-    static let cardPhysics: Animation = .spring(duration: 0.5, bounce: 0.2)
+    static var cardPhysics: Animation { adaptive(.spring(duration: 0.34, bounce: 0.16)) }
 
-    /// Picking something up: it leaves slowly, because it has weight.
-    static let lift: Animation = .spring(duration: 0.7, bounce: 0.12)
+    /// Picking something up with a finger.
+    static var lift: Animation { adaptive(.spring(duration: 0.28, bounce: 0.18)) }
+
+    /// Only for hints, where nothing was touched: slow enough to be noticed without asking for attention.
+    static var hint: Animation { adaptive(.spring(duration: 0.7, bounce: 0.12)) }
 
     /// Let go of just above its place. It touches down after `touchdown` seconds, bounces once and rests.
-    static let settle: Animation = .spring(duration: 0.55, bounce: 0.3)
-    static let touchdown: Double = 0.26
+    static var settle: Animation { adaptive(.spring(duration: 0.36, bounce: 0.26)) }
+    static let touchdown: Double = 0.17
 
     /// Dropped: slow at first, fastest when it lands.
-    static let fall: Animation = .timingCurve(0.45, 0.05, 0.85, 0.6, duration: 0.26)
+    static var fall: Animation { adaptive(.timingCurve(0.45, 0.05, 0.85, 0.6, duration: 0.17)) }
 
     /// Press feedback — subtle scale + opacity on tap.
     static let press: Animation = .snappy(duration: 0.18, extraBounce: 0)

@@ -48,11 +48,11 @@ private struct Jolt: ViewModifier {
                 Task {
                     if push.delay > 0 { try? await Task.sleep(for: .seconds(push.delay)) }
                     // The knock is quick, getting over it is not.
-                    withAnimation(.easeOut(duration: 0.08)) {
+                    withAnimation(.easeOut(duration: 0.06)) {
                         offset = push.distance
                         squash = push.squash
                     }
-                    try? await Task.sleep(for: .seconds(0.08))
+                    try? await Task.sleep(for: .seconds(0.06))
                     withAnimation(AppAnimation.settle) {
                         offset = 0
                         squash = 0
