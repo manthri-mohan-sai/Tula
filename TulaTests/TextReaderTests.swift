@@ -181,4 +181,20 @@ struct TextReaderTests {
         ("School fee receipt 44712. Total received 24,500", nil),
     ] as [(String, String?)])
     func shops(text: String, shop: String?) { #expect(read(text).drafts.first?.merchant == shop) }
+
+    @Test("a coupon someone paid for is a purchase", arguments: [
+        ("55 for dinner parcel and 650 for new year meals coupon of which 350 for non veg and 300 for veg and 220 for lunch at Mayur club", 925),
+        ("650 for meals coupon", 650), ("spent 300 before the offer expires", 300), ("paid 450 for limited time pizza offer", 450),
+    ] as [(String, Double)])
+    func paidCoupon(text: String, total: Double) {
+        let reading = read(text)
+        #expect(reading.kind == .words)
+        #expect(reading.drafts.reduce(0) { $0 + $1.amount } == total)
+    }
+
+    @Test("a coupon being offered is not", arguments: [
+        "Use coupon SAVE50 and get Rs 50 off", "Your coupon worth Rs 100 is waiting", "Coupon code NEW20 for 20% off above Rs 499",
+        "Got a craving? Pizza at just Rs 99. Hurry!", "Redeem your birthday coupon: flat Rs 200 on orders above Rs 999",
+    ])
+    func offeredCoupon(text: String) { #expect(read(text).drafts.isEmpty) }
 }

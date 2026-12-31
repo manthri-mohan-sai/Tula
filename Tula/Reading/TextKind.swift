@@ -62,8 +62,11 @@ struct TextEvidence {
             || matches(#"\b(?:order|booking|ride|trip|payment) (?:placed|confirmed|completed|delivered|received)\b|\breceived your payment\b"#)
     }
 
-    /// Asks the reader to buy rather than reporting that they did.
+    /// Asks the reader to buy rather than reporting that they did. A coupon someone paid for is a purchase, so only
+    /// one that is being offered counts, and nothing does once the text says the money was spent.
     var isOffer: Bool {
-        matches(#"\b(?:coupon|promo code|use code|shop now|apply now|hurry|expires|limited (?:stock|period|time)|pre-?approved|flat \d+% off|at just)\b"#)
+        guard !matches(#"^(?:just )?(?:spent|paid|bought)\b|\b(?:i|we) (?:just )?(?:spent|paid|bought|got|gave)\b"#) else { return false }
+        return matches(#"\b(?:use|apply|claim|redeem|your|get|with) (?:\w+ ){0,3}coupons?\b|\bcoupons? (?:code|worth|valid|inside)\b"#)
+            || matches(#"\b(?:promo code|use code|shop now|apply now|hurry|expires|limited (?:stock|period|time)|pre-?approved|flat \d+% off|at just)\b"#)
     }
 }
