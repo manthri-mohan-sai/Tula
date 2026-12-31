@@ -175,6 +175,7 @@ struct SlotReader {
     /// Structure settles it where it can. Otherwise known goods are two things, and an unknown noun asks.
     private func pair(_ a: Part, _ b: Part, inList: Bool) -> Verdict {
         if a.separated || a.saysTotal || b.saysTotal || b.charge || a.namedByMarker && b.namedByMarker || a.hasCurrency && b.hasCurrency { return .two }
+        if isPlanLength(b, after: a) { return .one }
         if b.items.isEmpty { return b.markedMerchant && !a.items.isEmpty && a.merchant == nil ? .one : .two }
         guard !a.items.isEmpty else { return .two }
         if a.figureAfterAt, !b.figureAfterAt { return .one }                                                   // "lunch at 1947 restaurant 860"
@@ -183,6 +184,11 @@ struct SlotReader {
         let known = [a, b].allSatisfy { p in p.merchant != nil || p.items.contains { category.knows($0.name) } }
         if known || inList { return .two }
         return a.priceLeads && !b.priceLeads ? .one : .unsure                                                  // "99 store shopping 450"
+    }
+
+    /// "jio 299 plan 28": how many days it runs, not a second purchase.
+    private func isPlanLength(_ b: Part, after a: Part) -> Bool {
+        b.items.map(\.name) == ["plan"] && b.merchant == nil && !b.priceLeads && !b.hasCurrency && b.amount < a.amount
     }
 
     private func joined(_ input: [Part], _ verdicts: [Verdict], unsureIsOne: Bool) -> [Part] {
@@ -194,12 +200,12 @@ struct SlotReader {
             }
             guard verdict == .one || verdict == .unsure && unsureIsOne else { out.append(b); continue }
             // A figure that describes comes before the price, unless the first one was marked as money.
-            let first = a.hasCurrency || a.namedByMarker && !b.hasCurrency
+            let first = a.hasCurrency || a.namedByMarker && !b.hasCurrency || isPlanLength(b, after: a)
             var one = first ? a : b
             let other = first ? b.amount : a.amount, figure = plain(a.amount)
             let left = a.items.map(\.name).joined(separator: " "), right = b.items.map(\.name).joined(separator: " ")
             let name = (a.priceLeads ? [figure, left, right] : [left, figure, right]).filter { !$0.isEmpty }.joined(separator: " ")
-            one.items = first ? a.items : [ItemDraft(name: name)]
+            one.items = isPlanLength(b, after: a) ? a.items + b.items : first ? a.items : [ItemDraft(name: name)]
             one.merchant = a.merchant ?? b.merchant; one.markedMerchant = a.markedMerchant || b.markedMerchant
             if a.figureAfterAt, !right.isEmpty, a.merchant == nil {
                 one.items = a.items; one.merchant = "\(figure) \(right)"; one.markedMerchant = true
@@ -280,12 +286,21 @@ struct SlotReader {
                 if m == "or" { p.question = EntryQuestion(kind: .twoPrices, text: "Which amount?") ; continue }
                 close(at: i); marker = m
             case .postposition:
-                guard p.merchant == nil, !phrase.isEmpty, !phrase.allSatisfy(category.isThing) else { continue }      // "doodh pe 50"
-                // "dawai Apollo se": the item can sit in front of the shop.
+                // "paalu 60 perugu 40 Ratnadeep lo" names the shop as plainly as "at Ratnadeep".
+                if i > 0, case .brand = e[i - 1], phrase.isEmpty { p.markedMerchant = true }
+                guard p.merchant == nil, !phrase.isEmpty else { continue }
                 var item: [String] = []
-                while phrase.count > 1, category.isThing(phrase[0]) { item.append(phrase.removeFirst()) }
+                // "hotel mein khana", "lunch club lo": where, but no shop's name.
+                if isPlainPlace(phrase.last!), phrase.dropLast().allSatisfy(category.isThing) {
+                    p.purpose = p.purpose ?? "At " + phrase.removeLast()
+                    if !phrase.isEmpty { spans.append((phrase, quantity)); quantity = nil }
+                    phrase = []; continue
+                }
+                guard !phrase.allSatisfy(isBoughtThing) else { continue }      // "doodh pe 50"
+                // "dawai Apollo se": the item can sit in front of the shop.
+                while phrase.count > 1, isBoughtThing(phrase[0]) { item.append(phrase.removeFirst()) }
                 if !item.isEmpty { spans.append((item, quantity)); quantity = nil }
-                p.merchant = phrase.joined(separator: " "); p.markedMerchant = true; phrase = []
+                p.merchant = phrase.joined(separator: " "); p.markedMerchant = true; p.merchantTrails = isAfterPrice(i); phrase = []
             case .separator: let keep = marker; close(at: i); if keep == "for" || keep == "on" || keep == "with" { marker = keep }
             case .number:
                 if i == segment.price { close(at: i, beforeFigure: true) }
@@ -331,6 +346,13 @@ struct SlotReader {
             $0.name.split(separator: " ").allSatisfy { lexicon.billCharges.contains(String($0)) }
         }
         return p
+    }
+
+    private func isPlainPlace(_ w: String) -> Bool { lexicon.plainPlaces.contains(w.lowercased()) || lexicon.shopNouns.contains(w.lowercased()) }
+
+    /// "Apollo" is known for what it sells, but written as a name in front of "se" it is the shop. A ride never is.
+    private func isBoughtThing(_ w: String) -> Bool {
+        EntryVocabulary.isItem(w) || category.isThing(w) && (w.first?.isUppercase != true || category.of(items: [w])?.name == "Transport")
     }
 
     /// "Parson's Cafe coffee" → the shop's name is the first two words. A lone "cafe", or "hotel food", names no shop.
@@ -497,7 +519,7 @@ struct SlotReader {
             category: kind.field, categoryChoices: kind.choices,
             date: date(bill.parts.compactMap(\.date).first, clock: bill.parts.compactMap(\.clock).first),
             note: bill.parts.compactMap(\.purpose).first,
-            groupingUnsure: bill.unsure)
+            groupingUnsure: bill.unsure, addends: bill.parts.map(\.amount))
     }
 
     /// Account and date said before everything, or only at the very end, cover every expense.

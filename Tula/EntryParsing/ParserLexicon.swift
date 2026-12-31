@@ -123,13 +123,30 @@ struct ParserLexicon: Codable {
     var places: Set<String> = ["at", "from"]
     var payWith: Set<String> = ["using", "via", "by", "through", "with", "from", "on", "in", "paid"]
     /// Postpositions: the noun comes before them ("Apollo se", "Swiggy pe").
-    var postpositions: Set<String> = ["se", "pe", "par", "ko"]
+    var postpositions: Set<String> = ["se", "pe", "par", "ko", "mein", "lo", "nunchi", "nundi", "daggara", "deggara", "la", "kitta", "lerndhu", "lendhu"]
+    /// These also follow things and times ("doodh pe 50"), so they name a shop only after a word that looks like a name.
+    var loosePostpositions: Set<String> = ["pe", "par", "mein"]
+    /// "SBI tho", "Mayur card tho": what it was paid with, or who with.
+    var instrumentWords: Set<String> = ["tho", "thoti", "oda", "udan"]
+    /// "Raju ki 500 ichanu": who got it, when the verb says something was given. Otherwise what it was for.
+    var dativeWords: Set<String> = ["ki", "ku", "kosam", "kaga"]
+    var givingVerbs: Set<String> = ["ichanu", "ichaanu", "ichha", "icchanu", "pampanu", "pampinchanu", "kuduthen", "koduthen", "anupinen"]
+    /// The same words joined to a name: "clublo", "Swiggy-lo", "kadaila".
+    var joinedEndings: [String] = ["nunchi", "lerndhu", "tho", "lo", "la", "ki", "ku"]
+    /// A kind of place, not its name: "club lo lunch".
+    var plainPlaces: Set<String> = ["club", "shop", "market", "office", "bazaar", "bazar", "mandi", "dukan", "dukaan", "ghar", "kadai", "angadi", "kottu", "illu", "veedu",
+                                    "mall", "station", "airport", "college", "school"]
+    /// "auto wale ko", "auto vadiki": whoever does it.
+    var vendorWords: Set<String> = ["wala", "wale", "wali", "walla", "vadu", "vadi", "kaaran"]
     var fillers: Set<String> = [
         "i", "we", "my", "the", "a", "an", "of", "some", "is", "was", "it", "for", "worth", "to", "in", "me", "mein", "order", "ordered",
         "spent", "spend", "spending", "bought", "buy", "paid", "pay", "got", "had", "ate", "drank", "took", "gave", "sent", "purchased", "transferred",
         "ka", "ki", "ke", "liye", "diya", "diye", "di", "kiya", "kiye", "kharch", "kharcha", "lage", "laga", "gaye", "hua", "maine", "liya",
         "around", "about", "approx", "approximately", "amount", "cost", "costs", "total", "please", "no", "ending", "altogether", "only", "just",
-        "so", "all", "went", "go", "filled", "called", "picked", "up", "will"]
+        "so", "all", "went", "go", "filled", "called", "picked", "up", "will",
+        "dala", "dali", "dalwaya", "khaya", "khayi", "piya", "khareeda", "kharida", "bhara", "bharwaya", "hum", "humne", "mujhe",       // Hindi
+        "nenu", "naku", "konnanu", "konna", "kattanu", "pettanu", "taganu", "tinnanu", "ayyindi", "ayindi", "ayyayi",                       // Telugu
+        "naan", "enaku", "enakku", "vanginen", "vaanginen", "kattinen", "saptten", "saapten", "kudichen", "poten", "aachu", "selavu"]       // Tamil
     /// What someone did at the shop. After its name, one of these ends the name and starts the thing bought.
     var buyingVerbs: Set<String> = ["buying", "purchasing", "getting", "having", "ordering", "eating", "drinking", "taking",
                                     "bought", "purchased", "got", "had", "ordered", "ate", "drank", "took"]
@@ -190,6 +207,12 @@ struct ParserLexicon: Codable {
                                         "home", "lic", "plum", "spectra"]
     /// Banks and wallets, so that one the person has not added is asked about instead of becoming an item.
     var bankNames: Set<String> = ["hdfc", "icici", "sbi", "axis", "kotak", "idfc", "indusind", "canara", "pnb", "federal", "rbl", "citi", "hsbc", "amex", "baroda", "paytm", "slice", "onecard"]
+
+    /// Cards nobody pays with: "sim card 200" is what was bought.
+    var otherCards: Set<String> = ["sim", "greeting", "birthday", "gift", "pan", "aadhaar", "aadhar", "id", "ration", "visiting", "business", "wedding",
+                                   "invitation", "memory", "sd", "report", "voter", "health", "score", "post", "this", "that", "one"]
+    /// Also the name of an app people pay with, or an ordinary word: an account only after "using" or "via".
+    var weakBankNames: Set<String> = ["paytm", "slice", "federal"]
 
     // MARK: Bills
 

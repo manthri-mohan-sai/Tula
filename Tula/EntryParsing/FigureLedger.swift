@@ -10,7 +10,12 @@ struct FigureLedger {
     /// The figures with no job, as they were said.
     func unexplained(_ tokens: [EntryToken]) -> [String] {
         // Each amount or count explains one figure: of "coffee 40 tea 40", one 40 can't stand for both.
-        var amounts = drafts.flatMap { d in [d.amount.value] + d.items.compactMap(\.linePrice).filter { d.items.count > 1 || !same($0, d.amount.value) } }
+        var amounts = drafts.flatMap { d -> [Double] in
+            let prices = d.items.compactMap(\.linePrice).filter { d.items.count > 1 || !same($0, d.amount.value) }
+            // "650 of which 350 and 300" on a bill with more: the 650 counts only if it really was added in.
+            let added = d.addends.count > 1 && same(d.addends.reduce(0, +), d.amount.value) ? d.addends.filter { a in !prices.contains { same($0, a) } } : []
+            return [d.amount.value] + prices + added
+        }
         var counts = drafts.flatMap { $0.items.compactMap(\.quantity) }
         let measured = tokens.indices.filter { isMeasure(tokens, $0) }.compactMap { tokens[$0].number?.value }
         let times = counts + measured, prices = amounts, names = Set(drafts.flatMap(namedWords))

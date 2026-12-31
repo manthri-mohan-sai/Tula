@@ -72,9 +72,10 @@ enum UserLearningEngine {
         return affinities.max(by: { $0.value < $1.value })?.key
     }
 
-    /// Shops the person has saved expenses at, lowercased.
+    /// Shops the person has saved expenses at, lowercased. A single word has to be saved twice: once may be a misreading.
     static var savedMerchants: [String] {
-        (UserDefaults.standard.dictionary(forKey: categoryAffinityKey) ?? [:]).keys.sorted()
+        let all = UserDefaults.standard.dictionary(forKey: categoryAffinityKey) as? [String: [String: Int]] ?? [:]
+        return all.filter { $0.key.contains(" ") || $0.value.values.reduce(0, +) > 1 }.keys.sorted()
     }
 
     /// Record that merchant X was saved with category Y.

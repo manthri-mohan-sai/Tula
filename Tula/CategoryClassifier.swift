@@ -55,6 +55,8 @@ enum CategoryClassifier {
                 "ketchup", "jam", "honey", "biscuit", "namkeen", "chip", "oat",
                 "cereal", "cornflake", "peanut", "almond", "cashew", "raisin",
                 "nut", "coconut", "tamarind", "jaggery", "gud", "besan", "poha",
+                "paalu", "paal", "perugu", "thayir", "kuragayalu", "kooragayalu", "kaikari", "neellu", "thanni",
+                "biyyam", "arisi", "gudlu", "muttai", "sarukulu",
                 "soap", "shampoo", "toothpaste", "detergent", "tissue", "grocery",
                 "kirana", "provision", "supermarket", "supermart", "mart"
             ]
@@ -66,7 +68,7 @@ enum CategoryClassifier {
                 "biryani", "biriyani", "dosa", "idli", "vada", "samosa", "pizza",
                 "burger", "sandwich", "roll", "wrap", "momo", "chowmein",
                 "manchurian", "pulao", "thali", "meal", "lunch", "dinner",
-                "breakfast", "brunch", "paratha", "roti", "naan", "kulcha", "puri",
+                "breakfast", "brunch", "khana", "bhojanam", "sapadu", "saapadu", "paratha", "roti", "naan", "kulcha", "puri",
                 "chole", "rajma", "curry", "kebab", "tikka", "tandoori", "shawarma",
                 "frankie", "dabeli", "pavbhaji", "vadapav", "misal", "upma",
                 "pongal", "uttapam", "cake", "pastry", "donut", "brownie", "cookie",
@@ -168,7 +170,7 @@ enum CategoryClassifier {
             synonyms: ["health", "medical", "medicine", "pharma"],
             tokens: [
                 "medicine", "tablet", "capsule", "syrup", "doctor", "hospital",
-                "clinic", "pharmacy", "chemist", "dawai", "crocin", "dolo",
+                "clinic", "pharmacy", "chemist", "dawai", "mandulu", "marundhu", "crocin", "dolo",
                 "paracetamol", "bandage", "ointment", "prescription", "checkup",
                 "vaccine", "injection", "apollo", "pharmeasy",
                 // Shop names on UPI alerts: "N R MEDICALS", "SRI SAI MEDICAL HALL"

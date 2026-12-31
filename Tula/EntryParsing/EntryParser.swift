@@ -71,6 +71,15 @@ struct EntryParser {
         return lexicon.numberedShops + odd + own
     }
 
+    /// Remembered shops of one word. They are never protected from the reader, only recognised where a shop's name fits.
+    private var rememberedWords: [String] {
+        savedShops.map { $0.lowercased() }.filter { w in
+            w.count > 3 && w.allSatisfy(\.isLetter) && !EntryVocabulary.isItem(w) && lexicon.units[w] == nil
+                && [lexicon.fillers, lexicon.payWith, lexicon.places, lexicon.people, lexicon.meals, lexicon.purposes, lexicon.shopNouns, lexicon.buyingVerbs,
+                    lexicon.billCharges, lexicon.reductions, lexicon.totalWords, lexicon.ambiguousBrands].allSatisfy { !$0.contains(w) }
+        }
+    }
+
     /// Every shop on a saved expense is remembered, also one that was read wrong: "organic cream buying ice cream"
     /// is a sentence, and protecting it would repeat the mistake for good.
     func readsAsName(_ saved: String) -> Bool {
@@ -79,7 +88,7 @@ struct EntryParser {
 
     private func brandIndex(_ shops: [String]) -> [String: String] {
         var index: [String: String] = [:]
-        for name in ReceiptMeta.knownMerchantCategories.keys.sorted() + knownMerchants + shops {
+        for name in ReceiptMeta.knownMerchantCategories.keys.sorted() + knownMerchants + shops + rememberedWords {
             let shown = name.capitalized.trimmingCharacters(in: .whitespaces)
             index[FuzzyMatcher.normalize(name.lowercased())] = shown
             index[FuzzyMatcher.normalize(name.lowercased().replacingOccurrences(of: "&", with: "and"))] = shown

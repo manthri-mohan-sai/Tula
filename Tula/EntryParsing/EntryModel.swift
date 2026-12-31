@@ -57,6 +57,8 @@ struct EntryDraft {
     var note: String? = nil
     /// True when the parser could not tell one bill from several expenses.
     var groupingUnsure = false
+    /// The figures the amount was added up from.
+    var addends: [Double] = []
 
     /// Units that describe a purchase instead of counting what was bought ("recharge 799 for 84 days").
     static let measures: Set<String> = ["day", "week", "month", "year", "night", "hour", "minute", "person", "people", "guest",

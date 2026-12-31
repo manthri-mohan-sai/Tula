@@ -35,7 +35,8 @@ struct EntryAnnotator {
     var calendar = Calendar.current
 
     func annotate(_ input: [EntryToken]) -> [EntryElement] {
-        let tokens = settleArithmetic(joinNumberedShops(input))
+        let tokens = settleArithmetic(joinNumberedShops(splitEndings(input)))
+        let gives = tokens.contains { lexicon.givingVerbs.contains($0.norm) }
         var out: [EntryElement] = [], i = 0
         while i < tokens.count {
             if let w = tokens[i].when { out.append(contentsOf: dates(w)); i += 1; continue }
@@ -55,16 +56,48 @@ struct EntryAnnotator {
                 else if lexicon.totalWords.contains(w) { out.append(.total) }
                 else if lexicon.reductions.contains(w) { out.append(.question(EntryQuestion(kind: .reduction, text: "Is the amount before or after the \(w)?"))) }
                 else if lexicon.places.contains(w) || ["to", "for", "on", "with", "near", "or"].contains(w) { out.append(.marker(w)) }
-                else if lexicon.postpositions.contains(w) {
+                else if lexicon.vendorWords.contains(w), i + 1 < tokens.count, isCaseWord(tokens[i + 1]) { break }
+                else if lexicon.postpositions.contains(w), out.last != nil {
                     // "doodh pe pachas" is fifty on milk; "Swiggy pe" is a shop.
-                    if case .word(let before)? = out.last, w == "pe" || w == "par", itemWords.contains(before.lowercased()) || before.first?.isUppercase != true { break }
+                    if case .word(let before)? = out.last, lexicon.loosePostpositions.contains(w),
+                       itemWords.contains(before.lowercased()) || before.first?.isUppercase != true && !isPlainPlace(before) { break }
+                    if case .word(let before)? = out.last, lexicon.units[before.lowercased()] != nil { break }
                     out.append(.postposition)
                 }
+                else if lexicon.instrumentWords.contains(w), out.last != nil {
+                    // "friends tho lunch": who with, like "with friends".
+                    while case .word(let before)? = out.last, !itemWords.contains(before.lowercased()) { out.removeLast() }
+                }
+                else if lexicon.dativeWords.contains(w), out.last != nil {
+                    if gives, case .word(let before)? = out.last, !itemWords.contains(before.lowercased()) { out.append(.postposition) }
+                }
+                else if lexicon.givingVerbs.contains(w) { break }
                 else if !lexicon.fillers.contains(w), !lexicon.payWith.contains(w) { out.append(.word(t.text)) }
             }
             i += 1
         }
         return out
+    }
+
+    // MARK: Words after the noun
+
+    private func isCaseWord(_ t: EntryToken) -> Bool {
+        lexicon.postpositions.contains(t.norm) || lexicon.dativeWords.contains(t.norm) || lexicon.instrumentWords.contains(t.norm)
+    }
+
+    private func isPlainPlace(_ w: String) -> Bool { lexicon.plainPlaces.contains(w.lowercased()) || lexicon.shopNouns.contains(w.lowercased()) }
+
+    /// "club-lo" and "clublo" are "club lo". Without the hyphen only for names already known, as "masala" is not "masa la".
+    private func splitEndings(_ t: [EntryToken]) -> [EntryToken] {
+        t.flatMap { token -> [EntryToken] in
+            let w = token.norm
+            guard token.isWord, !w.contains(" "), !itemWords.contains(w), brands[FuzzyMatcher.normalize(w)] == nil, !isPlainPlace(w),
+                  let ending = lexicon.joinedEndings.first(where: { w.hasSuffix($0) && w.count > $0.count + 2 }) else { return [token] }
+            let stem = String(token.text.dropLast(ending.count)), name = stem.hasSuffix("-") ? String(stem.dropLast()) : stem
+            guard name != stem || isPlainPlace(name) || name.lowercased() == "card" || lexicon.vendorWords.contains(name.lowercased()) || name.count > 3 && brands[FuzzyMatcher.normalize(name.lowercased())] != nil
+                    || accounts.contains(where: { distinctive($0).contains(name.lowercased()) }) else { return [token] }
+            return [EntryToken(text: name, kind: .word), EntryToken(text: ending, kind: .word)]
+        }
     }
 
     /// "650 for meals of which 350 …" says it before the part, "1200 on dinner, 700 of it …" after its figure.
@@ -202,6 +235,12 @@ struct EntryAnnotator {
             return c.indices.compactMap { $0 == keep ? merged : drop.contains($0) ? nil : c[$0] }
         }
 
+        // "veg roll with 50 extra cheese 120": the 50 may be inside the 120, or on top of it.
+        if lexicon.partWords.contains(word(at[0] - 1)), at[0] > 1, at[1] - at[0] > 1, a < b, namesPart(c, at[0]),
+           c[(at[0] + 1)..<at[1]].allSatisfy({ $0.isWord && !lexicon.places.contains($0.norm) && !lexicon.payWith.contains($0.norm) }) {
+            return one(b, at: at[1], dropping: [at[0] - 1, at[0]], [a + b])
+        }
+
         // "gave 500 got 120 change"
         if word(at[1] + 1) == "change", a > b { return one(a - b, at: at[0], dropping: [at[1], at[1] + 1], [a, b]) }
 
@@ -289,7 +328,7 @@ struct EntryAnnotator {
             guard span.allSatisfy(\.isWord) else { continue }
             let key = span.map { FuzzyMatcher.normalize(numeral($0.norm)) }.joined()
             guard let name = brands[key] else { continue }
-            if namesThing, savedShops.contains(key), !isShipped(key), sentenceOverrules(span, in: t) { continue }
+            if savedShops.contains(key), !isShipped(key), namesThing && sentenceOverrules(span, in: t) || length == 1 && !t[i].text.contains(" ") && !fitsShop(t, i, namesThing: namesThing) { continue }
             if case .marker(let m)? = last, lexicon.places.contains(m) { return ([.brand(name)], length) }
             if !lexicon.ambiguousBrands.contains(key) { return ([.brand(name)], length) }
         }
@@ -303,6 +342,13 @@ struct EntryAnnotator {
         let namesPlace = t.indices.dropLast().contains { lexicon.places.contains(t[$0].norm) && t[$0 + 1].isWord }
         let words = name.flatMap { $0.norm.split(separator: " ").map(String.init) }
         return namesPlace || words.contains { lexicon.meals.contains($0) || $0 == "meal" || $0 == "meals" }
+    }
+
+    /// One remembered word is weak evidence, as the shop may have been misread. It counts first or last in the sentence,
+    /// when nothing else there is named as the place or says it was bought.
+    private func fitsShop(_ t: [EntryToken], _ i: Int, namesThing: Bool) -> Bool {
+        let atEdge = i == 0 || i == t.count - 1 || t[i - 1].isSeparator || t[i + 1].isSeparator
+        return atEdge && !namesThing && !t.indices.dropLast().contains { lexicon.places.contains(t[$0].norm) && $0 + 1 != i && t[$0 + 1].isWord }
     }
 
     private func isShipped(_ key: String) -> Bool {
@@ -359,7 +405,7 @@ struct EntryAnnotator {
         if let digits { return ([.account(AccountMention(account: nil, confidence: .low, question: "Which account ends in \(digits)?"))], end - i) }
         if named.isEmpty, kinds.isEmpty || !marked {
             if Self.rails.contains(t[p].norm) { return rail(t[p].text, p + 1 - i) }
-            return soundAlike(t, i, p, strong: strong)
+            return soundAlike(t, i, p, strong: strong) ?? unknownAccount(t, i, p, strong: strong, marked: marked)
         }
         if named.isEmpty, kinds.count == end - p, end < t.count, t[end].isWord, !strong, marked, t[i].norm == "from" || t[i].norm == "on" { return nil }
         // An account called "Milk" is only meant after a payment word.
@@ -381,6 +427,27 @@ struct EntryAnnotator {
         let key = FuzzyMatcher.normalize(name.lowercased())
         let own = accounts.filter { FuzzyMatcher.normalize($0.name.lowercased()).contains(key) }
         return ([.account(AccountMention(account: own.count == 1 ? own[0] : nil, confidence: own.count == 1 ? .high : .low))], count)
+    }
+
+    /// "using Mayur card": the words say it was paid with, so an account Tula doesn't have is asked about, not bought.
+    private func unknownAccount(_ t: [EntryToken], _ i: Int, _ p: Int, strong: Bool, marked: Bool) -> ([EntryElement], Int)? {
+        if marked, t[p].isWord, lexicon.bankNames.contains(t[p].norm), !lexicon.weakBankNames.contains(t[p].norm), !itemWords.contains(t[p].norm) {
+            return askingFor(t[p].text.uppercased(), p + 1 - i)
+        }
+        let name = t[p...].prefix(marked ? 2 : 1).prefix { $0.isWord && Self.generic[$0.norm] == nil }
+        guard !name.isEmpty, name.allSatisfy({ w in
+            !itemWords.contains(w.norm) && !(lexicon.otherCards.contains(w.norm) && !(strong && w.norm == "gift")) && !lexicon.fillers.contains(w.norm)
+                && lexicon.units[w.norm] == nil && !lexicon.people.contains(w.norm) && !lexicon.payWith.contains(w.norm)
+        }) else { return nil }
+        let kinds = t[name.endIndex...].prefix { Self.generic[$0.norm] != nil }
+        guard kinds.contains(where: { ["card", "cc", "wallet", "account"].contains($0.norm) }) else { return nil }
+        // "Mayur card tho 500": here the word that says so comes after.
+        guard marked || kinds.endIndex < t.count && (t[kinds.endIndex].norm == "se" || lexicon.instrumentWords.contains(t[kinds.endIndex].norm)) else { return nil }
+        return askingFor((name + kinds).map(\.text).joined(separator: " "), kinds.endIndex - i)
+    }
+
+    private func askingFor(_ name: String, _ count: Int) -> ([EntryElement], Int) {
+        ([.account(AccountMention(account: nil, confidence: .low, question: "No \(name) in Tula. Which account?"))], count)
     }
 
     private func soundAlike(_ t: [EntryToken], _ i: Int, _ p: Int, strong: Bool) -> ([EntryElement], Int)? {

@@ -94,7 +94,9 @@ struct CategoryReader {
 /// Word sets derived from the shipped item taxonomy.
 enum EntryVocabulary {
     static let items: Set<String> = Set(ItemTaxonomy.table.flatMap { $0.subcategories.flatMap(\.keywords) }.filter { !$0.contains(" ") }
-        + ["groceries", "grocery", "food", "lunch", "dinner", "breakfast", "snacks", "rent", "starters", "tiffin", "kachori", "haircut", "dawai", "khana", "nashta", "coke"])
+        + ["groceries", "grocery", "food", "lunch", "dinner", "breakfast", "snacks", "rent", "starters", "tiffin", "kachori", "haircut", "dawai", "khana", "nashta", "coke",
+           "doodh", "sabzi", "paalu", "paal", "perugu", "thayir", "kuragayalu", "kooragayalu", "kaikari", "neellu", "thanni", "biyyam", "arisi", "gudlu", "muttai", "sarukulu",
+           "bhojanam", "sapadu", "saapadu", "mandulu", "marundhu"])
     static let groceries: Set<String> = Set((ItemTaxonomy.table.first { $0.category == "Groceries" }?.subcategories ?? []).flatMap(\.keywords))
     static func isItem(_ word: String) -> Bool {
         let w = word.lowercased()
