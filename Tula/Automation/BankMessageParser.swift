@@ -18,9 +18,7 @@ enum BankMessageParser {
 
     /// - Parameter receivedAt: when the message came, if known. Fills in the time of an alert that only gives today's date.
     static func parse(_ message: String, receivedAt: Date? = nil) -> BankTransaction? {
-        let text = message
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
+        let text = oneLine(message)
         let lower = text.lowercased()
 
         guard !isNonTransactional(lower) else { return nil }
@@ -72,11 +70,11 @@ enum BankMessageParser {
     /// currency word); masked tokens never sit in that position because they
     /// are always introduced by "A/c", "card" or "from".
     private static let verbAmountPattern =
-        #"\b(?:debited|credited|deducted|withdrawn|spent|paid|charged|sent|received|transferred)\s+(?:(?:by|for|with|of|with an amount of)\s+)?(?:(?:rs|inr|₹)\s*[.:]?\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9a-z@/])"#
+        #"\b(?:debited|credited|deducted|withdrawn|spent|paid|charged|sent|received|transferred)\s+(?:(?:by|for|with|of|with an amount of)\s+)?(?:(?:rs|inr|₹)\s*[.:]?\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9a-z@/]|[:\-][0-9])"#
 
     /// "Amount: 120.00", "Amt Rs 120", "amount of 120" — common in emails.
     private static let labelledAmountPattern =
-        #"\b(?:transaction\s+)?(?:amount|amt)\s*(?:of)?\s*[:\-]?\s*(?:(?:rs|inr|₹)\s*[.:]?\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9a-z@/])"#
+        #"\b(?:transaction\s+)?(?:amount|amt)\s*(?:of)?\s*[:\-]?\s*(?:(?:rs|inr|₹)\s*[.:]?\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9a-z@/]|[:\-][0-9])"#
 
     /// Anything at or above ten crore is a phone number or a reference that
     /// slipped past the anchors, not a retail transaction.
@@ -549,6 +547,18 @@ enum BankMessageParser {
         guard let date = extractDate(from: text) else { return nil }
         guard let receivedAt, extractTime(from: text) == nil, Calendar.current.isDate(date, inSameDayAs: receivedAt) else { return date }
         return receivedAt
+    }
+
+    /// The day an alert gives for the payment, at noon unless it also gives a time.
+    static func statedDate(in message: String) -> Date? { extractDate(from: oneLine(message)) }
+
+    static func statesTime(_ message: String) -> Bool {
+        let text = oneLine(message)
+        return extractTime(from: text) != nil && extractDate(from: text) != nil
+    }
+
+    private static func oneLine(_ message: String) -> String {
+        message.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
     }
 
     private static func extractDate(from text: String) -> Date? {

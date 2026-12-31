@@ -2,145 +2,117 @@ import Foundation
 import Testing
 @testable import Tula
 
-/// Cover for the duplicate-detection rules.
-///
-/// The window itself (`createdAt`, not `date`) is a fetch concern and is
-/// exercised by using the app; what is testable in isolation — and what got
-/// the semantics wrong once already — is the comparison that decides whether
-/// two rows describe the same purchase.
+/// Two alerts about one payment are logged once, and two payments are both logged.
 @MainActor
-@Suite("Transaction deduplication")
+@Suite("Duplicate bank alerts")
 struct TransactionDedupeTests {
 
-    private func account(last4: String?) -> Account {
-        let account = Account(name: "Test Card", kind: .creditCard)
-        account.last4Digits = last4
-        return account
+    private let noon = Date(timeIntervalSince1970: 1_796_884_200)
+
+    /// Whether `second`, coming `minutes` after `first`, is about the same payment. The order never matters.
+    private func isSame(_ first: String, _ second: String, after minutes: Double = 0) throws -> Bool {
+        func alert(_ message: String, _ receivedAt: Date) throws -> PaymentAlert {
+            PaymentAlert(message, try #require(BankMessageParser.parse(message), "not read: \(message)"), receivedAt: receivedAt)
+        }
+        let a = try alert(first, noon), b = try alert(second, noon.addingTimeInterval(minutes * 60))
+        let same = b.isSamePayment(as: a)
+        #expect(a.isSamePayment(as: b) == same)
+        return same
     }
 
-    private func existing(
-        amount: Double,
-        merchant: String? = nil,
-        last4: String? = "9068",
-        source: ExpenseSource = .automation
-    ) -> Expense {
-        Expense(
-            amount: amount,
-            merchant: merchant,
-            source: source,
-            account: account(last4: last4)
-        )
+    private let cardSMS = "Spent Rs.1250 On HDFC Bank Card 1234 At SWIGGY On 2026-12-10:18:20:15 Not You? Call 18002323232"
+    private let cardMail = "Thank you for using your HDFC Bank Credit Card ending 1234 for Rs 1,250.00 at SWIGGY INSTAMART on 10-12-2026 18:21:02."
+
+    // MARK: One payment
+
+    @Test("an SMS and a mail that name the shop differently")
+    func differentNames() throws { #expect(try isSame(cardSMS, cardMail)) }
+
+    @Test("a mail that comes hours later")
+    func lateMail() throws {
+        #expect(try isSame(cardSMS, cardMail, after: 300))
+        let undated = "Rs.1,250.00 spent on your SBI Credit Card ending 1234 at AMAZON on 10/12/26"
+        let mail = "Your Credit Card XX1234 has been used for a transaction of INR 1,250.00 on Dec 10, 2026 at 18:20:15. Info: AMAZON."
+        #expect(try isSame(undated, mail, after: 300))
     }
 
-    private func incoming(
-        amount: Double,
-        merchant: String? = nil,
-        last4: String? = "9068"
-    ) -> BankTransaction {
-        BankTransaction(
-            amount: amount,
-            direction: .debit,
-            accountLast4: last4,
-            merchantRaw: merchant,
-            merchant: merchant,
-            reference: nil,
-            date: nil,
-            currencyCode: "INR"
-        )
+    @Test("a mail that writes an evening time as a morning one")
+    func twelveHourClock() throws {
+        #expect(try isSame("INR 1250.00 spent on Card XX1234 at AMAZON on 10-12-26 18:20:15", "Your ICICI Bank Credit Card XX1234 has been used for a transaction of INR 1,250.00 on Dec 10, 2026 at 06:20:15. Info: AMAZON."))
     }
 
-    // MARK: - Matches
-
-    @Test("same amount, same card, same merchant is a duplicate")
-    func straightforwardDuplicate() {
-        #expect(TransactionLogger.isSameTransaction(
-            incoming(amount: 605.95, merchant: "Abhibus"),
-            as: existing(amount: 605.95, merchant: "Abhibus")
-        ))
+    @Test("one names the shop and the other its payment address")
+    func addressAndName() throws {
+        #expect(try isSame("Rs.120.00 debited from A/c XX1234 to RAVI STORES on 10-12-26", "Rs.120.00 has been debited from account **1234 to VPA q48812@ybl on 10-12-26."))
     }
 
-    /// The issuing bank and the card network word the same purchase
-    /// differently, and one of them frequently omits the payee. A missing
-    /// merchant on either side must not defeat the match.
-    @Test("a missing merchant on one side still matches")
-    func merchantAbsentOnOneSide() {
-        #expect(TransactionLogger.isSameTransaction(
-            incoming(amount: 605.95, merchant: "Abhibus"),
-            as: existing(amount: 605.95, merchant: nil)
-        ))
-        #expect(TransactionLogger.isSameTransaction(
-            incoming(amount: 605.95, merchant: nil),
-            as: existing(amount: 605.95, merchant: "Abhibus")
-        ))
+    @Test("one leaves out the shop, or the card")
+    func missingParts() throws {
+        #expect(try isSame("Rs.120.00 debited from A/c XX1234 on 10-12-26", "Rs.120.00 debited from A/c XX1234 to RAVI STORES on 10-12-26"))
+        #expect(try isSame("ICICI Bank Acct XX234 debited for Rs 120.00 on 10-Dec-26; SWIGGY credited.", "Rs.120.00 debited from A/c XX1234 to SWIGGY on 10-12-26"))
     }
 
-    @Test("a missing card number on either side still matches")
-    func last4AbsentOnOneSide() {
-        #expect(TransactionLogger.isSameTransaction(
-            incoming(amount: 100, last4: nil),
-            as: existing(amount: 100, last4: "9068")
-        ))
-        #expect(TransactionLogger.isSameTransaction(
-            incoming(amount: 100, last4: "9068"),
-            as: existing(amount: 100, last4: nil)
-        ))
+    @Test("the same reference, days later and in other words")
+    func sameReference() throws {
+        #expect(try isSame("Sent Rs.120.00 From HDFC Bank A/C *1234 To RAVI On 10/12/26 Ref 434512345678", "Rs.120 paid to R KUMAR. UPI Ref 434512345678", after: 2 * 24 * 60))
     }
 
-    // MARK: - Does not match
-
-    @Test("a different amount is never a duplicate")
-    func differentAmount() {
-        #expect(!TransactionLogger.isSameTransaction(
-            incoming(amount: 605.95),
-            as: existing(amount: 604.95)
-        ))
+    @Test("the same message twice, when two automations run on it")
+    func sameMessageTwice() throws {
+        #expect(try isSame(cardSMS, cardSMS))
+        #expect(try isSame("Rs.120.00 debited from A/c XX1234 on 10-12-26", "Rs.120.00 debited from A/c XX1234 on 10-12-26", after: 1))
     }
 
-    @Test("a different card is never a duplicate")
-    func differentCard() {
-        #expect(!TransactionLogger.isSameTransaction(
-            incoming(amount: 100, last4: "9068"),
-            as: existing(amount: 100, last4: "8009")
-        ))
+    // MARK: Two payments
+
+    @Test("different amounts, cards, shops or days")
+    func differentFacts() throws {
+        let sms = "Rs.120.00 debited from A/c XX1234 to SWIGGY on 10-12-26"
+        #expect(try !isSame(sms, "Rs.121.00 debited from A/c XX1234 to SWIGGY on 10-12-26"))
+        #expect(try !isSame(sms, "Rs.120.00 debited from A/c XX9068 to SWIGGY on 10-12-26"))
+        #expect(try !isSame(sms, "Rs.120.00 debited from A/c XX1234 to ABHIBUS on 10-12-26"))
+        #expect(try !isSame(sms, "Rs.120.00 debited from A/c XX1234 to SWIGGY on 11-12-26"))
     }
 
-    /// Two genuine purchases that happen to cost the same, close together on
-    /// one card — a coffee and a bus fare both at ₹120. Collapsing these
-    /// silently loses real spending.
-    @Test("same amount but a different merchant is not a duplicate")
-    func sameAmountDifferentMerchant() {
-        #expect(!TransactionLogger.isSameTransaction(
-            incoming(amount: 120, merchant: "Abhibus"),
-            as: existing(amount: 120, merchant: "Starbucks")
-        ))
+    @Test("two teas at the same shop, minutes apart, each with its own reference or time")
+    func twoTeas() throws {
+        #expect(try !isSame("Sent Rs.20.00 From HDFC Bank A/C *1234 To RAVI On 10/12/26 Ref 434512345678", "Sent Rs.20.00 From HDFC Bank A/C *1234 To RAVI On 10/12/26 Ref 434512345999", after: 5))
+        #expect(try !isSame("Spent Rs.20 On HDFC Bank Card 1234 At RAVI On 2026-12-10:18:20:15", "Spent Rs.20 On HDFC Bank Card 1234 At RAVI On 2026-12-10:18:40:15", after: 20))
     }
 
-    /// Manual entries are outside this mechanism entirely: an automation
-    /// alert must never be suppressed because the user had already typed the
-    /// same amount in themselves.
-    @Test("a manually entered expense never suppresses an alert")
-    func manualEntryIgnored() {
-        #expect(!TransactionLogger.isSameTransaction(
-            incoming(amount: 605.95, merchant: "Abhibus"),
-            as: existing(amount: 605.95, merchant: "Abhibus", source: .manual)
-        ))
+    @Test("the same sender writing again hours later")
+    func sameSenderLater() throws {
+        #expect(try !isSame("Rs.20.00 spent on your SBI Credit Card ending 1234 at RAVI on 10/12/26", "Rs.20.00 spent on your SBI Credit Card ending 1234 at RAVI on 10/12/26", after: 120))
     }
 
-    @Test("a Siri free-text entry never suppresses an alert")
-    func siriEntryIgnored() {
-        #expect(!TransactionLogger.isSameTransaction(
-            incoming(amount: 605.95),
-            as: existing(amount: 605.95, source: .siri)
-        ))
+    // MARK: Against saved expenses
+
+    private func saved(_ message: String?, source: ExpenseSource = .automation) -> Expense {
+        let expense = Expense(amount: 1250, merchant: "Renamed since", source: source)
+        expense.rawInput = message
+        return expense
     }
 
-    // MARK: - Merchant comparison is case-insensitive
+    @Test("a renamed expense is still known by its alert, however it was added")
+    func renamed() throws {
+        let alert = PaymentAlert(cardMail, try #require(BankMessageParser.parse(cardMail)), receivedAt: .now)
+        #expect(alert.isAbout(saved(cardSMS)))
+        #expect(alert.isAbout(saved(cardSMS, source: .nlp)))
+    }
 
-    @Test("merchant comparison ignores case")
-    func merchantCaseInsensitive() {
-        #expect(TransactionLogger.isSameTransaction(
-            incoming(amount: 100, merchant: "Abhibus"),
-            as: existing(amount: 100, merchant: "ABHIBUS")
-        ))
+    @Test("an alert without a card number, filed under another account, is still the same payment")
+    func filedElsewhere() throws {
+        let expense = saved("Rs 1250 debited at SWIGGY on 10-12-26")
+        let account = Account(name: "Savings", kind: .bank)
+        account.last4Digits = "8009"
+        expense.account = account
+        #expect(PaymentAlert(cardMail, try #require(BankMessageParser.parse(cardMail)), receivedAt: .now).isAbout(expense))
+    }
+
+    @Test("what a person typed never holds back an alert")
+    func typedByHand() throws {
+        let alert = PaymentAlert(cardMail, try #require(BankMessageParser.parse(cardMail)), receivedAt: .now)
+        #expect(!alert.isAbout(saved(nil, source: .manual)))
+        #expect(!alert.isAbout(saved("1250 swiggy", source: .siri)))
     }
 }

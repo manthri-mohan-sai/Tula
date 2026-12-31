@@ -132,6 +132,19 @@ struct EnrichmentQueueTests {
         #expect(world.asked.count == 1)
     }
 
+    @Test("a payment message is never sent to AI")
+    func paymentMessage() async throws {
+        let world = try World()
+        try world.log("ghee") {
+            $0.items = []
+            $0.merchant = "KAVYA S"
+            $0.rawInput = "Your A/c XX9876 is debited with INR 180.00 on 30-12-26. Avl Bal INR 12,345.67. Info: UPI/P2A/434512345678/KAVYA S"
+        }
+        #expect(try world.tasks.isEmpty)
+        await world.run()
+        #expect(world.asked.isEmpty)
+    }
+
     @Test("a late second answer to a finished task changes nothing")
     func secondAnswer() async throws {
         let world = try World(), id = try world.log("ghee")

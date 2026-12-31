@@ -69,6 +69,8 @@ final class EnrichmentQueue {
     /// - Parameter isGuess: the category came from a rule of thumb, so a sure answer may replace it.
     static func add(_ expense: Expense, isGuess: Bool = false, alsoHeard: [String] = [], in context: ModelContext, now: Date = .now) {
         guard expense.category == nil || isGuess, expense.reviewedAt == nil, !expense.enrichmentSubjects.isEmpty else { return }
+        // A payment message holds account digits, a balance and often a person's name.
+        guard !TextEvidence(expense.rawInput ?? "").hasPaymentTrace else { return }
         let id = expense.id
         for old in (try? context.fetch(FetchDescriptor<EnrichmentTask>(predicate: #Predicate { $0.expenseID == id }))) ?? [] {
             if old.stamp == expense.enrichmentStamp { return }

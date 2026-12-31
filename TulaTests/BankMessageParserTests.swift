@@ -27,6 +27,10 @@ struct BankMessageParserTests {
     @Test("handles Rs, INR and the rupee sign")
     func currencyMarkers() {
         #expect(BankMessageParser.parse("Rs.450.00 debited from A/c XX1234")?.amount == 450)
+        // A date or a time right after the word is not the amount.
+        #expect(BankMessageParser.parse("Rs 450 from A/C X1234 debited 28-08-2026 trf to LAKSHMI STORES")?.amount == 450)
+        #expect(BankMessageParser.parse("A/C X1234 debited 28-08-2026 trf to LAKSHMI STORES") == nil)
+        #expect(BankMessageParser.parse("A/C X1234 debited 13:45 trf to LAKSHMI STORES") == nil)
         #expect(BankMessageParser.parse("INR 450 debited from A/c XX1234")?.amount == 450)
         #expect(BankMessageParser.parse("₹450 debited from A/c XX1234")?.amount == 450)
     }

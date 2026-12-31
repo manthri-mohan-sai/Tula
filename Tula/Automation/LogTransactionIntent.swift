@@ -163,7 +163,7 @@ enum TransactionLogger {
         let active = accounts.filter { !$0.isArchived }
         guard !active.isEmpty else { return .noAccounts }
 
-        if isDuplicate(transaction, in: context, now: now) {
+        if isDuplicate(transaction, message: message, in: context, now: now) {
             return .skippedDuplicate(reference: transaction.reference)
         }
 
@@ -294,91 +294,14 @@ enum TransactionLogger {
 
     // MARK: Duplicates
 
-    /// Window for duplicate detection.
-    ///
-    /// Long enough to catch the issuing bank and the card network sending the
-    /// same purchase minutes apart; short enough that two genuine ₹120 coffees
-    /// on the same card in one afternoon are not collapsed into one.
-    private static let duplicateWindow: TimeInterval = 30 * 60
-    private static let referenceLookback: TimeInterval = 7 * 24 * 60 * 60
+    private static let duplicateLookback: TimeInterval = 7 * 24 * 60 * 60
 
-    /// Two tests, strongest first.
-    ///
-    /// A bank reference is definitive: identical reference means identical
-    /// transaction, whatever else differs. Without one, an exact amount match
-    /// on the same account inside the window is the best available proxy.
-    private static func isDuplicate(
-        _ transaction: BankTransaction,
-        in context: ModelContext,
-        now: Date
-    ) -> Bool {
-        if let reference = transaction.reference {
-            let recent = fetchRecentlyWritten(within: referenceLookback, in: context, now: now)
-            let seen = recent.contains { expense in
-                // Only alerts this intent created carry a bank reference.
-                // Without this guard, a manual note containing a 12-digit
-                // number could falsely suppress a real transaction.
-                guard expense.source == .automation else { return false }
-                guard let raw = expense.rawInput else { return false }
-                guard let existing = BankMessageParser.extractReference(from: raw) else {
-                    return false
-                }
-                return existing == reference
-            }
-            if seen { return true }
-        }
-
-        let recent = fetchRecentlyWritten(within: duplicateWindow, in: context, now: now)
-        return recent.contains { isSameTransaction(transaction, as: $0) }
-    }
-
-    /// Whether `expense` looks like the row `transaction` would create.
-    ///
-    /// Split out as a pure comparison so the rules are testable without a
-    /// container, and so the reasoning sits in one place rather than inline
-    /// in a fetch closure.
-    static func isSameTransaction(
-        _ transaction: BankTransaction,
-        as expense: Expense
-    ) -> Bool {
-        guard expense.source == .automation else { return false }
-        guard abs(expense.amount - transaction.amount) < 0.01 else { return false }
-
-        // Different card is a different transaction, full stop.
-        if let last4 = transaction.accountLast4,
-           let digits = expense.account?.last4Digits,
-           digits.count >= 4 {
-            guard digits.suffix(4) == last4 else { return false }
-        }
-
-        // When both sides name a merchant and the names disagree, these are
-        // two different purchases that happen to cost the same. Only compared
-        // when both are present: the issuing bank and the card network often
-        // send the same purchase with one of them omitting the payee.
-        if let incoming = transaction.merchant?.lowercased(),
-           let existing = expense.merchant?.lowercased(),
-           incoming != existing {
-            return false
-        }
-
-        return true
-    }
-
-    /// Rows written in the last `window`, by `createdAt`.
-    ///
-    /// Deliberately not `date`: that is when the *purchase* happened, which an
-    /// alert can report as hours or days ago, and searching it with a window
-    /// anchored on `now` misses exactly the rows we just wrote.
-    private static func fetchRecentlyWritten(
-        within window: TimeInterval,
-        in context: ModelContext,
-        now: Date
-    ) -> [Expense] {
-        let since = now.addingTimeInterval(-window)
-        let descriptor = FetchDescriptor<Expense>(
-            predicate: #Predicate { $0.createdAt >= since }
-        )
-        return (try? context.fetch(descriptor)) ?? []
+    /// Searched by when each was written, not by when it was paid, which an alert can report as hours or days ago.
+    private static func isDuplicate(_ transaction: BankTransaction, message: String, in context: ModelContext, now: Date) -> Bool {
+        let since = now.addingTimeInterval(-duplicateLookback)
+        let recent = (try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate { $0.createdAt >= since }))) ?? []
+        let alert = PaymentAlert(message, transaction, receivedAt: now)
+        return recent.contains { alert.isAbout($0) }
     }
 
     // MARK: Category
@@ -454,5 +377,15 @@ enum TransactionLogger {
 
     enum AutomationError: Error {
         case storeUnavailable
+    }
+}
+
+extension PaymentAlert {
+    /// Compared with what the earlier alert said, not with the expense: the person may have renamed it since, and an
+    /// alert without a card number is filed under an account it never named.
+    func isAbout(_ expense: Expense) -> Bool {
+        guard let message = expense.rawInput, BankMessageParser.looksLikeBankAlert(message),
+              let transaction = BankMessageParser.parse(message), transaction.isLoggableExpense else { return false }
+        return isSamePayment(as: PaymentAlert(message, transaction, receivedAt: expense.createdAt))
     }
 }
