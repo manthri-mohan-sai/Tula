@@ -19,18 +19,28 @@ struct ExpenseInterpreter {
 
     func interpret(_ text: String) -> [ExpenseDraft] { read(text).drafts }
 
-    /// - Parameter alternatives: the recogniser's other transcripts. One that hears different money raises a question.
-    func read(_ text: String, alternatives: [String] = []) -> ExpenseReading {
-        let entry = EntryParser(
+    /// - Parameters:
+    ///   - alternatives: what else was heard. One that hears different money raises a question.
+    ///   - spoken: the text came from the microphone, where "550 for shoes" can turn into "554 shoes".
+    func read(_ text: String, alternatives: [String] = [], spoken: Bool = false) -> ExpenseReading {
+        let parser = EntryParser(
             accounts: accounts, categories: categories, merchantRules: merchantRules, defaultAccount: defaultAccount,
             referenceDate: referenceDate, knownMerchants: merchantRules.filter(\.isUserDefined).map(\.pattern),
             savedShops: savedShops, rememberedItems: rememberedItems
-        ).parse(hypotheses: [text] + alternatives)
+        )
+        let entry = parser.parse(hypotheses: [text] + alternatives, spoken: spoken)
+        let heard = alternatives.reduce(text, parser.withKnownNames)
 
-        var reading = ExpenseReading(drafts: entry.drafts.map { draft($0, text) }, alternative: entry.alternative.map { draft($0, text) })
+        var reading = ExpenseReading(text: heard, drafts: entry.drafts.map { draft($0, heard) }, alternative: entry.alternative.map { draft($0, heard) })
         if case .review(let reasons) = entry.disposition { reading.question = reasons.first }
         if let note = entry.note, !reading.drafts.isEmpty { reading.drafts[0].question = note }
         return reading
+    }
+
+    /// The category for what was bought and where, and the others it could be.
+    func category(items: [String], merchant: String?) -> (field: ParsedField<Category?>, choices: [Category]) {
+        CategoryReader(categories: categories.filter { !$0.isArchived }, rules: merchantRules, remembered: rememberedItems)
+            .read(items: items, shop: merchant.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     var rememberedItems: [String: Category] {
@@ -44,7 +54,7 @@ struct ExpenseInterpreter {
         return ExpenseDraft(
             amount: entry.amount.value,
             date: entry.date.value,
-            merchant: entry.merchant.value,
+            merchant: entry.merchant.value.map(UserLearningEngine.cleanName),
             note: entry.note,
             items: entry.items,
             category: entry.category.value,
@@ -59,6 +69,8 @@ struct ExpenseInterpreter {
 }
 
 struct ExpenseReading {
+    /// What was read: the text as it came, with any names the other engine heard better.
+    var text = ""
     var drafts: [ExpenseDraft]
     /// The other whole reading, when two figures could be one expense or two.
     var alternative: [ExpenseDraft] = []

@@ -19,6 +19,8 @@ extension ItemDraft {
 extension LineItem {
     convenience init(_ item: ItemDraft) {
         self.init(name: item.title, price: item.linePrice, quantity: item.count)
+        categoryID = item.categoryID
+        subcategory = item.subcategory
     }
 }
 

@@ -40,6 +40,10 @@ struct ItemDraft: Equatable {
     var quantity: Double? = nil
     var unit: String? = nil
     var linePrice: Double? = nil
+    /// Where the person put it in the items sheet: a category other than the expense's, and a subcategory.
+    var categoryID: UUID? = nil
+    var subcategory: String? = nil
+    var isPlaced = false
 }
 
 struct EntryDraft {

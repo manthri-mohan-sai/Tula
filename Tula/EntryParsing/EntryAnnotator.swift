@@ -11,7 +11,7 @@ enum EntryElement {
     case brand(String)
     case account(AccountMention)
     case date(DateMention)
-    case separator(strong: Bool)
+    case separator(strong: Bool, comma: Bool = false)
     case marker(String)
     case postposition
     case total
@@ -46,7 +46,7 @@ struct EntryAnnotator {
             }
             let t = tokens[i], w = t.norm
             switch t.kind {
-            case .separator(let strong): out.append(.separator(strong: strong))
+            case .separator(let strong): out.append(.separator(strong: strong, comma: t.text == ","))
             case .number(let n): out.append(.number(n))
             case .symbol, .when: break
             case .word:
@@ -408,6 +408,8 @@ struct EntryAnnotator {
             return soundAlike(t, i, p, strong: strong) ?? unknownAccount(t, i, p, strong: strong, marked: marked)
         }
         if named.isEmpty, kinds.count == end - p, end < t.count, t[end].isWord, !strong, marked, t[i].norm == "from" || t[i].norm == "on" { return nil }
+        // "at Mayur club" is a shop, even with a card called Mayur.
+        if !marked, kinds.isEmpty, end < t.count, isPlainPlace(t[end].norm) { return nil }
         // An account called "Milk" is only meant after a payment word.
         if !marked, named.contains(where: itemWords.contains) { return nil }
         if marked, !strong, t[p - 1].norm != "from", t[p - 1].norm != "paid", named.contains(where: itemWords.contains) { return nil }

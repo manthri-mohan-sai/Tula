@@ -71,6 +71,9 @@ struct EntryParser {
         return lexicon.numberedShops + odd + own
     }
 
+    /// A shop Tula ships with, or one the person has a rule for or has saved.
+    func isKnownShop(_ name: String) -> Bool { brandIndex(shopNames)[FuzzyMatcher.normalize(name.lowercased())] != nil }
+
     /// Remembered shops of one word. They are never protected from the reader, only recognised where a shop's name fits.
     private var rememberedWords: [String] {
         savedShops.map { $0.lowercased() }.filter { w in
@@ -160,12 +163,18 @@ struct EntryParser {
     // MARK: Intent
 
     private struct Sentence {
-        let plainWords: [String], words: Set<String>, text: String, spent: Bool, currency: Bool
+        let plainWords: [String], text: String, spent: Bool, currency: Bool
+        private(set) var words: Set<String>
         init(_ tokens: [EntryToken], _ intents: IntentWords) {
             plainWords = tokens.filter(\.isWord).map(\.norm)
             words = Set(tokens.map(\.norm))
             text = " " + tokens.map(\.norm).joined(separator: " ") + " "
-            spent = !words.isDisjoint(with: intents.spent)
+            // "Spend 1200 for dinner" is "spent" as the phone often hears it. "Should I spend 1200" isn't.
+            spent = !words.isDisjoint(with: intents.spent) || plainWords.first == "spend"
+            // "…, 200 is for the drinks" goes on with a list; it doesn't state a fact.
+            let figures = tokens.indices.filter { tokens[$0].number != nil }
+            let listing = figures.dropFirst().filter { $0 + 2 < tokens.count && ["is", "was"].contains(tokens[$0 + 1].norm) && tokens[$0 + 2].norm == "for" }
+            if listing.count == tokens.filter({ $0.norm == "is" || $0.norm == "was" }).count { words.subtract(["is", "was"]) }
             currency = tokens.contains { $0.number?.hasCurrency == true }
         }
         func says(_ phrases: [String]) -> Bool { phrases.contains { text.contains(" \($0) ") } }

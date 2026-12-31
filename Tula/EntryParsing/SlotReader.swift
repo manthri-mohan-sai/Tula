@@ -40,6 +40,8 @@ struct SlotReader {
         var startsList = false
         /// A full stop, "then" or "plus" comes before it.
         var startsAfresh = false
+        /// A comma does too, except inside a list of parts.
+        var afterComma = false
         /// What the amount was for, apart from the parts listed in `items`: only this decides the category.
         var about: [String]?
         /// "at 1947": the figure stands where a shop's name would.
@@ -53,9 +55,10 @@ struct SlotReader {
         for i in parts.indices.dropLast() {
             let ends = decoded.segments[i].elements.last, starts = decoded.segments[i + 1].elements.first
             for edge in [ends, starts] {
-                guard case .separator(let strong)? = edge else { continue }
+                guard case .separator(let strong, let comma)? = edge else { continue }
                 parts[i].separated = true
                 if strong { parts[i + 1].startsAfresh = true }
+                if comma { parts[i + 1].afterComma = true }
             }
         }
         askAboutCounts(&parts)
@@ -109,9 +112,21 @@ struct SlotReader {
                   listed + input[end].amount <= whole.amount, mayBeInside(input[end], whole) {
                 listed += input[end].amount; end += 1
             }
+            // "of which 600 for meals, 200 for drinks, 300 for mojito": three or more said the same way are one list, even when
+            // they don't add up. Beside the total they would be counted twice.
+            let list = filled || !first.startsList ? end : endOfList(input, from: i, whole: whole)
+            if list > end, list - i > 2 {
+                end = list
+                let parts = plain(input[i..<end].reduce(0) { $0 + $1.amount })
+                if end == input.count || !goesOn(input[end], after: first, whole: whole) {
+                    whole.question = whole.question ?? EntryQuestion(kind: .arithmetic, text: "Items add up to \(parts), not \(plain(whole.amount))")
+                    whole.choices.append(input[i..<end].reduce(0) { $0 + $1.amount })
+                }
+            }
             let inside = input[i..<end]
-            if !filled, end < input.count, !input[end].isPart, !input[end].startsAfresh, input[end].amount < whole.amount,
-               first.startsList || listed + input[end].amount < whole.amount, mayBeInside(input[end], whole) {
+            if !filled, end < input.count, input[end].amount < whole.amount,
+               first.startsList ? input[end].merchant == nil && (goesOn(input[end], after: first, whole: whole) || !input[end].isPart && !input[end].startsAfresh)
+                    : !input[end].isPart && !input[end].startsAfresh && listed + input[end].amount < whole.amount && mayBeInside(input[end], whole) {
                 whole.question = whole.question ?? EntryQuestion(kind: .partOfTotal, text: "Is \(plain(input[end].amount)) also part of the \(plain(whole.amount))?")
             }
             whole.about = whole.items.isEmpty ? nil : (whole.about ?? whole.items.map(\.name))
@@ -129,6 +144,21 @@ struct SlotReader {
             out.append(whole); i = end
         }
         return out
+    }
+
+    /// Said the same way as the part before it: "600 for meals, 200 for drinks". After a comma alone, "1200 dinner with 700
+    /// drinks, 80 auto" can also be a new expense, so there another kind of spending ends the list.
+    private func goesOn(_ p: Part, after first: Part, whole: Part) -> Bool {
+        guard !p.isPart, !p.saysTotal, p.merchant == nil, !p.items.isEmpty, p.amount < whole.amount, !p.startsAfresh || p.afterComma else { return false }
+        return first.namedByMarker ? true : !p.namedByMarker && (!p.afterComma || mayBeInside(p, whole))
+    }
+
+    /// Where a list of parts said the same way stops. What makes it too much and is another kind of spending is left out.
+    private func endOfList(_ input: [Part], from start: Int, whole: Part) -> Int {
+        var end = start + 1
+        while end < input.count, goesOn(input[end], after: input[start], whole: whole) { end += 1 }
+        while end > start + 1, input[start..<end].reduce(0, { $0 + $1.amount }) > whole.amount, !mayBeInside(input[end - 1], whole) { end -= 1 }
+        return end
     }
 
     /// "trip 900, 400 hotel and 300 cab": a list keeps one word order. When it turns after the first figure and the rest

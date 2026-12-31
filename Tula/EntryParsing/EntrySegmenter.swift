@@ -63,7 +63,7 @@ struct EntrySegmenter {
 
     private func cutScore(_ e: [EntryElement], at i: Int) -> Double {
         if case .partOf = e[i] { return 10 }
-        for j in [i, i - 1] { if case .separator(let strong) = e[j] { return strong ? 2 : 1.2 } }
+        for j in [i, i - 1] { if case .separator(let strong, _) = e[j] { return strong ? 2 : 1.2 } }
         return -0.5
     }
 

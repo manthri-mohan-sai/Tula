@@ -311,6 +311,31 @@ struct ExpenseInterpreterTests {
     ])
     func unclearParts(text: String) { #expect(read(text).question != nil) }
 
+    @Test("a list of parts is never added to its total, and it asks when the two disagree", arguments: [
+        ("Spend 1200 for dinner party, of which 600 for meals, 200 is for the drinks, 300 is for mojito, 200 is for the tip.", 1300),
+        ("spent 1200 for dinner of which 600 for meals, 200 for drinks and 300 for mojito", 1100),
+        ("1500 trip of which 500 for petrol, 300 for food and 200 for tolls", 1000),
+    ] as [(String, Double)])
+    func partsThatDoNotAddUp(text: String, sum: Double) throws {
+        let reading = read(text), draft = try #require(reading.drafts.first)
+        #expect(reading.drafts.count == 1)
+        #expect(draft.amountChoices == [sum])
+        #expect(reading.question?.hasPrefix("Items add up to") == true)
+    }
+
+    @Test("a list of parts that adds up needs no question")
+    func partsThatAddUp() {
+        let reading = read("Spend 1200 for dinner party, of which 500 for meals, 200 is for the drinks, 300 is for mojito, 200 is for the tip.")
+        #expect(reading.drafts.map(\.amount) == [1200])
+        #expect(reading.drafts.first?.items.compactMap(\.linePrice) == [500, 200, 300, 200])
+        #expect(reading.question == nil)
+    }
+
+    @Test("a second part after a comma asks before it counts on top", arguments: [
+        "2000 shopping of which 1500 for shoes, 700 for shirt", "1200 dinner of which 600 for meals, 200 is for drinks", "should I spend 1200 on shoes",
+    ])
+    func commaPart(text: String) { #expect(read(text).question != nil) }
+
     @Test("a place is not a part")
     func notAPart() { #expect(amounts("biryani 300 tea 20 in that hotel").reduce(0, +) == 320) }
 

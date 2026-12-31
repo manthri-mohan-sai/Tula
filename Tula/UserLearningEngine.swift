@@ -72,10 +72,16 @@ enum UserLearningEngine {
         return affinities.max(by: { $0.value < $1.value })?.key
     }
 
+    /// Without quote marks and commas left at the ends by pasted text ("mayur club”,"). Saved like that, a name would be
+    /// hinted to the speech engine and come back in every entry.
+    nonisolated static func cleanName(_ name: String) -> String {
+        name.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'‘’,;:").union(.whitespacesAndNewlines))
+    }
+
     /// Shops the person has saved expenses at, lowercased. A single word has to be saved twice: once may be a misreading.
     static var savedMerchants: [String] {
         let all = UserDefaults.standard.dictionary(forKey: categoryAffinityKey) as? [String: [String: Int]] ?? [:]
-        return all.filter { $0.key.contains(" ") || $0.value.values.reduce(0, +) > 1 }.keys.sorted()
+        return Set(all.filter { $0.key.contains(" ") || $0.value.values.reduce(0, +) > 1 }.keys.map(cleanName)).sorted()
     }
 
     /// Record that merchant X was saved with category Y.
