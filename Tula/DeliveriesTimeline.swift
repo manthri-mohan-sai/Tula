@@ -33,18 +33,21 @@ extension Supplier {
     func timelineStatus(on day: Date) -> TimelineStatus {
         guard isMarked(day) else { return .due }
         let count = quantity(on: day)
-        return count > 0 ? .came(at: markTime(on: day), count: count) : .missed
+        if count > 0 { return .came(at: markTime(on: day), count: count) }
+        return isAsNeeded ? .due : .missed
     }
 
     /// "came 8:04", "on leave", "due by 10:00", "tap when it comes".
     func timelineSubtitle(on day: Date) -> String {
         switch timelineStatus(on: day) {
         case .came(let at, let count):
-            let word = isService ? "Present" : "Came"
+            let word = isAsNeeded ? cameWord : isService ? "Present" : "Came"
             let times = count > 1 ? " ×\(count)" : ""
             return at.map { "\(word)\(times) \($0.formatted(date: .omitted, time: .shortened))" } ?? "\(word)\(times)"
         case .missed:
             return isService ? "On leave" : "Didn't come"
+        case .due where isAsNeeded:
+            return asNeededLine(through: day) ?? (isService ? "Tap if they come" : "Tap if you take it")
         case .due:
             switch timingValue {
             // The time column already shows a fixed time, so the line gives the day's rate instead.
@@ -206,7 +209,7 @@ struct DeliveriesTimelineCard: View {
     private func content(now: Date) -> some View {
         let today = Calendar.current.startOfDay(for: now)
         let rows = suppliers
-            .filter { $0.isScheduled(today) || $0.isMarked(today) }
+            .filter { $0.isScheduled(today) || $0.isMarked(today) || $0.isAsNeeded && !$0.isPaused }
             .sorted(by: Supplier.timelineOrder(on: today))
         let parts = Calendar.current.dateComponents([.hour, .minute], from: now)
         let nowMinute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
@@ -295,6 +298,7 @@ struct DeliveriesTimelineCard: View {
 
     /// What a tap does, worded as Android's click label.
     private static func tapLabel(_ supplier: Supplier, status: TimelineStatus) -> String {
+        if supplier.isAsNeeded, case .came = status { return "Undo" }
         if case .came = status { return supplier.isService ? "Mark on leave" : "Mark as didn't come" }
         return supplier.isService ? "Mark present" : "Mark as came"
     }

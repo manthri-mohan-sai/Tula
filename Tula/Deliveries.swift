@@ -2,8 +2,9 @@
 //  Deliveries.swift
 //  Tula
 //
-//  Daily deliveries: milk, newspaper, water cans, house help. Scheduled days
-//  tick themselves; a tap marks a day skipped or extra. What's owed builds up
+//  Deliveries and help: milk, newspaper, water cans, house help. Scheduled days
+//  tick themselves; a tap marks a day skipped or extra. One without fixed days
+//  counts only the days marked. What's owed builds up
 //  until the person settles up, which logs one expense, so Stats show what
 //  was actually paid. Paid from a Pay Later account, each day marked as came
 //  is logged there instead (DeliveryBook). Android's deliveries follow the same rules.
@@ -28,6 +29,35 @@ extension Supplier {
         let cal = Self.calendar
         guard cal.startOfDay(for: day) >= cal.startOfDay(for: startDate) else { return false }
         return deliversOn(weekday: cal.component(.weekday, from: day))
+    }
+
+    /// On no fixed days: only the days someone marks count (a water can taken every week or two).
+    var isAsNeeded: Bool { weekdaysMask == 0 && billingKind == .perDelivery }
+
+    /// "Last taken 21 Dec · about every 10 days", from the days marked. Nil before the first.
+    func asNeededLine(through today: Date = .now) -> String? {
+        let first = DayKey.string(from: startDate), end = DayKey.string(from: today)
+        let days = marks.filter { $0.value > 0 && $0.key >= first && $0.key <= end }.keys.sorted().compactMap { DayKey.date(from: $0) }
+        guard let last = days.last else { return nil }
+        let line = "Last \(isService ? "came" : "taken") \(last.formatted(.dateTime.day().month(.abbreviated)))"
+        // Two gaps are the least that can be called a habit.
+        guard days.count > 2, let span = Self.calendar.dateComponents([.day], from: days[0], to: last).day else { return line }
+        let gap = Int((Double(span) / Double(days.count - 1)).rounded())
+        return gap > 1 ? "\(line) · about every \(gap) days" : line
+    }
+
+    /// Moves between fixed days and as needed. Days before today keep what they stood at, so what's owed doesn't change.
+    func changeDays(to mask: Int, today: Date = .now) {
+        let cal = Self.calendar, end = cal.startOfDay(for: today)
+        var day = cal.startOfDay(for: startDate), stood: [Date: Int] = [:]
+        while day < end {
+            stood[day] = quantity(on: day)
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        weekdaysMask = mask
+        for (day, count) in stood where quantity(on: day) != count { marks[DayKey.string(from: day)] = count }
+        updatedAt = .now
     }
 
     /// The usual quantity on a day: 1 on scheduled days, else 0.
@@ -200,7 +230,7 @@ extension Supplier {
     var isService: Bool { kindValue == .service }
 
     /// Words for a day that came and one that didn't, by kind.
-    var cameWord: String { isService ? "Present" : "Delivered" }
+    var cameWord: String { isAsNeeded ? (isService ? "Came" : "Taken") : isService ? "Present" : "Delivered" }
     var missedWord: String { isService ? "On leave" : "Skipped" }
 
     /// Minutes from midnight it usually starts: the fixed time or the window's
@@ -337,12 +367,12 @@ struct DeliveriesView: View {
             .adaptiveContentWidth(compactPadding: 0)
             .padding(.vertical, Spacing.sm)
         }
-        .tulaSettingsPage("Daily Deliveries")
+        .tulaSettingsPage("Deliveries & Help")
         .tulaNavigationSubtitle(summary)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button { adding = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Add a delivery")
+                    .accessibilityLabel("Add delivery or help")
             }
         }
         .sheet(isPresented: $adding) { SupplierFormView(supplier: nil) }
@@ -414,7 +444,7 @@ struct DeliveriesView: View {
             parts.append("Monthly")
             if t.skipped > 0 { parts.append("\(t.skipped) \(s.isService ? (t.skipped == 1 ? "leave" : "leaves") : "missed")") }
         case .perDelivery:
-            parts.append("\(t.delivered) \(t.delivered == 1 ? "Delivery" : "Deliveries")")
+            parts.append(s.isAsNeeded ? "\(t.delivered) \(s.cameWord.lowercased())" : "\(t.delivered) \(t.delivered == 1 ? "Delivery" : "Deliveries")")
             if t.skipped > 0 { parts.append("\(t.skipped) \(s.missedWord.lowercased())") }
             if t.extra > 0 { parts.append("\(t.extra) extra") }
         }
@@ -485,6 +515,11 @@ struct SupplierDetailView: View {
                         Text(detailLine)
                             .font(.tula(.subheadline, weight: .medium))
                             .foregroundStyle(.secondary)
+                        if supplier.isAsNeeded, let line = supplier.asNeededLine() {
+                            Text(line)
+                                .font(.tula(.subheadline))
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     if supplier.loggedFrom != nil {
@@ -556,14 +591,15 @@ struct SupplierDetailView: View {
         .navigationTitle(supplier.name)
         .toolbar {
             ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
-            ToolbarItem(placement: .primaryAction) {
+            // Marks the days something is due, which as needed never is.
+            if !supplier.isAsNeeded { ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button { markingDays = true } label: { Label("Mark days", systemImage: "calendar.badge.checkmark") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel("More")
-            }
+            } }
         }
         .onAppear { DeliveryBook.refresh(in: context) }
         .navigationDestination(item: $openingAccount) { AccountDetailView(account: $0) }
@@ -919,6 +955,7 @@ struct SupplierFormView: View {
     @State private var price: Double = 0
     @State private var billing: SupplierBilling = .perDelivery
     @State private var mask = 127
+    @State private var asNeeded = false
     @State private var startDate = Date.now
     /// Days before today that the start date adds: skipped, or left as delivered.
     @State private var backfillSkipped = false
@@ -953,6 +990,7 @@ struct SupplierFormView: View {
     }
 
     static func daysLabel(_ mask: Int) -> String {
+        if mask == 0 { return "as needed" }
         if mask == 127 { return "every day" }
         if mask == 0b0111110 { return "weekdays" }
         let names = Calendar.current.shortWeekdaySymbols
@@ -966,8 +1004,8 @@ struct SupplierFormView: View {
     private var saveHint: String? {
         if trimmedName.isEmpty { return "Add who it comes from to save." }
         if price <= 0 { return "Add a price to save." }
-        if mask == 0 { return "Pick at least one day." }
-        if timing == .window && windowEnd <= windowStart { return "End the window after it starts." }
+        if mask == 0 && !asNeeded { return "Pick at least one day." }
+        if !asNeeded && timing == .window && windowEnd <= windowStart { return "End the window after it starts." }
         return nil
     }
 
@@ -976,6 +1014,7 @@ struct SupplierFormView: View {
         guard price > 0 else { return "Milk, newspaper, water cans, house help" }
         let each = Currency.format(price, code: currencyCode)
         guard billing == .perDelivery else { return "\(each) a month" }
+        if asNeeded { return "\(each) each · as needed" }
         guard mask != 0 else { return "\(each) each" }
         let perWeek = Double((0..<7).filter { mask & (1 << $0) != 0 }.count)
         let monthly = (price * perWeek / 7 * 30 / 10).rounded() * 10
@@ -1023,6 +1062,7 @@ struct SupplierFormView: View {
                 .animation(AppAnimation.adaptive(AppAnimation.gentle), value: billing)
                 .animation(AppAnimation.adaptive(AppAnimation.gentle), value: timing)
                 .animation(AppAnimation.adaptive(AppAnimation.gentle), value: kind)
+                .animation(AppAnimation.adaptive(AppAnimation.gentle), value: asNeeded)
             }
             .background(Color.tulaBackground)
             .scrollDismissesKeyboard(.interactively)
@@ -1122,11 +1162,13 @@ struct SupplierFormView: View {
     private var paySection: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             SectionHeader(title: "You pay")
-            TulaSegmented(options: SupplierBilling.allCases, selection: billing,
-                          label: { $0 == .monthly ? "Monthly" : "Per delivery" },
-                          onSelect: { billing = $0 })
+            if !asNeeded {
+                TulaSegmented(options: SupplierBilling.allCases, selection: billing,
+                              label: { $0 == .monthly ? "Monthly" : "Per delivery" },
+                              onSelect: { billing = $0 })
+            }
             TulaFormCard {
-                TulaFormRow(icon: "banknote", label: billing == .monthly ? "A month" : "Each delivery") {
+                TulaFormRow(icon: "banknote", label: asNeeded ? "Each time" : billing == .monthly ? "A month" : "Each delivery") {
                     FormattedAmountField(value: $price, currencyCode: currencyCode, placeholder: "0",
                                          font: .tula(.title3, weight: .bold), accessibilityLabel: "Price")
                         .frame(minHeight: 44)
@@ -1185,7 +1227,24 @@ struct SupplierFormView: View {
 
     private var scheduleSection: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            SectionHeader(title: kind == .service ? "Comes on" : "Delivered on")
+            SectionHeader(title: "How often")
+            TulaSegmented(options: [false, true], selection: asNeeded,
+                          label: { $0 ? "As needed" : "Fixed days" },
+                          onSelect: {
+                              asNeeded = $0
+                              if asNeeded { billing = .perDelivery }
+                          })
+            if asNeeded {
+                TulaFormHint(text: kind == .service ? "Tap it on the days they come. Other days cost nothing."
+                                                    : "Tap it on the days you take it. Other days cost nothing.")
+            } else {
+                fixedDays
+            }
+        }
+    }
+
+    private var fixedDays: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
             TulaFormCard {
                 weekdayPicker
                     .padding(.horizontal, Spacing.sm)
@@ -1387,7 +1446,8 @@ struct SupplierFormView: View {
         item = supplier.item
         price = supplier.price
         billing = supplier.billingKind
-        mask = supplier.weekdaysMask
+        asNeeded = supplier.isAsNeeded
+        mask = asNeeded ? 127 : supplier.weekdaysMask
         startDate = supplier.startDate
         categoryID = supplier.categoryID
         subcategory = supplier.subcategory
@@ -1416,6 +1476,7 @@ struct SupplierFormView: View {
     /// The past days the start date brings in, up to yesterday: all of them for
     /// a new supplier, only the newly added ones when the start moves earlier.
     private var backfillRange: (from: Date, to: Date)? {
+        guard !asNeeded else { return nil }
         let cal = Calendar.current
         let from = cal.startOfDay(for: startDate)
         guard let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: .now)) else { return nil }
@@ -1429,6 +1490,11 @@ struct SupplierFormView: View {
 
     private func save() {
         let target = supplier ?? Supplier(name: name, price: price)
+        let days = asNeeded ? 0 : mask, timing = asNeeded ? SupplierTiming.varies : self.timing
+        // A month's pay isn't a price per day, so its days are not carried over.
+        if supplier != nil, target.isAsNeeded != asNeeded, target.billingKind == .perDelivery, billing == .perDelivery {
+            target.changeDays(to: days)
+        }
         if supplier == nil { context.insert(target) }
         target.name = trimmedName
         target.item = trimmedItem
@@ -1439,7 +1505,7 @@ struct SupplierFormView: View {
         }
         target.billing = billing.rawValue
         // Monthly pay keeps its days too: a scheduled day marked off is a leave.
-        target.weekdaysMask = mask
+        target.weekdaysMask = days
         let backfill = backfillRange
         target.startDate = Calendar.current.startOfDay(for: startDate)
         target.categoryID = categoryID

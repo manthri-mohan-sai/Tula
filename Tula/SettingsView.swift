@@ -238,7 +238,7 @@ struct SettingsView: View {
         settingsLinkRow(title: "Recurring Payments", icon: "repeat", color: .orange) {
             route = .recurring
         }
-        settingsLinkRow(title: "Daily Deliveries", icon: "shippingbox.fill", color: .brown) {
+        settingsLinkRow(title: "Deliveries & Help", icon: "shippingbox.fill", color: .brown) {
             route = .deliveries
         }
         settingsLinkRow(title: "Renewals", icon: "shield.fill", color: .indigo) {

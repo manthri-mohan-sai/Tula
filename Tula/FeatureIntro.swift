@@ -20,8 +20,8 @@ struct FeatureIntro {
         url: TulaLegal.renewalsHelpURL)
 
     static let deliveries = FeatureIntro(
-        icon: "shippingbox.fill", tint: .brown, title: "Daily Deliveries",
-        text: "Track milk, water cans, newspapers and house help without logging every day. Mark only skipped or extra days, then settle up as one expense.",
+        icon: "shippingbox.fill", tint: .brown, title: "Deliveries & Help",
+        text: "Track milk, water cans, newspapers and house help without logging every day. On fixed days, mark only what was skipped or extra. As needed, tap when you take it. Then settle up as one expense.",
         url: TulaLegal.deliveriesHelpURL)
 
     static let lendBorrow = FeatureIntro(

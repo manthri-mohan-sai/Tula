@@ -35,7 +35,7 @@ extension View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// A Settings page that scrolls cards instead of a `List` (Accounts, Daily Deliveries, Receipt Gallery):
+    /// A Settings page that scrolls cards instead of a `List` (Accounts, Deliveries & Help, Receipt Gallery):
     /// same glow and title, and the list's side margin so card edges line up with list pages.
     func tulaSettingsPage(_ title: String) -> some View {
         self

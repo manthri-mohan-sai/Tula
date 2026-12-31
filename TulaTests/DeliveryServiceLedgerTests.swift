@@ -22,6 +22,56 @@ struct DeliveryServiceLedgerTests {
         return s
     }
 
+    // MARK: - As needed
+
+    private func waterCan() throws -> Supplier {
+        let s = Supplier(name: "Ramesh Water", item: "20 L can", price: 40)
+        s.weekdaysMask = 0
+        s.startDate = try day(1)
+        return s
+    }
+
+    @Test("as needed, only the days marked are owed, and nobody is asked about the rest")
+    func asNeeded() throws {
+        let can = try waterCan()
+        #expect(can.isAsNeeded)
+        #expect(can.tally(through: try day(30)).due == 0)
+        can.setQuantity(1, on: try day(2))
+        can.setQuantity(2, on: try day(12))
+        let tally = can.tally(through: try day(30))
+        #expect(tally.due == 120 && tally.delivered == 2 && tally.skipped == 0)
+        #expect(can.timelineStatus(on: try day(20)) == .due)
+        can.checkInEnabled = true
+        #expect(DeliveryCheckIns.checkInDates(for: can, from: try day(3)).isEmpty)
+        can.setQuantity(0, on: try day(12))
+        #expect(can.timelineStatus(on: try day(12)) == .due)
+    }
+
+    @Test("how often comes from the days marked, once there are three")
+    func asNeededHabit() throws {
+        let can = try waterCan()
+        #expect(can.asNeededLine(through: try day(30)) == nil)
+        for d in [1, 11] { can.setQuantity(1, on: try day(d)) }
+        #expect(can.asNeededLine(through: try day(30))?.contains("every") == false)
+        can.setQuantity(1, on: try day(21))
+        #expect(can.asNeededLine(through: try day(30))?.hasSuffix("about every 10 days") == true)
+    }
+
+    @Test("changing between fixed days and as needed leaves what is owed as it was")
+    func switchingDays() throws {
+        let milk = Supplier(name: "Milk", price: 30)
+        milk.startDate = try day(1)
+        milk.setQuantity(0, on: try day(4))
+        let yesterday = try day(9), today = try day(10), owed = milk.tally(through: yesterday).due
+        #expect(owed == 240)
+        milk.changeDays(to: 0, today: today)
+        #expect(milk.isAsNeeded && milk.tally(through: yesterday).due == owed)
+        #expect(milk.quantity(on: today) == 0)
+        milk.changeDays(to: 127, today: today)
+        #expect(milk.tally(through: yesterday).due == owed)
+        #expect(milk.quantity(on: today) == 1)
+    }
+
     // MARK: - Monthly due
 
     @Test("without a deduction the full month is due, leaves only counted")
