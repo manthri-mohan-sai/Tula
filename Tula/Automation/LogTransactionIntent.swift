@@ -139,7 +139,7 @@ enum TransactionLogger {
     }
 
     static func log(message: String, now: Date = .now) -> Outcome {
-        guard let transaction = BankMessageParser.parse(message) else { return .unparsed }
+        guard let transaction = BankMessageParser.parse(message, receivedAt: now) else { return .unparsed }
 
         // Credits, refunds and reversals are never expenses. An unknown
         // direction is treated the same way: guessing wrong turns a salary

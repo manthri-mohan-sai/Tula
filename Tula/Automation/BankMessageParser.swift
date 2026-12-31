@@ -16,7 +16,8 @@ enum BankMessageParser {
 
     // MARK: - Entry point
 
-    static func parse(_ message: String) -> BankTransaction? {
+    /// - Parameter receivedAt: when the message came, if known. Fills in the time of an alert that only gives today's date.
+    static func parse(_ message: String, receivedAt: Date? = nil) -> BankTransaction? {
         let text = message
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
@@ -37,7 +38,7 @@ enum BankMessageParser {
             merchantRaw: rawMerchant,
             merchant: rawMerchant.map(normalizeMerchant),
             reference: reference,
-            date: extractDate(from: text),
+            date: date(in: text, receivedAt: receivedAt),
             currencyCode: extractCurrency(from: lower),
             counterparty: direction == .credit
                 ? extractCreditCounterparty(from: text).map(normalizeMerchant)
@@ -542,6 +543,13 @@ enum BankMessageParser {
     }
 
     // MARK: - Date
+
+    /// An alert for an earlier day came late, so when it came says nothing about when the money was spent.
+    private static func date(in text: String, receivedAt: Date?) -> Date? {
+        guard let date = extractDate(from: text) else { return nil }
+        guard let receivedAt, extractTime(from: text) == nil, Calendar.current.isDate(date, inSameDayAs: receivedAt) else { return date }
+        return receivedAt
+    }
 
     private static func extractDate(from text: String) -> Date? {
         // HDFC cards: "On 2026-12-10:18:20:15". Handled first and with its own

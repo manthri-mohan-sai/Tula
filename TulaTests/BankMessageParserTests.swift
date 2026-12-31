@@ -223,6 +223,17 @@ struct BankMessageParserTests {
         #expect(date.map { Calendar.current.component(.hour, from: $0) } == 12)
     }
 
+    @Test("an alert with only today's date gets the time it came; an earlier day or a stated time keeps its own")
+    func receivedTime() throws {
+        let cal = Calendar.current
+        let received = try #require(cal.date(from: DateComponents(year: 2026, month: 8, day: 25, hour: 9, minute: 36)))
+        func date(_ text: String) -> Date? { BankMessageParser.parse(text, receivedAt: received)?.date }
+        #expect(date("Rs.10 debited on 25-08-26 at X") == received)
+        #expect(date("Rs.10 debited on 24-08-26 at X").map { cal.component(.hour, from: $0) } == 12)
+        #expect(date("Rs.10 debited on 25-08-26 08:15 at X").map { cal.component(.hour, from: $0) } == 8)
+        #expect(date("Rs.10 debited at X") == nil)
+    }
+
     /// Regression: without `\b`, the `ac` alternative matched inside
     /// "transaction", "account" and "contact".
     @Test("account keywords require word boundaries")
