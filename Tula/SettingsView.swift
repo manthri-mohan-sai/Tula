@@ -586,7 +586,7 @@ struct ThemePickerView: View {
                                     return
                                 }
                                 Haptics.selection()
-                                withAnimation(.snappy(duration: 0.25)) {
+                                withAnimation(AppAnimation.snappy) {
                                     selectedID = preset.id
                                     TulaTheme.select(preset)
                                 }

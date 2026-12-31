@@ -148,7 +148,7 @@ struct CategoriesView: View {
         }.map(\.element.id)
     }
 
-    private var expandAnimation: Animation? { reduceMotion ? nil : .snappy(duration: 0.3) }
+    private var expandAnimation: Animation? { reduceMotion ? nil : AppAnimation.snappy }
 
     private var largest: Double {
         activeCategories.map { spend?.amount($0.id) ?? 0 }.max() ?? 0

@@ -222,7 +222,7 @@ struct CardPageDots: View {
                     .frame(width: isActive ? 22 : 6, height: 6)
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: activeID)
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: activeID)
         .padding(.horizontal, Spacing.md)
         .padding(.vertical, Spacing.sm)
         .background(Color(uiColor: .tertiarySystemFill).opacity(isSliding || showsTrack ? 1 : 0), in: Capsule())
@@ -276,7 +276,7 @@ struct CardPageDots: View {
         guard !ids.isEmpty else { return }
         let id = ids[min(max(target, 0), ids.count - 1)]
         guard id != activeID else { return }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { activeID = id }
+        withAnimation(reduceMotion ? nil : AppAnimation.snappy) { activeID = id }
     }
 }
 
@@ -513,7 +513,7 @@ struct AccountCardView: View {
                 .fixedSize()
                 .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
                 .contentTransition(.numericText(value: value))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: value)
+                .animation(reduceMotion ? nil : AppAnimation.snappy, value: value)
 
             Text(label)
                 .textCase(.uppercase)

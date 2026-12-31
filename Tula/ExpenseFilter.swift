@@ -727,7 +727,7 @@ struct ActiveFilterChipBar: View {
                       onRemove: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+            withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
                 onRemove()
             }
         } label: {

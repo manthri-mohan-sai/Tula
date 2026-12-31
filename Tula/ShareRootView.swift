@@ -287,7 +287,7 @@ struct ShareRootView: View {
                             .foregroundStyle(session.amount > 0 ? .primary : .secondary)
                             .monospacedDigit()
                             .contentTransition(.numericText(value: session.amount))
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: session.amount)
+                            .animation(reduceMotion ? nil : AppAnimation.snappy, value: session.amount)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }

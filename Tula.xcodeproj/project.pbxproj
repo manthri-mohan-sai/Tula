@@ -202,6 +202,7 @@
 				Haptics.swift,
 				ItemsEditorSheet.swift,
 				ItemTaxonomy.swift,
+				Landing.swift,
 				MerchantRuleResolver.swift,
 				Models.swift,
 				NetworkMonitor.swift,

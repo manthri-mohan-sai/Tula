@@ -602,6 +602,9 @@ struct CatchUpSheet: View {
     }
 
     private func stagePreview() {
+        // The preview waits for a pause in typing, so it can be a digit behind.
+        parseTask?.cancel()
+        if let day = selectedDate { previewDrafts = interpreter(for: anchor(for: day)).interpret(input) }
         let drafts = validPreviewDrafts
         guard !drafts.isEmpty else { return }
         Haptics.success()
@@ -610,7 +613,6 @@ struct CatchUpSheet: View {
         openStaged = added.first { $0.draft.question != nil }?.id
         input = ""
         previewDrafts = []
-        parseTask?.cancel()
     }
 
     private func closeDayAsNoSpend(_ day: Date) {
@@ -643,7 +645,13 @@ struct CatchUpSheet: View {
     }
 
     private func commit() {
-        let drafts = staged.map(\.draft).filter(\.isValid)
+        // One that can't be saved is shown, never left behind.
+        if let unready = staged.first(where: { !$0.draft.isValid }) {
+            Haptics.warning()
+            withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) { openStaged = unready.id }
+            return
+        }
+        let drafts = staged.map(\.draft)
         guard !drafts.isEmpty else { return }
         onCommitDrafts(drafts)
         staged.removeAll()

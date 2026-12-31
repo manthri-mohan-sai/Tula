@@ -63,7 +63,7 @@ struct StatsCategoryCard: View {
                 }
             }
             // Only this card animates when a category opens, not all of Stats.
-            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: expanded)
+            .animation(reduceMotion ? nil : AppAnimation.snappy, value: expanded)
         }
     }
 

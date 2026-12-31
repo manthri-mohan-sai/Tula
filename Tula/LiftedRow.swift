@@ -3,11 +3,13 @@ import UIKit
 
 // MARK: Look
 
-/// A row held above its card: an outline and a shadow around it, and a dashed outline where it came from.
+/// A row held above its card: an outline, a shadow that grows with the height, and a dashed outline where it came from.
 struct LiftedRow: ViewModifier {
     /// 0 is lying in the card, 1 is fully lifted.
     var lift: CGFloat
     var offset: CGFloat = 0
+    /// Degrees it leans, towards or away from the person.
+    var tilt: Double = 0
     var scale: CGFloat = 1
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous) }
@@ -16,31 +18,36 @@ struct LiftedRow: ViewModifier {
         content
             .background {
                 shape.fill(Color.tulaCardSurface)
-                    .shadow(color: .black.opacity(0.2 * lift), radius: 10, y: 4)
-                    .opacity(lift)
+                    .shadow(color: .black.opacity(0.18 * lift), radius: 2 + 12 * lift, y: 1 + 8 * lift)
+                    .opacity(min(lift * 4, 1))
                     .padding(.horizontal, Spacing.xs)
             }
             .overlay {
-                shape.strokeBorder(Color.tulaBrandFallback.opacity(0.7 * lift), lineWidth: 1.5)
+                shape.strokeBorder(Color.tulaBrandFallback.opacity(0.6 * lift), lineWidth: 1.5)
                     .padding(.horizontal, Spacing.xs)
                     .allowsHitTesting(false)
             }
-            .scaleEffect(scale)
+            // Nearer to the eye, so a little larger.
+            .scaleEffect(scale * (1 + 0.015 * lift))
+            .rotation3DEffect(.degrees(tilt), axis: (x: 1, y: 0, z: 0), perspective: 0.4)
             .offset(y: offset)
             .background {
-                shape.strokeBorder(Color.tulaBrandFallback.opacity(0.35 * lift), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                shape.strokeBorder(Color.tulaBrandFallback.opacity(0.3 * lift), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                     .padding(Spacing.xs)
             }
     }
 }
 
 extension View {
-    /// Lifts the row, lets it hover towards the one above and puts it back, each time `trigger` changes: "you can move me".
-    func hintsAtDragging(trigger: Int) -> some View { modifier(DragHint(trigger: trigger)) }
+    /// Picks the row up a little, lets it float for a moment and sets it down, each time `trigger` changes: "you can move me".
+    func hintsAtDragging(trigger: Int, onTouchDown: @escaping () -> Void) -> some View {
+        modifier(DragHint(trigger: trigger, onTouchDown: onTouchDown))
+    }
 }
 
 private struct DragHint: ViewModifier {
     let trigger: Int
+    let onTouchDown: () -> Void
     @State private var lift: CGFloat = 0
     @State private var offset: CGFloat = 0
 
@@ -49,15 +56,40 @@ private struct DragHint: ViewModifier {
             .modifier(LiftedRow(lift: lift, offset: offset))
             .task(id: trigger) {
                 guard trigger > 0 else { return }
-                withAnimation(AppAnimation.bouncy) { lift = 1; offset = -12 }
-                for height in [-7, -12, -7, -12] as [CGFloat] {
-                    try? await Task.sleep(for: .seconds(0.2))
-                    guard !Task.isCancelled else { break }
-                    withAnimation(.easeInOut(duration: 0.2)) { offset = height }
+                withAnimation(AppAnimation.lift) { lift = 0.7; offset = -7 }
+                try? await Task.sleep(for: .seconds(0.75))
+                // Nothing held in the air is perfectly still.
+                for height in [-5, -7] as [CGFloat] where !Task.isCancelled {
+                    withAnimation(.easeInOut(duration: 0.55)) { offset = height }
+                    try? await Task.sleep(for: .seconds(0.5))
                 }
-                try? await Task.sleep(for: .seconds(0.2))
-                withAnimation(AppAnimation.gentle) { lift = 0; offset = 0 }
+                withAnimation(AppAnimation.settle) { lift = 0; offset = 0 }
+                try? await Task.sleep(for: .seconds(AppAnimation.touchdown))
+                if !Task.isCancelled { onTouchDown() }
             }
+    }
+}
+
+// MARK: Speed
+
+/// How fast a finger is moving along one axis, smoothed, so letting go carries on from it.
+struct DragSpeed {
+    /// Points per second.
+    private(set) var value: CGFloat = 0
+    private var place: CGFloat = 0
+    private var movedAt = CACurrentMediaTime()
+
+    mutating func move(to new: CGFloat) {
+        let now = CACurrentMediaTime()
+        value += ((new - place) / CGFloat(max(now - movedAt, 1.0 / 240)) - value) * 0.4
+        place = new
+        movedAt = now
+    }
+
+    /// The speed as a share of the way left, which is what a spring starts from. None once the finger has rested.
+    func share(of distance: CGFloat) -> Double {
+        guard abs(distance) > 4, CACurrentMediaTime() - movedAt < 0.06 else { return 0 }
+        return Double(max(-12, min(12, value / distance)))
     }
 }
 

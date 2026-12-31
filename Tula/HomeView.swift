@@ -1104,7 +1104,7 @@ struct HomeView: View {
             // The whole pill toggles the explanation, so the target is the
             // full capsule (≥ 44pt tall) rather than a 12pt glyph.
             Button {
-                withAnimation(AppAnimation.adaptive(.snappy(duration: 0.25))) {
+                withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
                     showOfflineInfo.toggle()
                 }
             } label: {
@@ -1441,7 +1441,7 @@ struct HomeView: View {
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .contentTransition(.numericText(value: totalToday))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: totalToday)
+                .animation(reduceMotion ? nil : AppAnimation.snappy, value: totalToday)
 
             Text("· ^[\(shownHome.todayVisibleCount) transaction](inflect: true)")
                 .font(.tula(.caption, weight: .medium))
@@ -1449,7 +1449,7 @@ struct HomeView: View {
                 .contentTransition(
                     .numericText(value: Double(shownHome.todayVisibleCount))
                 )
-                .animation(reduceMotion ? nil : .snappy(duration: 0.35), value: shownHome.todayVisibleCount)
+                .animation(reduceMotion ? nil : AppAnimation.snappy, value: shownHome.todayVisibleCount)
         }
     }
 
@@ -3141,15 +3141,15 @@ private struct SwipeableContextRow<Content: View>: View {
                 let raw = value.translation.width
                 if raw > commitThreshold {
                     // Right-swipe past threshold — fire leading action.
-                    withAnimation(.snappy(duration: 0.25)) { offset = 0 }
+                    withAnimation(AppAnimation.snappy) { offset = 0 }
                     leadingAction()
                 } else if raw < -commitThreshold {
                     // Left-swipe past threshold — fire trailing action.
-                    withAnimation(.snappy(duration: 0.25)) { offset = 0 }
+                    withAnimation(AppAnimation.snappy) { offset = 0 }
                     trailingAction()
                 } else {
                     // Short swipe — snap back without firing.
-                    withAnimation(.snappy(duration: 0.25)) { offset = 0 }
+                    withAnimation(AppAnimation.snappy) { offset = 0 }
                 }
                 hapticArmed = true
             }
@@ -3648,7 +3648,7 @@ private struct QuickLogBar: View {
     private func switchReading() {
         Haptics.selection()
         (parsedDrafts, parsedAlternative) = (parsedAlternative, parsedDrafts)
-        for index in parsedDrafts.indices { parsedDrafts[index].question = nil }
+        for index in parsedDrafts.indices { parsedDrafts[index].question = parsedDrafts[index].waitingQuestion }
     }
 
     private var validDrafts: [ExpenseDraft] { drafts.filter { $0.isValid } }

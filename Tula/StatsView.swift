@@ -850,7 +850,7 @@ struct StatsView: View {
                 .minimumScaleFactor(0.6)
                 .padding(.top, 2)
                 .contentTransition(.numericText())
-                .animation(.snappy(duration: 0.35), value: value)
+                .animation(AppAnimation.snappy, value: value)
 
             HStack(spacing: 4) {
                 Text(detail)
@@ -858,7 +858,7 @@ struct StatsView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .contentTransition(.numericText())
-                    .animation(.snappy(duration: 0.35), value: detail)
+                    .animation(AppAnimation.snappy, value: detail)
                 Spacer()
                 // Tappable cue: small chevron in the detail row. Shows
                 // only on interactive cards. .tertiary keeps it quiet —
@@ -1842,7 +1842,7 @@ private struct InsightCardButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
             .opacity(configuration.isPressed ? 0.95 : 1.0)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(AppAnimation.press, value: configuration.isPressed)
     }
 }
 
@@ -1858,6 +1858,6 @@ private struct InsightRowButtonStyle: ButtonStyle {
                     ? Color.primary.opacity(0.05)
                     : Color.clear
             )
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(AppAnimation.press, value: configuration.isPressed)
     }
 }

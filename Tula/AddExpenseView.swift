@@ -382,10 +382,10 @@ struct AddExpenseView: View {
                     }
                 }
                 .padding(.bottom, Spacing.xxl)
-                .animation(.snappy(duration: 0.3), value: showsReadingCard)
+                .animation(AppAnimation.snappy, value: showsReadingCard)
                 .onChange(of: formScrollRequest) { _, id in
                     guard let id else { return }
-                    withAnimation(.snappy(duration: 0.35)) { proxy.scrollTo(id, anchor: .top) }
+                    withAnimation(AppAnimation.snappy) { proxy.scrollTo(id, anchor: .top) }
                     formScrollRequest = nil
                 }
                 }
@@ -393,7 +393,7 @@ struct AddExpenseView: View {
             .scrollDismissesKeyboard(.immediately)
             // Once the reading card has scrolled away, the read stays visible here.
             .safeAreaInset(edge: .top, spacing: 0) { pinnedReadingPill }
-            .animation(.snappy(duration: 0.25), value: pinnedPillShown)
+            .animation(AppAnimation.snappy, value: pinnedPillShown)
             .onChange(of: receiptOCRInFlight) { _, inFlight in receiptReadingChanged(inFlight) }
             // One value-based destination: several boolean ones on a stack can hang the push.
             .navigationDestination(item: pushedStep) { step in
@@ -839,7 +839,7 @@ struct AddExpenseView: View {
             insertion: .opacity.combined(with: .scale(scale: 0.95, anchor: .top)),
             removal: .opacity
         ))
-        .animation(.snappy(duration: 0.3), value: merchantSuggestionIDs)
+        .animation(AppAnimation.snappy, value: merchantSuggestionIDs)
     }
 
     private var merchantSuggestionIDs: [String] {
@@ -949,14 +949,14 @@ struct AddExpenseView: View {
         // Wave-fill: each field animates in 80ms after the previous.
         // The total delay (~250ms) is short enough to feel instant but
         // long enough that the user perceives the form completing itself.
-        withAnimation(.snappy(duration: 0.2)) {
+        withAnimation(AppAnimation.snappy) {
             merchant = suggestion.displayName
         }
         // `onChange(of: merchant)` doesn't fire when the text already
         // equals the display name; refresh so the chosen chip still hides.
         refreshMerchantSuggestions()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            withAnimation(.snappy(duration: 0.2)) {
+            withAnimation(AppAnimation.snappy) {
                 if !categoryManuallySet, let category {
                     selectedCategory = category
                 }
@@ -966,7 +966,7 @@ struct AddExpenseView: View {
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-            withAnimation(.snappy(duration: 0.2)) {
+            withAnimation(AppAnimation.snappy) {
                 if note.isEmpty, let item = suggestion.note, !item.isEmpty {
                     note = item
                 }
@@ -1012,7 +1012,7 @@ struct AddExpenseView: View {
             .frame(maxWidth: .infinity)
             .foregroundStyle(amount > 0 ? .primary : .tertiary)
             .contentTransition(.numericText())
-            .animation(.snappy(duration: 0.2), value: amount)
+            .animation(AppAnimation.snappy, value: amount)
             // The block stands where the number goes; taps still reach the field underneath.
             .overlay {
                 if showsAmountPlaceholder {
@@ -1425,7 +1425,7 @@ struct AddExpenseView: View {
             .scrollClipDisabled()
             .onChange(of: selectedAccount?.id) { _, newID in
                 guard let id = newID else { return }
-                withAnimation(.snappy(duration: 0.4)) {
+                withAnimation(AppAnimation.snappy) {
                     proxy.scrollTo(id, anchor: .center)
                 }
             }
@@ -2348,7 +2348,7 @@ struct AddExpenseView: View {
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                withAnimation(.snappy(duration: 0.2)) { possibleDuplicateText = nil }
+                withAnimation(AppAnimation.snappy) { possibleDuplicateText = nil }
             } label: {
                 Image(systemName: "xmark")
                     .font(.tula(.caption, weight: .bold))
@@ -2603,7 +2603,7 @@ struct AddExpenseView: View {
                 }
                 if let parsedAmount = mergedAmount, parsedAmount > 0,
                    amount == beforeAmount, amount == 0 {
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(AppAnimation.snappy) {
                         amount = parsedAmount
                         ocrExtractedFields.insert(.amount)
                         receiptFilled.amount = parsedAmount
@@ -2624,7 +2624,7 @@ struct AddExpenseView: View {
                 }
                 if let m = mergedMerchant, !m.isEmpty,
                    merchant == beforeMerchant, merchant.isEmpty {
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(AppAnimation.snappy) {
                         merchant = m
                         ocrExtractedFields.insert(.merchant)
                         receiptFilled.merchant = m
@@ -2644,7 +2644,7 @@ struct AddExpenseView: View {
                     // With a printed time, the receipt's time; without one, its day at the current
                     // time of day, so it sorts at the top of that day.
                     let finalDate = ReceiptDateParser.expenseDate(for: foundDate)
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(AppAnimation.snappy) {
                         date = finalDate
                     }
                     receiptFilled.date = finalDate
@@ -2664,17 +2664,17 @@ struct AddExpenseView: View {
                     receiptItems = []
                 }
                 if !receiptItems.isEmpty, items.isEmpty {
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(AppAnimation.snappy) {
                         items = receiptItems
                     }
                 }
 
                 if let smart = smartResult {
                     if let t = smart.tax, t > 0 {
-                        withAnimation(.snappy(duration: 0.25)) { tax = t }
+                        withAnimation(AppAnimation.snappy) { tax = t }
                     }
                     if let d = smart.discount, d > 0 {
-                        withAnimation(.snappy(duration: 0.25)) { discount = d }
+                        withAnimation(AppAnimation.snappy) { discount = d }
                     }
                 }
 
@@ -2708,13 +2708,13 @@ struct AddExpenseView: View {
                         in: context
                     )
                     if let ruleCategory {
-                        withAnimation(.snappy(duration: 0.25)) {
+                        withAnimation(AppAnimation.snappy) {
                             selectedCategory = ruleCategory
                         }
                     } else if let categoryName = smartResult?.category,
                               let resolved = resolveCategory(named: categoryName) {
                         // Phase 2: FM suggestion fallback.
-                        withAnimation(.snappy(duration: 0.25)) {
+                        withAnimation(AppAnimation.snappy) {
                             selectedCategory = resolved
                         }
                     }
@@ -2729,14 +2729,14 @@ struct AddExpenseView: View {
                     text: accountText
                 ).account {
                     accountManuallySet = true
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(AppAnimation.snappy) {
                         selectedAccount = matched
                     }
                 } else if !accountManuallySet, !splitModeActive, !merchant.isEmpty,
                           let usual = AccountMatcher.lastAccount(
                             at: merchant, among: activeAccounts.filter { !$0.isVault }, in: context
                           ) {
-                    withAnimation(.snappy(duration: 0.25)) {
+                    withAnimation(AppAnimation.snappy) {
                         selectedAccount = usual
                     }
                 }
@@ -2775,7 +2775,7 @@ struct AddExpenseView: View {
                 failure: receiptOCRInFlight ? nil : scanErrorMessage,
                 onCancel: cancelReceiptRead,
                 onRetry: { runReceiptOCR(on: image, forceCloudAI: canRetryAIGate) },
-                onDismiss: { withAnimation(.snappy(duration: 0.25)) { readFailureDismissed = true } }
+                onDismiss: { withAnimation(AppAnimation.snappy) { readFailureDismissed = true } }
             )
         }
     }
@@ -2843,7 +2843,7 @@ struct AddExpenseView: View {
         receiptReadTask?.cancel()
         receiptReadTask = nil
         scanErrorMessage = nil
-        withAnimation(.snappy(duration: 0.25)) { receiptOCRInFlight = false }
+        withAnimation(AppAnimation.snappy) { receiptOCRInFlight = false }
     }
 
     /// Resolve a category name (e.g. from FM output) to one of the
@@ -2896,7 +2896,7 @@ struct AddExpenseView: View {
             return
         }
         guard next > 0, next != amount else { return }
-        withAnimation(.snappy(duration: 0.2)) { amount = next }
+        withAnimation(AppAnimation.snappy) { amount = next }
     }
 
     /// The items to save, each sorted; a choice the person made is remembered

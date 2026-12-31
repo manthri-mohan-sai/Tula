@@ -350,7 +350,7 @@ struct AllExpensesView: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: filter.hasAnyFilter)
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: filter.hasAnyFilter)
         .background {
             VStack(spacing: 0) {
                 LinearGradient(

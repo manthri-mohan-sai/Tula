@@ -47,6 +47,8 @@ import Combine
 final class SpeechRecognizer: ObservableObject {
 
     @Published private(set) var transcript: String = ""
+    /// The end of `transcript` that can still change: heard, but not checked yet. Empty once every word is settled.
+    @Published private(set) var unsettled: String = ""
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var permissionDenied: Bool = false
     @Published var errorMessage: String?
@@ -168,6 +170,7 @@ final class SpeechRecognizer: ObservableObject {
         // New session.
         generation &+= 1
         transcript = ""
+        unsettled = ""
         committedText = ""
         volatilePartial = ""
         segmentAlternates = []
@@ -528,8 +531,13 @@ final class SpeechRecognizer: ObservableObject {
     /// partial. Single source of truth — `transcript` is never written
     /// directly anywhere else.
     private func refreshTranscript() {
-        guard generalText.isEmpty else { transcript = generalText; return }
+        guard generalText.isEmpty else {
+            transcript = generalText
+            unsettled = general?.partial ?? ""
+            return
+        }
         let live = volatilePartial.trimmingCharacters(in: .whitespacesAndNewlines)
+        unsettled = live
         if live.isEmpty {
             transcript = committedText
         } else if committedText.isEmpty {

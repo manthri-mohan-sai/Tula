@@ -945,7 +945,7 @@ struct RecurringRuleFormView: View {
                     )
                 }
             }
-            Toggle(isOn: $isVariable.animation(.snappy(duration: 0.25))) {
+            Toggle(isOn: $isVariable.animation(AppAnimation.snappy)) {
                 Text("Variable amount")
             }
             .onChange(of: isVariable) { _, newValue in
@@ -978,7 +978,7 @@ struct RecurringRuleFormView: View {
     @ViewBuilder
     private var billSection: some View {
         Section {
-            Toggle(isOn: $isBill.animation(.snappy(duration: 0.25))) {
+            Toggle(isOn: $isBill.animation(AppAnimation.snappy)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("This is a bill")
                         .font(.tula(.body))

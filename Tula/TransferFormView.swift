@@ -346,7 +346,7 @@ struct TransferFormView: View {
             }
             .onChange(of: selection.wrappedValue?.id) { _, newID in
                 guard let id = newID else { return }
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.4)) {
+                withAnimation(reduceMotion ? nil : AppAnimation.snappy) {
                     proxy.scrollTo(id, anchor: .center)
                 }
             }

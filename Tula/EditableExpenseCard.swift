@@ -24,6 +24,8 @@ struct EditableExpenseCard<Item: Identifiable>: View {
     private struct Drag {
         let id: Item.ID
         var offset: CGFloat = 0
+        /// Leans back from the way it is moving, like a card held at its edge.
+        var tilt: Double = 0
         var target: Item.ID?
         /// Going into the target, or back to its place.
         var isEnding = false
@@ -41,12 +43,17 @@ struct EditableExpenseCard<Item: Identifiable>: View {
     }
 
     /// Row frames, for finding what a drag is over. Not state: nothing is drawn from them.
-    private final class Frames { var rows: [Item.ID: CGRect] = [:] }
+    private final class Frames {
+        var rows: [Item.ID: CGRect] = [:]
+        var speed = DragSpeed()
+        var levelling: Task<Void, Never>?
+    }
 
     @State private var drag: Drag?
     @State private var undo: Undo?
     @State private var frames = Frames()
     @State private var hints: [Item.ID: Int] = [:]
+    @State private var landing = Landing()
     @AppStorage("expenseMergeHintsShown") private var hintsShown = 0
     @AppStorage("hasMergedExpenses") private var hasMerged = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,8 +70,11 @@ struct EditableExpenseCard<Item: Identifiable>: View {
             }
         }
         .onChange(of: items.map(\.id)) { _, rows in
+            // The rows were read again while one was held.
+            if let drag, !rows.contains(drag.id) { self.drag = nil }
             if let undo, undo.rows != rows { self.undo = nil }
         }
+        .task { await landIcons() }
         .task(id: canHint) { await hintAtDragging() }
     }
 
@@ -107,15 +117,18 @@ struct EditableExpenseCard<Item: Identifiable>: View {
         }
         .clipShape(Rectangle().inset(by: clip))
         .overlay { if let drag, drag.id != id, !drag.isEnding { dropOutline(isTarget: drag.target == id) } }
-        .hintsAtDragging(trigger: hints[id] ?? 0)
+        .hintsAtDragging(trigger: hints[id] ?? 0) { touchDown(on: id, weight: 0.4) }
         .modifier(LiftedRow(lift: isHeld && drag?.isEnding == false ? 1 : 0, offset: isHeld ? drag?.offset ?? 0 : 0,
-                            scale: isHeld && drag?.isMerging == true ? 0.6 : 1))
+                            tilt: isHeld ? drag?.tilt ?? 0 : 0, scale: isHeld && drag?.isMerging == true ? 0.86 : 1))
+        .jolted(by: landing.pushes[AnyHashable(id)])
         .opacity(isHeld && drag?.isMerging == true ? 0 : 1)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editableExpenses")) } action: { frames.rows[id] = $0 }
         .zIndex(isHeld ? 1 : 0)
         .accessibilityActions {
             if index > 0 { Button("Merge with the expense above") { merge(id, into: items[index - 1].id) } }
         }
+        // Gone at once: it has already left the screen or gone into another. Fading out, a quick Undo would get it back half gone.
+        .transition(.asymmetric(insertion: .opacity, removal: .identity))
         .id(id)
     }
 
@@ -161,10 +174,11 @@ struct EditableExpenseCard<Item: Identifiable>: View {
         case .began:
             guard drag == nil, items.count > 1 else { return }
             Haptics.impact()
-            withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { drag = Drag(id: id) }
+            frames.speed = DragSpeed()
+            withAnimation(AppAnimation.adaptive(AppAnimation.lift)) { drag = Drag(id: id) }
         case .moved:
             guard let current = drag, current.id == id, !current.isEnding else { return }
-            drag?.offset = offset
+            follow(offset)
             let target = target(of: id, offset: offset)
             guard target != current.target else { return }
             if target != nil { Haptics.selection() }
@@ -188,23 +202,67 @@ struct EditableExpenseCard<Item: Identifiable>: View {
         }?.id
     }
 
+    /// A step behind the finger, and leaning, as something with weight would. It levels out when the finger rests.
+    private func follow(_ offset: CGFloat) {
+        frames.speed.move(to: offset)
+        guard !reduceMotion else { drag?.offset = offset; return }
+        withAnimation(.interactiveSpring(response: 0.14, dampingFraction: 0.82)) {
+            drag?.offset = offset
+            drag?.tilt = max(-7, min(7, Double(frames.speed.value) / 130))
+        }
+        frames.levelling?.cancel()
+        frames.levelling = Task {
+            try? await Task.sleep(for: .seconds(0.08))
+            guard !Task.isCancelled else { return }
+            withAnimation(AppAnimation.settle) { drag?.tilt = 0 }
+        }
+    }
+
+    /// Back to its place with the speed it was let go at, and down onto the card.
     private func putBack() {
+        guard let held = drag else { return }
+        frames.levelling?.cancel()
         drag?.target = nil
-        withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) {
+        let spring = Animation.interpolatingSpring(duration: 0.55, bounce: 0.3, initialVelocity: frames.speed.share(of: -held.offset))
+        withAnimation(AppAnimation.adaptive(spring)) {
             drag?.isEnding = true
             drag?.offset = 0
+            drag?.tilt = 0
         } completion: {
             drag = nil
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(AppAnimation.touchdown))
+            touchDown(on: held.id, weight: 0.8)
+        }
+    }
+
+    /// Something came down on this row: it gives, and the ones around it are pushed away, less the further they are.
+    private func touchDown(on id: Item.ID, weight: CGFloat) {
+        guard !reduceMotion else { return }
+        Haptics.soft()
+        landing.cameDown(on: id, among: items.map(\.id), weight: weight)
+    }
+
+    /// Each icon that flies in from the wave gives its row a small knock.
+    private func landIcons() async {
+        guard !origins.isEmpty, !reduceMotion else { return }
+        for (index, item) in items.enumerated() {
+            try? await Task.sleep(for: .seconds(index == 0 ? AppAnimation.touchdown : 0.07))
+            guard !Task.isCancelled else { return }
+            landing.cameDown(on: item.id, among: [item.id], weight: 0.6)
         }
     }
 
     /// The held row goes into the one under it, and then they are one.
     private func drop(_ id: Item.ID, into target: Item.ID) {
         let distance = (frames.rows[target]?.minY ?? 0) - (frames.rows[id]?.minY ?? 0)
-        withAnimation(AppAnimation.adaptive(.snappy(duration: 0.22))) {
+        frames.levelling?.cancel()
+        withAnimation(AppAnimation.adaptive(AppAnimation.fall)) {
             drag?.isEnding = true
             drag?.isMerging = true
             drag?.offset = distance
+            drag?.tilt = 0
         } completion: {
             merge(id, into: target)
         }
@@ -216,7 +274,8 @@ struct EditableExpenseCard<Item: Identifiable>: View {
         let held = items[from], whole = items[to]
         let merged = whole[keyPath: draft].merged(with: held[keyPath: draft], interpreter: interpreter())
         Haptics.success()
-        withAnimation(AppAnimation.adaptive(AppAnimation.bouncy)) {
+        landing.cameDown(on: target, among: items.map(\.id).filter { $0 != id }, weight: reduceMotion ? 0 : 1.2)
+        withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) {
             items[to][keyPath: draft] = merged
             items.remove(at: from)
             openItem = target
@@ -231,7 +290,7 @@ struct EditableExpenseCard<Item: Identifiable>: View {
     private func remove(_ id: Item.ID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         let removed = items[index]
-        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+        withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) {
             items.remove(at: index)
             if openItem == id { openItem = nil }
             undo = items.isEmpty ? nil : Undo(message: "Removed", removed: removed, index: index, rows: items.map(\.id))
@@ -272,9 +331,8 @@ struct EditableExpenseCard<Item: Identifiable>: View {
         for id in rows.isEmpty ? Array(closed.prefix(1)) : rows {
             guard !Task.isCancelled, drag == nil, openItem == open, items.contains(where: { $0.id == id }) else { return }
             if id == rows.first || rows.isEmpty { hintsShown += 1 }
-            Haptics.soft()
             hints[id, default: 0] += 1
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(2.5))
         }
     }
 }
@@ -394,9 +452,18 @@ private struct EditableExpenseRow: View {
         return itemNames.isEmpty ? draft.category?.name ?? "Uncategorized" : itemNames
     }
 
+    /// What it can't be saved without.
+    private var missing: String? {
+        draft.isValid ? nil : AmountLimits.isAcceptable(draft.amount) ? "Choose an account" : "Add the amount"
+    }
+
     /// The question while the row is closed, so it can't be missed. Open, the question has its own place below.
     @ViewBuilder private var subtitle: some View {
-        if let dropNote {
+        if let missing, dropNote == nil {
+            Label(missing, systemImage: "exclamationmark.circle.fill")
+                .font(.tula(.footnote, weight: .semibold))
+                .foregroundStyle(Color.orange.legibleInk())
+        } else if let dropNote {
             Text(dropNote).font(.tula(.footnote, weight: .semibold)).foregroundStyle(Color.tulaBrandFallback.legibleInk())
         } else if !isOpen, let question = draft.question ?? (draft.categoryChoices.count > 1 ? "Which category?" : nil) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
@@ -452,6 +519,10 @@ private struct EditableExpenseRow: View {
             .onChange(of: amountFocused) { _, focused in
                 if focused { amountText = draft.amount > 0 ? Self.plain(draft.amount) : "" }
             }
+            // Changed from outside while it is being typed in: a merge, or an answer to the question.
+            .onChange(of: draft.amount) { _, amount in
+                if amountFocused, abs((typedAmount(amountText) ?? 0) - amount) > 0.004 { amountText = Self.plain(amount) }
+            }
             // As it is typed, so tapping Save straight from the field saves what is on screen.
             .onChange(of: amountText) { if amountFocused { commitAmount() } }
             .toolbar {
@@ -465,8 +536,7 @@ private struct EditableExpenseRow: View {
     }
 
     private func commitAmount() {
-        let typed = amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
-        let value = Double(typed) ?? 0
+        let value = typedAmount(amountText) ?? 0
         // Focusing the field fills in the same amount; that settles nothing.
         guard abs(value - draft.amount) > 0.004 else { return }
         draft.settle(amount: value)
@@ -645,7 +715,8 @@ private struct EditableExpenseRow: View {
                     draft.account = account
                     draft.confidence.account = .high
                     // With the amount certain, the account was what the question was about.
-                    if draft.confidence.amount == .high { draft.question = nil }
+                    draft.answer(.account)
+                    if draft.confidence.amount == .high, draft.otherQuestions.isEmpty { draft.question = nil }
                 } label: { Label(account.name, systemImage: account.kindIcon) }
             }
         } label: {
@@ -672,7 +743,12 @@ private struct EditableExpenseRow: View {
                     .frame(width: 320)
                     .padding(Spacing.sm)
                     .presentationCompactAdaptation(.popover)
-                    .onChange(of: draft.date) { isPickingDate = false }
+                    .onChange(of: draft.date) {
+                        draft.answer(.date)
+                        isPickingDate = false
+                    }
+                    // The day it already had can be the right one.
+                    .onDisappear { draft.answer(.date) }
             }
     }
 }

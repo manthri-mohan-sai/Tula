@@ -87,6 +87,16 @@ struct TulaGlow: View {
     }
 }
 
+// MARK: - Typed amounts
+
+/// A number as typed on this phone's number pad. Where the comma is the decimal point, "12,50" is twelve and a half;
+/// everywhere else commas only group. Nil when it isn't a number.
+nonisolated func typedAmount(_ text: String, locale: Locale = .current) -> Double? {
+    let text = text.trimmingCharacters(in: .whitespaces)
+    guard locale.decimalSeparator == ",", text.contains(",") else { return Double(text.replacingOccurrences(of: ",", with: "")) }
+    return Double(text.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: "."))
+}
+
 // MARK: - Spacing (committed 4pt grid)
 
 /// Strict 4pt grid. Use only these values for vertical/horizontal layout —
@@ -161,24 +171,31 @@ extension View {
 
 // MARK: - Physics Animations
 
-/// Built on the iOS system spring presets (`.snappy`/`.smooth`/`.bouncy`) so
-/// motion matches the platform's own feel — the same curves SwiftUI uses for
-/// navigation, sheets, and toolbars. We tune duration/bounce per interaction
-/// rather than hand-rolling response/damping, which is what drifts off-platform.
+/// How things move. Every one is a spring, so a movement can be interrupted and carries its speed on, and each is named for
+/// what is moving: light things answer at once, heavy ones take longer and overshoot a little before they rest.
+/// Fades keep an ease; only position and size have weight.
 enum AppAnimation {
-    /// Quick taps — chip selection, toggle. Crisp, near-zero overshoot.
-    static let snappy: Animation = .snappy(duration: 0.3, extraBounce: 0)
+    /// Light and close at hand: a chip, a toggle, a number that rolls.
+    static let snappy: Animation = .spring(duration: 0.34, bounce: 0.14)
 
-    /// Layout transitions — sheet content, expansions. No bounce, natural ease.
-    static let gentle: Animation = .smooth(duration: 0.4)
+    /// A sheet of paper sliding: sections that open, content that moves over.
+    static let gentle: Animation = .spring(duration: 0.52, bounce: 0.06)
 
-    /// Playful — success confirmations, reveals. Restrained, native-feeling bounce.
-    static let bouncy: Animation = .bouncy(duration: 0.5, extraBounce: 0.08)
+    /// Something that arrives and comes to rest.
+    static let bouncy: Animation = .spring(duration: 0.62, bounce: 0.3)
 
-    /// Card-physics: drag with momentum for swipeable surfaces.
-    static let cardPhysics: Animation = .interpolatingSpring(
-        mass: 1.0, stiffness: 220, damping: 26
-    )
+    /// A card: heavier than a chip, and the ones around it move with it.
+    static let cardPhysics: Animation = .spring(duration: 0.5, bounce: 0.2)
+
+    /// Picking something up: it leaves slowly, because it has weight.
+    static let lift: Animation = .spring(duration: 0.7, bounce: 0.12)
+
+    /// Let go of just above its place. It touches down after `touchdown` seconds, bounces once and rests.
+    static let settle: Animation = .spring(duration: 0.55, bounce: 0.3)
+    static let touchdown: Double = 0.26
+
+    /// Dropped: slow at first, fastest when it lands.
+    static let fall: Animation = .timingCurve(0.45, 0.05, 0.85, 0.6, duration: 0.26)
 
     /// Press feedback — subtle scale + opacity on tap.
     static let press: Animation = .snappy(duration: 0.18, extraBounce: 0)

@@ -38,8 +38,7 @@ struct EditableItem: Identifiable, Equatable {
 
     /// The typed line total, or nil when blank or not a number (voice and quick-log items have none).
     var price: Double? {
-        let raw = priceText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
-        guard let value = Double(raw), value > 0 else { return nil }
+        guard let value = typedAmount(priceText), value > 0 else { return nil }
         return value
     }
 
@@ -335,6 +334,7 @@ struct ItemsEditorSheet: View {
     @State private var scroller = EdgeScroller()
     @State private var frames = DragFrames()
     @State private var cue = HoldCue()
+    @State private var landing = Landing()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The last placement chosen here, shown above the bottom button with Undo.
     @State private var notice: PlacementNotice?
@@ -382,7 +382,7 @@ struct ItemsEditorSheet: View {
                     if let notice { noticeBanner(notice) }
                     if let focus { keyboardBar(focus) }
                 }
-                .animation(.snappy(duration: 0.25), value: notice)
+                .animation(AppAnimation.snappy, value: notice)
             }
     }
 
@@ -570,7 +570,7 @@ struct ItemsEditorSheet: View {
         Task { @MainActor in
             try? await Task.sleep(for: delay)
             guard focus?.row != row else { return }
-            withAnimation(.snappy(duration: 0.3)) { _ = frozen.removeValue(forKey: row) }
+            withAnimation(AppAnimation.snappy) { _ = frozen.removeValue(forKey: row) }
         }
     }
 
@@ -700,6 +700,7 @@ struct ItemsEditorSheet: View {
             .frame(height: dragged ? 0 : nil, alignment: .top)
             .opacity(dragged ? 0 : 1)
             .clipped()
+            .jolted(by: landing.pushes[AnyHashable(id)])
             // A UIKit recognizer: it fails as soon as the finger moves, so a swipe always scrolls.
             .gesture(LongPressDrag(enabled: canDrag(row.wrappedValue), space: Self.space, viewport: Self.viewport,
                                    onPress: { point in
@@ -789,7 +790,7 @@ struct ItemsEditorSheet: View {
 
     private func deleteButton(_ id: UUID) -> some View {
         Button {
-            withAnimation(.snappy(duration: 0.25)) { rows.removeAll { $0.id == id } }
+            withAnimation(AppAnimation.snappy) { rows.removeAll { $0.id == id } }
         } label: {
             Image(systemName: "minus.circle.fill")
                 .font(.system(size: 18))
@@ -1152,6 +1153,10 @@ struct ItemsEditorSheet: View {
             reorder(done.id, into: done.target, at: done.index)
             drag = nil
         }
+        if !reduceMotion {
+            let group = groupList(includeEmpty: false).first { $0.ids.contains(done.id) }?.ids ?? []
+            landing.cameDown(on: done.id, among: group, weight: 0.8)
+        }
         if before != done.target, let row = binding(for: done.id) {
             place(row, done.target, label: groupTitle(done.target))
         } else {
@@ -1275,7 +1280,7 @@ struct ItemsEditorSheet: View {
     private func place(_ row: Binding<EditableItem>, _ placement: ItemPlacement, label: String) {
         Haptics.selection()
         let before = row.wrappedValue
-        withAnimation(.snappy(duration: 0.3)) {
+        withAnimation(AppAnimation.snappy) {
             // Moved by hand: it goes at once, even while its fields are in use.
             frozen[before.id] = nil
             row.wrappedValue.placement = placement
@@ -1296,7 +1301,7 @@ struct ItemsEditorSheet: View {
         guard let index = rows.firstIndex(where: { $0.id == item.id }) else { return }
         let removed = rows[index]
         Haptics.selection()
-        withAnimation(.snappy(duration: 0.25)) { rows.remove(at: index) }
+        withAnimation(AppAnimation.snappy) { rows.remove(at: index) }
         let shown = PlacementNotice(rowID: removed.id, text: "Deleted \(removed.trimmedName)",
                                     previous: removed.placement, previousByUser: removed.placedByUser,
                                     restore: removed, restoreIndex: index)
@@ -1309,7 +1314,7 @@ struct ItemsEditorSheet: View {
 
     private func undo(_ notice: PlacementNotice) {
         if let item = notice.restore {
-            withAnimation(.snappy(duration: 0.3)) {
+            withAnimation(AppAnimation.snappy) {
                 rows.insert(item, at: min(notice.restoreIndex, rows.count))
                 refreshPlacements()
             }
@@ -1317,7 +1322,7 @@ struct ItemsEditorSheet: View {
             return
         }
         if let i = rows.firstIndex(where: { $0.id == notice.rowID }) {
-            withAnimation(.snappy(duration: 0.3)) {
+            withAnimation(AppAnimation.snappy) {
                 rows[i].placement = notice.previous
                 rows[i].placedByUser = notice.previousByUser
                 refreshPlacements()

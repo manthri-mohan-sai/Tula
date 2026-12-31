@@ -710,7 +710,7 @@ struct OverallBudgetCard: View {
                     .font(.tula(.title2, weight: .bold))
                     .foregroundStyle(displayTotal > 0 ? .primary : .secondary)
                     .contentTransition(.numericText(value: displayTotal))
-                    .animation(.snappy(duration: 0.35), value: displayTotal)
+                    .animation(AppAnimation.snappy, value: displayTotal)
 
                 Text("Total Budget")
                     .font(.tula(.caption))
@@ -1008,7 +1008,7 @@ struct BudgetCard: View {
                         .font(.tulaCardAmount)
                         .foregroundStyle(ringColor)
                         .contentTransition(.numericText(value: progressValue))
-                        .animation(.snappy(duration: 0.35), value: progressValue)
+                        .animation(AppAnimation.snappy, value: progressValue)
                     Text("\(Currency.format(spent, code: currencyCode)) of \(Currency.format(budget.amount, code: currencyCode))")
                         .font(.tula(.footnote, weight: .medium))
                         .foregroundStyle(.secondary)

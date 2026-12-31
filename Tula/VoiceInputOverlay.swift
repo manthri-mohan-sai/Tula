@@ -31,6 +31,8 @@ struct VoiceInputOverlay: View {
 
     @StateObject private var speech = SpeechRecognizer()
     @State private var phase = Phase.listening
+    @State private var hearing = Hearing.listening
+    @State private var timesReady = 0
     /// The words the expenses were read from.
     @State private var heard = ""
     /// The same words while they are being corrected.
@@ -104,6 +106,7 @@ struct VoiceInputOverlay: View {
                 .frame(height: 170)
             Spacer(minLength: Spacing.lg)
         }
+        .task(id: [speech.transcript, speech.unsettled]) { await followHearing() }
         .padding(.top, Spacing.xxl)
         .frame(maxWidth: .infinity, alignment: .leading)
         .adaptiveContentWidth(compactPadding: Spacing.xxl)
@@ -115,16 +118,28 @@ struct VoiceInputOverlay: View {
             Text("Say what you spent")
                 .font(.tulaDisplay(size: 38, relativeTo: .largeTitle))
                 .foregroundStyle(.primary)
-            Text("“Lunch 220 at the club, petrol 500 in cash”")
-                .font(.tula(.callout))
-                .foregroundStyle(.secondary)
+            VoiceExamples(examples: examples)
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    /// Short, and each shows one thing that can be said. The last names an account of theirs, as those are known by name.
+    private var examples: [VoiceExamples.Example] {
+        var all = [
+            VoiceExamples.Example(say: "Lunch 220", shows: "What it was, and how much"),
+            VoiceExamples.Example(say: "Milk 60, petrol 500", shows: "Several in one go"),
+            VoiceExamples.Example(say: "Haircut 200 in cash", shows: "How you paid"),
+            VoiceExamples.Example(say: "Auto 80 yesterday", shows: "Another day"),
+        ]
+        if let account = accounts.first(where: { !$0.isArchived && !$0.isVault && $0.kind != .cash && $0.name.count <= 16 }) {
+            all.append(VoiceExamples.Example(say: "Groceries 640 using \(account.name)", shows: "Your own accounts, by name"))
+        }
+        return all
     }
 
     /// Scrolls only when it is too long, and stays on the latest words.
     private var transcript: some View {
-        let words = Text(speech.transcript)
+        let changing = shownHearing != .ready && speech.transcript.hasSuffix(speech.unsettled) ? speech.unsettled : ""
+        let words = HeardText(settled: String(speech.transcript.dropLast(changing.count)), changing: changing, isChecking: shownHearing == .checking)
             .font(.tula(.title, weight: .semibold))
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -139,17 +154,11 @@ struct VoiceInputOverlay: View {
     private var listeningBar: some View {
         let hasFailed = phase == .listening && speech.errorMessage != nil && !speech.isRecording && !hasTranscript
         return HStack(spacing: Spacing.md) {
-            Button("Clear") {
-                Haptics.selection()
-                speech.clearTranscript()
-            }
-            .font(.tula(.callout, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-            .opacity(hasTranscript && phase == .listening ? 1 : 0)
-            .disabled(!hasTranscript || phase != .listening)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            clearButton
+                .opacity(hasTranscript && phase == .listening ? 1 : 0)
+                .disabled(!hasTranscript || phase != .listening)
+                .motionSafeAnimation(AppAnimation.snappy, value: hasTranscript)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if hasFailed {
                 roundButton("arrow.clockwise", label: "Try again", action: startOver)
@@ -158,13 +167,32 @@ struct VoiceInputOverlay: View {
                             isEnabled: hasTranscript, isBusy: phase == .finishing, action: finish)
             }
 
-            Text(phase == .finishing ? "Finishing" : speech.isRecording ? "Listening" : "")
-                .font(.tula(.footnote))
-                .foregroundStyle(.secondary)
+            HearingStatus(hearing: shownHearing, level: speech.audioLevel)
+                .opacity(speech.isRecording || phase == .finishing ? 1 : 0)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.bottom, Spacing.lg)
         .adaptiveContentWidth(compactPadding: Spacing.xxl)
+    }
+
+    private var clearButton: some View {
+        Button {
+            Haptics.selection()
+            speech.clearTranscript()
+        } label: {
+            HStack(spacing: Spacing.xs + 2) {
+                Image(systemName: "eraser").font(.tula(.footnote, weight: .semibold)).accessibilityHidden(true)
+                Text("Clear").font(.tula(.subheadline, weight: .semibold))
+            }
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .padding(.horizontal, Spacing.lg)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(Color.tulaCardSurface))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableScaleStyle(scale: 0.95))
     }
 
     private func roundButton(_ icon: String, label: String, isEnabled: Bool = true, isBusy: Bool = false, action: @escaping () -> Void) -> some View {
@@ -174,6 +202,7 @@ struct VoiceInputOverlay: View {
                     ProgressView().tint(Color.onBrand)
                 } else {
                     Image(systemName: icon).font(.system(size: 28, weight: .bold))
+                        .symbolEffect(.bounce, value: AppAnimation.reduceMotion ? 0 : timesReady)
                 }
             }
             .foregroundStyle(isEnabled ? Color.onBrand : Color.secondary)
@@ -294,8 +323,7 @@ struct VoiceInputOverlay: View {
             } else if items.isEmpty {
                 wideButton("Speak Again", action: startOver)
             } else {
-                let count = savable.count
-                wideButton(count > 1 ? "Save \(count) Expenses" : "Save", isEnabled: count > 0, action: save)
+                wideButton(items.count > 1 ? "Save \(items.count) Expenses" : "Save", action: save)
             }
         }
         .padding(.top, Spacing.xxl)
@@ -322,6 +350,27 @@ struct VoiceInputOverlay: View {
     }
 
     // MARK: Listening steps
+
+    /// After "Done" the last words are being checked, whatever was going on before.
+    private var shownHearing: Hearing { phase == .finishing ? .checking : hearing }
+
+    /// Runs again whenever the text changes, so a pause is simply this not being interrupted.
+    private func followHearing() async {
+        guard hasTranscript else { hearing = .listening; return }
+        if hearing != .checking || !speech.unsettled.isEmpty {
+            hearing = .listening
+            try? await Task.sleep(for: .seconds(0.8))
+            guard !Task.isCancelled else { return }
+            if !speech.unsettled.isEmpty {
+                hearing = .checking
+                // The engine can sit on its last words until it is told that is all. "Done" tells it, so don't hold people up.
+                try? await Task.sleep(for: .seconds(2.5))
+                guard !Task.isCancelled else { return }
+            }
+        }
+        hearing = .ready
+        timesReady += 1
+    }
 
     private var hasTranscript: Bool { !speech.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -464,7 +513,7 @@ struct VoiceInputOverlay: View {
             // Choosing the other one answers the question.
             items = alternative.map { draft in
                 var draft = draft
-                draft.question = nil
+                draft.question = draft.waitingQuestion
                 return ReviewItem(draft)
             }
             readItems = items.map(\.id)
@@ -485,12 +534,16 @@ struct VoiceInputOverlay: View {
 
     // MARK: Saving
 
-    private var savable: [ReviewItem] { items.filter(\.draft.isValid) }
-
     private func save() {
+        // One that can't be saved is shown, never left behind.
+        if let unready = items.first(where: { !$0.draft.isValid }) {
+            Haptics.warning()
+            withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) { openItem = unready.id }
+            return
+        }
         // Saved as corrected, so the same mishearing is fixed on this phone next time.
         if let correction { EntryRepairMemory().learn(heard: heard, fixed: correction.fix.text) } else { learnCorrectedWords() }
-        let expenses = savable.map { item in
+        let expenses = items.map { item in
             var draft = item.draft
             draft.merchant = draft.merchant.map(UserLearningEngine.cleanName).flatMap { $0.isEmpty ? nil : $0 }
             learnMerchantCorrection(from: item.readMerchant, to: draft.merchant)
@@ -505,7 +558,7 @@ struct VoiceInputOverlay: View {
     }
 
     private func editInFull() {
-        guard let item = savable.first else { return }
+        guard let item = items.first, item.draft.isValid else { return }
         Haptics.selection()
         onEdit(Expense(item.draft, source: .smartParsed))
         dismiss()
@@ -515,6 +568,114 @@ struct VoiceInputOverlay: View {
     private func learnMerchantCorrection(from raw: String, to corrected: String?) {
         guard let corrected, !raw.isEmpty, raw.lowercased() != corrected.lowercased() else { return }
         UserLearningEngine.learnMerchantCorrection(raw: raw, corrected: corrected)
+    }
+}
+
+/// Things to say, one at a time, until something is said.
+private struct VoiceExamples: View {
+    struct Example: Equatable {
+        let say: String
+        let shows: String
+    }
+
+    let examples: [Example]
+    @State private var index = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // The tallest one keeps the space, so nothing below moves as they change.
+        ZStack(alignment: .topLeading) {
+            ForEach(examples.indices, id: \.self) { i in line(examples[i]).hidden() }
+            line(examples[min(index, examples.count - 1)])
+                .id(index)
+                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 14).combined(with: .opacity),
+                                                                  removal: .offset(y: -10).combined(with: .opacity)))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("For example: " + examples.map(\.say).joined(separator: ". "))
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3.2))
+                guard !Task.isCancelled else { return }
+                withAnimation(AppAnimation.adaptive(AppAnimation.gentle)) { index = (index + 1) % examples.count }
+            }
+        }
+    }
+
+    private func line(_ example: Example) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text("“\(example.say)”").font(.tula(.title3, weight: .semibold)).foregroundStyle(.primary)
+            Text(example.shows).font(.tula(.subheadline)).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What the microphone is doing with what it hears.
+private enum Hearing {
+    case listening
+    /// A pause, with the last words still being settled.
+    case checking
+    /// A pause, and nothing left to settle. It still listens.
+    case ready
+
+    var name: String {
+        switch self {
+        case .listening: "Listening"
+        case .checking: "Checking"
+        case .ready: "Got it"
+        }
+    }
+}
+
+/// A dot that breathes, and swells with the voice; moving dots while words are checked; a tick when they are in.
+private struct HearingStatus: View {
+    let hearing: Hearing
+    /// 0 to 1.
+    let level: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: Spacing.sm) {
+            mark.frame(width: 20, height: 20).accessibilityHidden(true)
+            Text(hearing.name)
+                .font(.tula(.footnote, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .contentTransition(.opacity)
+        }
+        .motionSafeAnimation(AppAnimation.snappy, value: hearing)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private var swell: CGFloat { reduceMotion ? 0 : 0.35 * min(level, 1) }
+
+    @ViewBuilder private var mark: some View {
+        switch hearing {
+        case .listening:
+            TimelineView(.animation(paused: reduceMotion)) { timeline in
+                let breath = reduceMotion ? 0.5 : (sin(timeline.date.timeIntervalSinceReferenceDate * 2.4) + 1) / 2
+                ZStack {
+                    Circle().fill(Color.tulaBrandFallback.opacity(0.25))
+                        .scaleEffect(0.5 + 0.15 * CGFloat(breath) + swell)
+                    Circle().fill(Color.tulaBrandFallback).frame(width: 8, height: 8)
+                }
+            }
+            .transition(.scale.combined(with: .opacity))
+        case .checking:
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                .transition(.scale.combined(with: .opacity))
+        case .ready:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.tulaBrandFallback)
+                .transition(.scale.combined(with: .opacity))
+        }
     }
 }
 
