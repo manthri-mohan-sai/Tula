@@ -92,7 +92,7 @@ enum RecurringEngine {
 
             // Rules requiring confirmation don't auto-log: the user answers
             // their notification (`upcomingNotices`) or the Home card.
-            if rule.confirmationRequired { continue }
+            if rule.confirmationRequired || rule.asksAmount { continue }
 
             let startFrom = handledUpTo(rule, calendar: calendar)
             var currentTarget = nextOccurrence(
@@ -140,6 +140,8 @@ enum RecurringEngine {
     /// that auto-log are reminded by BillReminderEngine instead.
     nonisolated static func queuesOccurrenceNotices(_ rule: RecurringRule) -> Bool {
         guard rule.notify else { return false }
+        // One reminder is enough to ask for a bill's amount.
+        if rule.asksAmount { return !rule.isBill }
         return rule.confirmationRequired || !rule.isBill
     }
 
@@ -153,15 +155,15 @@ enum RecurringEngine {
         let scope = PrivacyScopeStore.load()
         let primaryCode = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
         return rules.flatMap { rule -> [RecurringNotice] in
-            // A ₹0 item has nothing meaningful to say.
-            guard !rule.isPaused, rule.amount > 0, queuesOccurrenceNotices(rule) else { return [] }
+            guard !rule.isPaused, queuesOccurrenceNotices(rule) else { return [] }
             if let until = rule.pausedUntil, until > now { return [] }
             let code = rule.account?.currencyCode ?? rule.fromAccount?.currencyCode ?? primaryCode
-            let amount = Currency.format(rule.amount, code: code)
+            let amount = rule.asksAmount ? NotificationPlan.amountVaries : Currency.format(rule.amount, code: code)
             let isPrivate = scope.isPrivate(rule)
             return noticeDates(for: rule, now: now, calendar: calendar).enumerated().map { rank, due in
                 RecurringNotice(ruleID: rule.id, name: rule.name, amount: amount, due: due, isBill: rule.isBill,
-                                isPrivate: isPrivate, autoLogged: !rule.confirmationRequired, rank: rank)
+                                isPrivate: isPrivate, autoLogged: !rule.confirmationRequired && !rule.asksAmount,
+                                asksAmount: rule.asksAmount, rank: rank)
             }
         }
     }
@@ -420,6 +422,7 @@ enum RecurringEngine {
     nonisolated static func createTransaction(rule: RecurringRule, date: Date, in context: ModelContext, fallbackName: String? = nil,
                                               customAmount: Double? = nil, scheduled: Date? = nil, manual: Bool = false) -> UUID? {
         let isTransfer = rule.kind != .expense
+        guard hasAmount(rule, customAmount) else { return nil }
         guard let id = occurrenceID(rule: rule, scheduled: scheduled ?? date, transfer: isTransfer, manual: manual, in: context) else { return nil }
         let date = min(date, .now)
         let effectiveAmount = customAmount ?? rule.amount
@@ -469,15 +472,20 @@ enum RecurringEngine {
 
     /// The one way to log an occurrence by hand: records the payment on `paidOn`,
     /// marks `due` handled, and leaves the caller to save. Returns the record's id,
-    /// or nil when that occurrence was already logged.
+    /// or nil when that occurrence was already logged, or stays due because no amount was given.
     @discardableResult
     nonisolated static func logOccurrence(rule: RecurringRule, due: Date, paidOn: Date, in context: ModelContext,
                                           fallbackName: String? = nil, customAmount: Double? = nil) -> UUID? {
+        guard hasAmount(rule, customAmount) else { return nil }
         let id = createTransaction(rule: rule, date: paidOn, in: context, fallbackName: fallbackName,
                                    customAmount: customAmount, scheduled: due, manual: true)
         if rule.lastGeneratedDate.map({ $0 < due }) ?? true { rule.lastGeneratedDate = due }
         if rule.isBill { rule.lastPaidDate = .now }
         return id
+    }
+
+    nonisolated private static func hasAmount(_ rule: RecurringRule, _ entered: Double?) -> Bool {
+        entered.map { $0 > 0 } ?? !rule.asksAmount
     }
 
     /// Payments a new rule already has behind it, oldest first, today's included: every one

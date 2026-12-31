@@ -91,6 +91,7 @@ struct WidgetSnapshot: Codable, Equatable {
     struct UpcomingRecurring: Codable, Equatable, Identifiable {
         var id: UUID
         var name: String
+        /// 0 when it varies.
         var amount: Double
         var dueDate: Date
         var colorHex: String

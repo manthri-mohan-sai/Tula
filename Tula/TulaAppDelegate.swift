@@ -239,8 +239,26 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             return
         }
 
+        if categoryID == NotificationPlan.askAmountCategoryID, response.actionIdentifier != NotificationManager.confirmSkipActionID {
+            guard response.actionIdentifier != UNNotificationDismissActionIdentifier,
+                  let ruleID = (info["ruleID"] as? String).flatMap(UUID.init(uuidString:)) else { return }
+            let due = (info["dueDate"] as? TimeInterval).map(Date.init(timeIntervalSince1970:))
+            if response.actionIdentifier == NotificationManager.paidAmountActionID, let due {
+                let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+                guard let answer = AnsweredAmount(typed) else {
+                    await Self.askAmountAgain(response.notification.request)
+                    return
+                }
+                await RecurringConfirmationHandler.logOccurrence(ruleID: ruleID, dueDate: due, fallbackName: info["ruleName"] as? String,
+                                                                  amount: answer.amount, paidOn: answer.day)
+                return
+            }
+            await MainActor.run { QuickActionRouter.open(RecurringAmountRouter.url(ruleID: ruleID, due: due)) }
+            return
+        }
+
         guard
-            categoryID == NotificationManager.confirmCategoryID,
+            categoryID == NotificationManager.confirmCategoryID || categoryID == NotificationPlan.askAmountCategoryID,
             let ruleIDStr = info["ruleID"] as? String,
             let ruleID = UUID(uuidString: ruleIDStr),
             let dueEpoch = info["dueDate"] as? TimeInterval
@@ -271,6 +289,14 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         // us replenish the queue.
         await RecurringConfirmationHandler.rescheduleAll()
     }
+    /// The notification went away with the answer, so it comes back with the question.
+    @MainActor
+    private static func askAmountAgain(_ request: UNNotificationRequest) async {
+        guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else { return }
+        content.body = "Nothing was saved. Tap Paid and enter just the amount, like 1240."
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil))
+    }
+
     // MARK: - Bill Pay Action
 
     /// Handles the "Pay Now" action from a bill reminder notification.
@@ -286,6 +312,11 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         )
         guard let rule = (try? context.fetch(descriptor))?.first, rule.isBill else { return }
 
+        // A reminder from before the bill's amount was set to vary.
+        if rule.asksAmount {
+            QuickActionRouter.open(RecurringAmountRouter.url(ruleID: ruleID, due: nil))
+            return
+        }
         BillReminderEngine.markAsPaid(rule: rule, in: context)
 
         await NotificationPlanner.planNow()
@@ -341,7 +372,7 @@ enum RecurringConfirmationHandler {
         return try? ModelContainer(for: schema, configurations: [config])
     }
 
-    static func logOccurrence(ruleID: UUID, dueDate: Date, fallbackName: String? = nil) async {
+    static func logOccurrence(ruleID: UUID, dueDate: Date, fallbackName: String? = nil, amount: Double? = nil, paidOn: Date? = nil) async {
         guard let container = makeContainer() else { return }
         let context = ModelContext(container)
 
@@ -350,8 +381,8 @@ enum RecurringConfirmationHandler {
         )
         guard let rule = (try? context.fetch(descriptor))?.first else { return }
 
-        RecurringEngine.logOccurrence(rule: rule, due: dueDate, paidOn: RecurringEngine.defaultPaidDate(for: rule, due: dueDate),
-                                      in: context, fallbackName: fallbackName)
+        RecurringEngine.logOccurrence(rule: rule, due: dueDate, paidOn: paidOn ?? RecurringEngine.defaultPaidDate(for: rule, due: dueDate),
+                                      in: context, fallbackName: fallbackName, customAmount: amount)
         // With bills paid this way, bills still due stay on the Upcoming widget.
         context.safeSave(); WidgetRefresh.refresh(using: context, upcomingRecurrings: buildUpcomingRecurrings(in: context))
         NotificationManager.refreshDailyReminder(using: context)

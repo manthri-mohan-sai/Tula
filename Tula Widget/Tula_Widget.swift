@@ -924,7 +924,9 @@ struct UpcomingWidgetView: View {
     /// Full figure, not compact: "₹12K" for ₹12,999 understated the bill.
     private var totalLabel: String {
         let total = snapshot.upcomingRecurrings.reduce(0) { $0 + $1.amount }
-        return Currency.format(total, code: snapshot.currencyCode)
+        guard total > 0 else { return "" }
+        let varies = snapshot.upcomingRecurrings.contains { $0.amount <= 0 }
+        return Currency.format(total, code: snapshot.currencyCode) + (varies ? "+" : "")
     }
 }
 
@@ -980,26 +982,37 @@ private struct UpcomingWidgetRow: View {
 
             Spacer(minLength: 4)
 
-            Text(Currency.format(item.amount, code: currencyCode))
+            Text(amountLabel)
                 .font(.tula(.caption, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(varies ? .secondary : .primary)
                 .monospacedDigit()
 
             if isDueSoon {
-                Button(intent: LogRecurringIntent(ruleID: item.id, dueDate: item.dueDate)) {
-                    Image(systemName: "checkmark")
-                        .font(.tula(.caption2, weight: .bold))
-                        .foregroundStyle(Color.tulaBrandFallback)
-                        .frame(width: 24, height: 24)
-                        .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
+                if varies {
+                    Link(destination: RecurringAmountRouter.url(ruleID: item.id, due: item.dueDate)) { action("plus") }
+                        .widgetAccentable()
+                        .accessibilityLabel("Enter the amount for \(item.name)")
+                } else {
+                    Button(intent: LogRecurringIntent(ruleID: item.id, dueDate: item.dueDate)) { action("checkmark") }
+                        .buttonStyle(.plain)
+                        .widgetAccentable()
+                        .accessibilityLabel("Mark \(item.name) paid")
                 }
-                .buttonStyle(.plain)
-                .widgetAccentable()
-                .accessibilityLabel("Mark \(item.name) paid")
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(item.name), \(Currency.format(item.amount, code: currencyCode)), due \(dueLabel)")
+        .accessibilityLabel("\(item.name), \(varies ? "amount varies" : amountLabel), due \(dueLabel)")
+    }
+
+    private var varies: Bool { item.amount <= 0 }
+    private var amountLabel: String { varies ? "Varies" : Currency.format(item.amount, code: currencyCode) }
+
+    private func action(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.tula(.caption2, weight: .bold))
+            .foregroundStyle(Color.tulaBrandFallback)
+            .frame(width: 24, height: 24)
+            .background(Color.tulaBrandFallback.opacity(0.14), in: Circle())
     }
 }
 

@@ -400,15 +400,12 @@ nonisolated func buildUpcomingRecurrings(in context: ModelContext) -> [WidgetSna
         guard rule.kind == .expense else { return nil }
         // The widget can't unlock, so private bills never appear there.
         guard !scope.isPrivate(rule) else { return nil }
-        // Zero-amount rules are hidden from the widget too — a "₹0 ·
-        // overdue" row is noise, not a reminder.
-        guard rule.amount > 0 else { return nil }
         // A bill stays listed until it's paid; other items move on once their time has passed.
         guard let due = rule.isBill ? RecurringEngine.pendingDate(for: rule) : RecurringEngine.nextDueDate(for: rule) else { return nil }
         return WidgetSnapshot.UpcomingRecurring(
             id: rule.id,
             name: rule.name,
-            amount: rule.amount,
+            amount: rule.asksAmount ? 0 : rule.amount,
             dueDate: due,
             colorHex: rule.category?.colorHex ?? "#D97706",
             iconKey: rule.category?.iconKey ?? "calendar"
@@ -688,6 +685,9 @@ struct RootTabView: View {
             addExpenseMode = .scan
         case "home":
             selectedTab = .home
+        case RecurringAmountRouter.host:
+            selectedTab = .home
+            RecurringAmountRouter.open(url)
         case "stats":
             selectedTab = .stats
         case "budgets":

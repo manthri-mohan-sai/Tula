@@ -68,3 +68,40 @@ enum QuickActionRouter {
         return pending
     }
 }
+
+/// Asks for the amount of a recurring item that varies, from a notification or the widget.
+/// The link reaches the root view first; the request waits here until Home takes it.
+@MainActor
+enum RecurringAmountRouter {
+    struct Request {
+        let ruleID: UUID
+        /// Nil for whichever is due.
+        let due: Date?
+    }
+
+    nonisolated static let host = "recurring-amount"
+    nonisolated static let notification = Notification.Name("tula.recurringAmount")
+    private static var pending: Request?
+
+    nonisolated static func url(ruleID: UUID, due: Date?) -> URL {
+        var parts = URLComponents()
+        parts.scheme = "tula"
+        parts.host = host
+        parts.queryItems = [URLQueryItem(name: "rule", value: ruleID.uuidString)]
+        if let due { parts.queryItems?.append(URLQueryItem(name: "due", value: String(Int(due.timeIntervalSince1970)))) }
+        return parts.url ?? URL(string: "tula://home")!
+    }
+
+    static func open(_ url: URL) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        guard let ruleID = value("rule").flatMap(UUID.init(uuidString:)) else { return }
+        pending = Request(ruleID: ruleID, due: value("due").flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:)))
+        NotificationCenter.default.post(name: notification, object: nil)
+    }
+
+    static func consume() -> Request? {
+        defer { pending = nil }
+        return pending
+    }
+}

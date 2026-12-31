@@ -379,9 +379,7 @@ struct HomeView: View {
 
         return
             allRecurringRules
-            // Zero-amount rules are skipped — prompting "₹0 · Did you
-            // have this?" is noise, not a reminder.
-            .filter { !$0.isPaused && $0.amount > 0 }
+            .filter { !$0.isPaused }
             .compactMap { rule -> (RecurringRule, Date)? in
                 guard let next = cachedNextDueDates[rule.id],
                     next < (rule.isDaily ? endOfToday : tomorrow)
@@ -419,7 +417,7 @@ struct HomeView: View {
             ) ?? .now
         var result: [(RecurringRule, Date)] = []
         for rule in allRecurringRules
-        where !rule.isPaused && rule.kind == .expense && rule.amount > 0 {
+        where !rule.isPaused && rule.kind == .expense {
             let dates = cachedOverdueDates[rule.id] ?? []
             for date in dates {
                 guard date >= yesterday else { continue }
@@ -747,7 +745,9 @@ struct HomeView: View {
             // this view subscribes; the router holds it until now.
             .task {
                 if let day = DaySummaryRouter.consume() { daySummary = DaySummaryTarget(day: day) }
+                askRequestedAmount()
             }
+            .onReceive(NotificationCenter.default.publisher(for: RecurringAmountRouter.notification)) { _ in askRequestedAmount() }
             .sheet(item: $daySummary) { target in
                 DaySummaryView(day: target.day)
             }
@@ -2348,6 +2348,15 @@ struct HomeView: View {
 
     // Sheet extracted to LogAmountSheetView (standalone struct below)
 
+    /// Nothing to ask when it was handled since the reminder came, or is private and hidden.
+    private func askRequestedAmount() {
+        guard let request = RecurringAmountRouter.consume(),
+              let rule = allRecurringRules.first(where: { $0.id == request.ruleID }),
+              let due = request.due ?? RecurringEngine.pendingDate(for: rule),
+              due > RecurringEngine.handledUpTo(rule) else { return }
+        confirmLog(rule: rule, date: due)
+    }
+
     private func confirmLog(rule: RecurringRule, date: Date) {
         // Compute prediction for the given date (not the cached next-due
         // prediction) so overdue items get the correct day-of-week amount.
@@ -2466,6 +2475,7 @@ struct HomeView: View {
             return "Tap to categorize"
         case .upcoming(let rule, let date):
             let dueLabel = upcomingRelativeLabel(for: date)
+            if rule.asksAmount { return "\(dueLabel) · \(NotificationPlan.amountVaries)" }
             if let prediction = cachedPredictions[rule.id] {
                 let amountStr = Currency.format(
                     prediction.amount,
@@ -2484,6 +2494,7 @@ struct HomeView: View {
             return dueLabel
         case .overdue(let rule, let date):
             let dueLabel = overdueRelativeLabel(for: date, hasTime: rule.hasSpecificTime)
+            if rule.asksAmount { return "\(dueLabel) · \(NotificationPlan.amountVaries)" }
             // Compute prediction for the ACTUAL overdue date, not the
             // cached next-due-date prediction. The cache stores predictions
             // for the next occurrence (e.g. Wednesday), but the overdue
@@ -3276,6 +3287,11 @@ private struct LogAmountSheetView: View {
             )
             .frame(maxWidth: .infinity)
             .foregroundStyle(amountValue > 0 ? .primary : .quaternary)
+
+            if item.rule.asksAmount {
+                Text(item.rule.isBill ? "How much was the bill?" : "How much was it?")
+                    .font(.tula(.headline))
+            }
 
             if !item.predictionHint.isEmpty {
                 Text(item.predictionHint)

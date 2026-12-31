@@ -59,7 +59,8 @@ enum BillReminderEngine {
 
     // MARK: - Notification scheduling
 
-    /// Each bill's coming reminders at 9:00: some days before, the day before and on the day.
+    /// Each bill's coming reminders at 9:00: some days before, the day before and on the day. A bill whose amount varies has no
+    /// other question on the day, so that one comes at the time chosen for it.
     static func notifications(for rules: [RecurringRule], now: Date, calendar: Calendar = .current) -> [PlannedNotification] {
         let currencyCode = UserDefaults.standard.string(forKey: "primaryCurrencyCode") ?? "INR"
         let scope = PrivacyScopeStore.load()
@@ -68,15 +69,16 @@ enum BillReminderEngine {
             guard let dueDate = RecurringEngine.reminderDate(for: rule, now: now) else { return [] }
             // "Notify me" off: only the due-day reminder; a missed bill costs money.
             let offsets = rule.notify ? Set([0, 1, max(rule.reminderDaysBefore, 1)]) : [0]
-            let amount = Currency.format(rule.amount, code: currencyCode)
+            let amount = rule.asksAmount ? NotificationPlan.amountVaries : Currency.format(rule.amount, code: currencyCode)
 
             return offsets.compactMap { offset in
                 guard let day = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: dueDate)),
-                      let fireAt = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day),
+                      let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day),
+                      case let fireAt = offset == 0 && rule.asksAmount && rule.hasSpecificTime ? dueDate : morning,
                       fireAt > now
                 else { return nil }
                 let copy = switch offset {
-                case 0: (title: "\(rule.name) is due today", body: "\(amount) · Tap to mark as paid.")
+                case 0: (title: "\(rule.name) is due today", body: "\(amount) · \(rule.asksAmount ? "Have you paid it?" : "Tap to mark as paid.")")
                 case 1: (title: "\(rule.name) due tomorrow", body: "\(amount) · Don't forget to pay.")
                 default: (title: "\(rule.name) due in \(offset) days", body: "\(amount) · Heads up on your upcoming bill.")
                 }
@@ -85,8 +87,9 @@ enum BillReminderEngine {
                                                        detail: PrivacySettings.notificationDetail)
                 return PlannedNotification(
                     id: "\(billPrefix)\(rule.id.uuidString)-\(offset)", kind: .bill, fireAt: fireAt,
-                    title: text.title, body: text.body, categoryID: NotificationManager.billCategoryID,
-                    info: ["ruleID": rule.id.uuidString, "type": "bill"]
+                    title: text.title, body: text.body, categoryID: rule.asksAmount ? NotificationPlan.askAmountCategoryID : NotificationManager.billCategoryID,
+                    info: ["ruleID": rule.id.uuidString, "type": "bill"],
+                    due: rule.asksAmount ? dueDate : nil
                 )
             }
         }

@@ -1024,6 +1024,9 @@ final class RecurringRule {
     /// auto-log the exact amount.
     var isVariable: Bool = false
 
+    /// Nothing to log until someone enters an amount.
+    var asksAmount: Bool { isVariable || amount <= 0 }
+
     // MARK: - Bill-specific fields
 
     /// When true, this rule represents a bill with due-date tracking,

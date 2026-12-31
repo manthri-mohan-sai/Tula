@@ -46,6 +46,8 @@ nonisolated struct RecurringNotice: Equatable, Sendable {
     var isPrivate = false
     /// Tula logs it by itself, so there's nothing to answer.
     var autoLogged = false
+    /// The amount varies, so it is asked for before anything is logged.
+    var asksAmount = false
     var rank = 0
 }
 
@@ -69,6 +71,9 @@ nonisolated enum NotificationPlan {
 
     static let recurringPrefix = "tula.confirm."
     static let recurringGroupRoute = "recurringGroup"
+    /// "Paid", which asks how much, and "Skip", for items and bills whose amount varies.
+    static let askAmountCategoryID = "tula.recurring.askAmount"
+    static let amountVaries = "Amount varies"
     /// Pending requests with these prefixes belong to the plan alone.
     static let ownedPrefixes = ["tula.checkin.", recurringPrefix, "tula.bill.", "tula.renewal."]
 
@@ -128,6 +133,7 @@ nonisolated enum NotificationPlan {
     private static func single(_ notice: RecurringNotice, confirmCategoryID: String,
                                detail: NotificationDetail) -> PlannedNotification {
         let line = notice.autoLogged ? "Added to today's spending"
+            : notice.asksAmount ? "Have you paid it?"
             : notice.isBill ? "Due — tap to log payment" : "Did you have this?"
         let text = NotificationPrivacy.resolve(title: notice.name, body: "\(notice.amount) · \(line)",
                                                kind: notice.isBill ? .bill : .expense,
@@ -135,7 +141,7 @@ nonisolated enum NotificationPlan {
         return PlannedNotification(
             id: recurringID(notice.ruleID, due: notice.due), kind: .recurring, fireAt: notice.due,
             title: text.title, body: text.body,
-            categoryID: notice.autoLogged ? "" : confirmCategoryID,
+            categoryID: notice.autoLogged ? "" : notice.asksAmount ? askAmountCategoryID : confirmCategoryID,
             info: ["ruleID": notice.ruleID.uuidString, "ruleName": notice.name],
             due: notice.due, rank: notice.rank
         )

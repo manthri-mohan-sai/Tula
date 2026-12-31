@@ -476,7 +476,7 @@ enum NotificationManager {
             predicate: #Predicate { $0.date >= monthStart }
         )
         let thisMonthExpenses = (try? context.fetch(descriptor)) ?? []
-        let thisTotal = thisMonthExpenses.reduce(0.0) { $0 + $1.amount }
+        let thisTotal = thisMonthExpenses.reduce(0.0) { $0 + $1.spendAmount }
 
         // Previous month total for comparison
         let prevMonthStart = calendar.date(byAdding: .month, value: -1, to: monthStart)!
@@ -484,7 +484,7 @@ enum NotificationManager {
             predicate: #Predicate { $0.date >= prevMonthStart && $0.date < monthStart }
         )
         let prevMonthExpenses = (try? context.fetch(prevDescriptor)) ?? []
-        let prevTotal = prevMonthExpenses.reduce(0.0) { $0 + $1.amount }
+        let prevTotal = prevMonthExpenses.reduce(0.0) { $0 + $1.spendAmount }
 
         let content = UNMutableNotificationContent()
         content.sound = .default
@@ -497,11 +497,11 @@ enum NotificationManager {
 
             // Top category
             let topCat = Dictionary(grouping: thisMonthExpenses) { $0.category?.name ?? "Other" }
-                .max(by: { $0.value.reduce(0) { $0 + $1.amount } < $1.value.reduce(0) { $0 + $1.amount } })
+                .max(by: { $0.value.reduce(0) { $0 + $1.spendAmount } < $1.value.reduce(0) { $0 + $1.spendAmount } })
 
             var body = "\(thisMonthExpenses.count) expense\(thisMonthExpenses.count == 1 ? "" : "s") logged."
             if let top = topCat {
-                let catTotal = Currency.format(top.value.reduce(0) { $0 + $1.amount }, code: code)
+                let catTotal = Currency.format(top.value.reduce(0) { $0 + $1.spendAmount }, code: code)
                 body += " Top: \(top.key) (\(catTotal))."
             }
             if prevTotal > 0 {
@@ -667,6 +667,7 @@ enum NotificationManager {
     /// Action identifiers carried in `UNNotificationResponse.actionIdentifier`.
     static let confirmLogActionID = "tula.confirm.log"
     static let confirmSkipActionID = "tula.confirm.skip"
+    static let paidAmountActionID = "tula.confirm.paidAmount"
 
     /// Category carried by the nightly log reminder, giving it a text field
     /// and a one-tap "nothing spent" escape.
@@ -691,6 +692,18 @@ enum NotificationManager {
         let confirmCategory = UNNotificationCategory(
             identifier: confirmCategoryID,
             actions: [logAction, skipAction],
+            intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: NotificationPrivacy.hiddenPreviewPlaceholder,
+            options: []
+        )
+
+        let askAmountCategory = UNNotificationCategory(
+            identifier: NotificationPlan.askAmountCategoryID,
+            actions: [
+                UNTextInputNotificationAction(identifier: paidAmountActionID, title: "Paid", options: [],
+                                              textInputButtonTitle: "Save", textInputPlaceholder: "How much was it?"),
+                skipAction,
+            ],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: NotificationPrivacy.hiddenPreviewPlaceholder,
             options: []
@@ -738,7 +751,7 @@ enum NotificationManager {
 
         UNUserNotificationCenter.current()
             .setNotificationCategories(
-                Set([confirmCategory, billCategory, logCategory]
+                Set([confirmCategory, askAmountCategory, billCategory, logCategory]
                     + ReviewNotifications.notificationCategories()
                     + DebtNotifications.notificationCategories()
                     + ReimbursementNotifications.notificationCategories()
