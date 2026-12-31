@@ -260,6 +260,9 @@ struct TulaApp: App {
         .onChange(of: NetworkMonitor.shared.isConnected) { _, connected in
             if connected { EnrichmentQueue.shared.wake() }
         }
+        .onChange(of: scenePhase, initial: true) { _, newPhase in
+            DeviceShake.setInFront(newPhase == .active)
+        }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 AppServices.shared.handleBecameActive()
