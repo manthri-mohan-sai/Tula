@@ -14,6 +14,9 @@ struct ExpenseInterpreter {
     /// Anchor for "yesterday" and the like. Catch-up sets it to the day being filled in.
     var referenceDate: Date = .now
 
+    /// See `EntryParser.savedShops`. Tests pass their own, so they don't depend on the phone they run on.
+    var savedShops = UserLearningEngine.savedMerchants
+
     func interpret(_ text: String) -> [ExpenseDraft] { read(text).drafts }
 
     /// - Parameter alternatives: the recogniser's other transcripts. One that hears different money raises a question.
@@ -21,7 +24,7 @@ struct ExpenseInterpreter {
         let entry = EntryParser(
             accounts: accounts, categories: categories, merchantRules: merchantRules, defaultAccount: defaultAccount,
             referenceDate: referenceDate, knownMerchants: merchantRules.filter(\.isUserDefined).map(\.pattern),
-            rememberedItems: rememberedItems
+            savedShops: savedShops, rememberedItems: rememberedItems
         ).parse(hypotheses: [text] + alternatives)
 
         var reading = ExpenseReading(drafts: entry.drafts.map { draft($0, text) }, alternative: entry.alternative.map { draft($0, text) })

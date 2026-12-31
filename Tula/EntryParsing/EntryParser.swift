@@ -11,6 +11,8 @@ struct EntryParser {
     let defaultAccount: Account?
     var referenceDate = Date()
     var knownMerchants: [String] = []
+    /// Shops on expenses saved on this phone, right or wrong.
+    var savedShops = UserLearningEngine.savedMerchants
     /// See `CategoryReader.remembered`.
     var rememberedItems: [String: Category] = [:]
     var lexicon = ParserLexicon.standard
@@ -23,7 +25,7 @@ struct EntryParser {
         let active = categories.filter { !$0.isArchived }
         let shops = shopNames
         let tokens = EntryTokenizer(lexicon: lexicon, extraNames: active.map(\.name) + shops, reference: referenceDate).tokenize(text)
-        let annotator = EntryAnnotator(lexicon: lexicon, accounts: accounts.filter { !$0.isArchived }, brands: brandIndex(shops),
+        let annotator = EntryAnnotator(lexicon: lexicon, accounts: accounts.filter { !$0.isArchived }, brands: brandIndex(shops), savedShops: Set(savedShops.map { FuzzyMatcher.normalize($0.lowercased()) }),
                                        itemWords: EntryVocabulary.items, reference: referenceDate)
         let annotated = annotator.annotate(tokens)
         let sentence = Sentence(tokens, intents)
@@ -50,7 +52,7 @@ struct EntryParser {
     /// Shops the person has saved, and shops whose name holds a number or an "&": these need protecting before figures are read.
     private var shopNames: [String] {
         let odd = merchantRules.map(\.pattern).filter { $0.contains("&") || $0.contains(where: \.isNumber) && !$0.hasPrefix("ps") }
-        let own = (knownMerchants + UserLearningEngine.savedMerchants.filter(readsAsName)).filter { name in
+        let own = (knownMerchants + savedShops.filter(readsAsName)).filter { name in
             let words = name.lowercased().split(separator: " ").map(String.init)
             return name.contains(where: \.isNumber) || words.count > 1 && !words.allSatisfy { EntryVocabulary.isItem($0) }
         }

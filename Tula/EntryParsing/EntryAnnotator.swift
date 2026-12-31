@@ -29,6 +29,7 @@ struct EntryAnnotator {
     let lexicon: ParserLexicon
     let accounts: [Account]
     let brands: [String: String]     // joined key → display name
+    var savedShops: Set<String> = []
     let itemWords: Set<String>
     let reference: Date
     var calendar = Calendar.current
@@ -39,7 +40,7 @@ struct EntryAnnotator {
         while i < tokens.count {
             if let w = tokens[i].when { out.append(contentsOf: dates(w)); i += 1; continue }
             if let (e, n) = part(tokens, i) { out.append(contentsOf: e); i += n; continue }
-            if let (e, n) = account(tokens, i) ?? figure(tokens, i) ?? brand(tokens, i, after: out.last) {
+            if let (e, n) = account(tokens, i) ?? figure(tokens, i) ?? brand(tokens, i, after: out.last, namesThing: namesThing(out)) {
                 out.append(contentsOf: e); i += n; continue
             }
             let t = tokens[i], w = t.norm
@@ -94,9 +95,15 @@ struct EntryAnnotator {
 
     /// "650 for meals coupon": the coupon is what was bought, not something taken off.
     private func isBought(_ out: [EntryElement]) -> Bool {
+        if case .word? = out.last { return namesThing(out) }
+        return false
+    }
+
+    /// Inside "for …" or "on …".
+    private func namesThing(_ out: [EntryElement]) -> Bool {
         let thing = out.reversed().prefix { if case .word = $0 { true } else { false } }
-        guard !thing.isEmpty, case .marker("for")? = out.dropLast(thing.count).last else { return false }
-        return true
+        guard case .marker(let m)? = out.dropLast(thing.count).last else { return false }
+        return m == "for" || m == "on"
     }
 
     private func isPlace(_ e: EntryElement?) -> Bool {
@@ -275,17 +282,31 @@ struct EntryAnnotator {
 
     // MARK: Brands
 
-    private func brand(_ t: [EntryToken], _ i: Int, after last: EntryElement?) -> ([EntryElement], Int)? {
+    private func brand(_ t: [EntryToken], _ i: Int, after last: EntryElement?, namesThing: Bool) -> ([EntryElement], Int)? {
         guard t[i].isWord else { return nil }
         for length in stride(from: min(3, t.count - i), through: 1, by: -1) {
             let span = t[i..<(i + length)]
             guard span.allSatisfy(\.isWord) else { continue }
             let key = span.map { FuzzyMatcher.normalize(numeral($0.norm)) }.joined()
             guard let name = brands[key] else { continue }
+            if namesThing, savedShops.contains(key), !isShipped(key), sentenceOverrules(span, in: t) { continue }
             if case .marker(let m)? = last, lexicon.places.contains(m) { return ([.brand(name)], length) }
             if !lexicon.ambiguousBrands.contains(key) { return ([.brand(name)], length) }
         }
         return nil
+    }
+
+    /// A saved shop is a hint, and what was said comes first. After "for" it is what was bought when the sentence names
+    /// a place itself ("for dinner parcel … at Mayur club") or the name is a meal. Otherwise the hint stands:
+    /// "200 for organic cream" is a shop only because it was saved as one.
+    private func sentenceOverrules(_ name: ArraySlice<EntryToken>, in t: [EntryToken]) -> Bool {
+        let namesPlace = t.indices.dropLast().contains { lexicon.places.contains(t[$0].norm) && t[$0 + 1].isWord }
+        let words = name.flatMap { $0.norm.split(separator: " ").map(String.init) }
+        return namesPlace || words.contains { lexicon.meals.contains($0) || $0 == "meal" || $0 == "meals" }
+    }
+
+    private func isShipped(_ key: String) -> Bool {
+        ReceiptMeta.knownMerchantCategories.keys.contains { FuzzyMatcher.normalize($0) == key }
     }
 
     /// "seven eleven" finds "7 eleven".

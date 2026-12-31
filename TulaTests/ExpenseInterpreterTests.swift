@@ -13,8 +13,8 @@ struct ExpenseInterpreterTests {
     /// Wednesday 30 December 2026, 16:30, in the device's own time zone, which the parser also uses.
     private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 16, minute: 30))!
 
-    private func read(_ text: String, alternatives: [String] = []) -> ExpenseReading {
-        ExpenseInterpreter(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now)
+    private func read(_ text: String, alternatives: [String] = [], savedShops: [String] = []) -> ExpenseReading {
+        ExpenseInterpreter(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now, savedShops: savedShops)
             .read(text, alternatives: alternatives)
     }
     private func amounts(_ text: String) -> [Double] { read(text).drafts.map(\.amount) }
@@ -178,7 +178,7 @@ struct ExpenseInterpreterTests {
         ("six x bread 80", "bread", 6), ("6x bread 80", "bread", 6), ("6x 500ml bottles 120", "500ml bottles", 6), ("2dosas 120 at Udupi", "dosas", 2),
     ] as [(String, String, Double)])
     func gluedCounts(text: String, item: String, count: Double) {
-        let entry = EntryParser(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now).parse(text)
+        let entry = EntryParser(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now, savedShops: []).parse(text)
         #expect(entry.drafts.count == 1)
         #expect(entry.drafts.first?.items.map(\.name) == [item])
         #expect(entry.drafts.first?.items.first?.quantity == count)
@@ -217,7 +217,7 @@ struct ExpenseInterpreterTests {
         let rules = [ItemRule(pattern: "butter chicken", categoryID: food.id, subcategory: nil), ItemRule(pattern: "engine oil", categoryID: transport.id, subcategory: nil),
                      ItemRule(pattern: "curd", categoryID: UUID(), subcategory: nil)]
         func draft(_ text: String) -> ExpenseDraft? {
-            ExpenseInterpreter(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, itemRules: rules, referenceDate: now).interpret(text).first
+            ExpenseInterpreter(accounts: [cash, hdfc, axis], categories: categories, merchantRules: [], defaultAccount: hdfc, itemRules: rules, referenceDate: now, savedShops: []).interpret(text).first
         }
         #expect(draft("butter chicken 300")?.category === food)
         #expect(draft("butter chicken 300")?.categoryChoices.isEmpty == true)
@@ -248,7 +248,7 @@ struct ExpenseInterpreterTests {
         ("spent 480 at Buying House", "Buying House", []),
     ] as [(String, String, [String])])
     func boughtAtShop(text: String, shop: String, items: [String]) throws {
-        let drafts = ExpenseInterpreter(accounts: [hdfc], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now).interpret(text)
+        let drafts = ExpenseInterpreter(accounts: [hdfc], categories: categories, merchantRules: [], defaultAccount: hdfc, referenceDate: now, savedShops: []).interpret(text)
         let draft = try #require(drafts.first)
         #expect(drafts.count == 1 && draft.amount == 480)
         #expect(draft.merchant == shop)
@@ -313,4 +313,35 @@ struct ExpenseInterpreterTests {
 
     @Test("a place is not a part")
     func notAPart() { #expect(amounts("biryani 300 tea 20 in that hotel").reduce(0, +) == 320) }
+
+    // MARK: Shops remembered from saved expenses. The sentence comes first; memory only helps where it is silent.
+
+    private static let mayur = "55 for dinner parcel and 650 for new year meals coupon of which 350 for non veg and 300 for veg and 220 for lunch at Mayur club"
+
+    @Test("nothing remembered", arguments: [
+        ("200 at Lakshmi", "Lakshmi"), ("200 for dinner at Mayur Club", "Mayur Club"), ("200 for dinner", nil),
+        ("200 on groceries at Reliance", "Reliance"), ("200 for Lakshmi", nil), (mayur, "Mayur Club"),
+    ] as [(String, String?)])
+    func noMemory(text: String, shop: String?) { #expect(read(text).drafts.allSatisfy { $0.merchant == shop }) }
+
+    @Test("things saved as shops by mistake don't change what the sentence says", arguments: [
+        "Dinner Parcel", "New Year Meals", "Year Meals", "New Year Meals Coupon", "Meals Coupon", "Non Veg", "Lunch", "Mayur Card",
+    ])
+    func wrongMemory(shop: String) {
+        let clean = read(Self.mayur).drafts, drafts = read(Self.mayur, savedShops: [shop]).drafts
+        #expect(drafts == clean || drafts.map(\.amount) == clean.map(\.amount) && drafts.map(\.merchant) == clean.map(\.merchant)
+            && drafts.map { $0.items.map(\.name) } == clean.map { $0.items.map(\.name) })
+        #expect(read("55 for dinner parcel", savedShops: ["Dinner Parcel"]).drafts.map(\.merchant) == [nil])
+    }
+
+    @Test("real shops are known again, whatever they are called", arguments: [
+        ("200 at lakshmi", "Lakshmi"), ("200 for sri balaji stores", "Sri Balaji Stores"),
+        ("200 for organic cream", "Organic Cream"), ("200 for dinner at Lakshmi", "Lakshmi"), ("300 for milk at organic cream", "Organic Cream"),
+    ])
+    func rightMemory(text: String, shop: String) {
+        #expect(read(text, savedShops: ["lakshmi", "sri balaji stores", "organic cream"]).drafts.map(\.merchant) == [shop])
+    }
+
+    @Test("one word after \"for\" could be a person, a thing or a shop: left blank, also when it was saved before")
+    func oneWord() { #expect(read("200 for Lakshmi", savedShops: ["lakshmi"]).drafts.map(\.merchant) == [nil]) }
 }
