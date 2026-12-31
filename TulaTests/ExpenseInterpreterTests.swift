@@ -262,4 +262,55 @@ struct ExpenseInterpreterTests {
     func learnedNames(name: String, isName: Bool) {
         #expect(EntryParser(accounts: [], categories: [], merchantRules: [], defaultAccount: nil).readsAsName(name) == isName)
     }
+
+    @Test("a part is inside the amount before it, never added to it", arguments: [
+        ("spent 1200 on dinner, 700 of it was drinks", [1200]), ("groceries 900 out of which 400 was for rice", [900]),
+        ("650 for meals coupon of which 350 for non veg and 300 for veg", [650]),
+        ("900 ka khana jisme 400 ka biryani aur 500 ka chicken", [900]), ("groceries 900 usme se 400 ka chawal", [900]),
+        ("650 meals ki andulo 350 non veg ki 300 veg ki", [650]), ("sappadu 650 adhula 350 non veg 300 veg", [650]),
+        ("spent 1200 on dinner, 700 of it was drinks and 80 for auto", [1200, 80]),
+    ] as [(String, [Double])])
+    func parts(text: String, expected: [Double]) {
+        let reading = read(text)
+        #expect(reading.drafts.map(\.amount) == expected)
+        #expect(reading.question == nil)
+    }
+
+    @Test("the parts stop where they fill the amount, and what follows is its own expense")
+    func partsEnd() throws {
+        let drafts = read("55 for dinner parcel and 650 for new year meals coupon of which 350 for non veg and 300 for veg and 220 for lunch at Mayur club").drafts
+        #expect(drafts.reduce(0) { $0 + $1.amount } == 925)
+        #expect(drafts.allSatisfy { $0.merchant == "Mayur Club" })
+        let items = drafts.flatMap(\.items)
+        #expect(items.contains { $0.name == "new year meals coupon" && $0.linePrice == nil })
+        #expect(items.contains { $0.name == "non veg" && $0.linePrice == 350 })
+    }
+
+    @Test("one joining word decides: inside the amount, or on top of it", arguments: [
+        ("1200 dinner, 700 of it was drinks", 1200), ("1200 dinner including 700 drinks", 1200), ("1200 dinner with 700 drinks", 1200),
+        ("1200 dinner plus 700 drinks", 1900), ("1200 dinner, 700 drinks extra", 1900), ("900 dinner, then 220 lunch", 1120),
+        ("900 meal with 400 biryani and 300 starters", 900), ("decoration 5000 with 2000 flowers and 1500 lights", 5000),
+        ("lunch at Nagarjuna 780 including 70 parcel charges", 780), ("dinner 900 with 20 friends", 900),
+    ] as [(String, Double)])
+    func insideOrOnTop(text: String, total: Double) {
+        #expect(amounts(text).reduce(0, +) == total)
+        #expect(read(text).question == nil)
+    }
+
+    @Test("what the parts don't cover is left open, not made up")
+    func unitemised() throws {
+        let draft = try #require(read("900 meal with 400 biryani and 300 starters").drafts.first)
+        #expect(draft.items.map(\.name) == ["meal", "biryani", "starters"])
+        #expect(draft.items.map(\.linePrice) == [nil, 400, 300])
+    }
+
+    @Test("when it isn't clear what is inside, it asks", arguments: [
+        "spent 1200 on dinner, 700 of it was drinks and 200 for starters", "100 for snacks of which 350 for tea",
+        "900 meal with 400 biryani and 700 drinks", "650 for meals of which 350 for non veg and 220 for lunch",
+        "650 for meals, 350 non veg and 300 veg",
+    ])
+    func unclearParts(text: String) { #expect(read(text).question != nil) }
+
+    @Test("a place is not a part")
+    func notAPart() { #expect(amounts("biryani 300 tea 20 in that hotel").reduce(0, +) == 320) }
 }

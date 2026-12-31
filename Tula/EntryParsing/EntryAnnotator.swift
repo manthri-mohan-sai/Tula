@@ -15,6 +15,9 @@ enum EntryElement {
     case marker(String)
     case postposition
     case total
+    /// "of which", "with", "jisme", "andulo": what follows is inside the amount before it. "700 of it" speaks for one
+    /// figure, "of which 350 … and 300 …" for a list.
+    case partOf(list: Bool)
     /// A figure or word that rules out saving without a question.
     case question(EntryQuestion)
 }
@@ -35,6 +38,7 @@ struct EntryAnnotator {
         var out: [EntryElement] = [], i = 0
         while i < tokens.count {
             if let w = tokens[i].when { out.append(contentsOf: dates(w)); i += 1; continue }
+            if let (e, n) = part(tokens, i) { out.append(contentsOf: e); i += n; continue }
             if let (e, n) = account(tokens, i) ?? figure(tokens, i) ?? brand(tokens, i, after: out.last) {
                 out.append(contentsOf: e); i += n; continue
             }
@@ -44,7 +48,8 @@ struct EntryAnnotator {
             case .number(let n): out.append(.number(n))
             case .symbol, .when: break
             case .word:
-                if lexicon.buyingVerbs.contains(w), namesPlace(out) { out.append(.marker("for")) }
+                if w == "coupon" || w == "coupons", isBought(out) { out.append(.word(t.text)) }
+                else if lexicon.buyingVerbs.contains(w), namesPlace(out) { out.append(.marker("for")) }
                 else if w == "buying" || w == "purchasing", !isPlace(out.last) { break }
                 else if lexicon.totalWords.contains(w) { out.append(.total) }
                 else if lexicon.reductions.contains(w) { out.append(.question(EntryQuestion(kind: .reduction, text: "Is the amount before or after the \(w)?"))) }
@@ -59,6 +64,39 @@ struct EntryAnnotator {
             i += 1
         }
         return out
+    }
+
+    /// "650 for meals of which 350 …" says it before the part, "1200 on dinner, 700 of it …" after its figure.
+    private func part(_ t: [EntryToken], _ i: Int) -> ([EntryElement], Int)? {
+        func phrase(at i: Int) -> [String]? {
+            lexicon.partPhrases.first { p in i + p.count <= t.count && zip(p, t[i...]).allSatisfy { $0 == $1.norm } }
+        }
+        guard t[..<i].contains(where: { $0.number != nil }) else { return nil }
+        if lexicon.partWords.contains(t[i].norm), namesPart(t, i + 1) { return ([.partOf(list: true)], 1) }
+        if let p = phrase(at: i) {
+            let next = t[(i + p.count)...].first { !lexicon.fillers.contains($0.norm) }
+            // "in that shop" is a place; "in that 350 …" is not.
+            let saysPart = p[0] != "in" && p[0] != "among" || next?.number != nil
+            return saysPart && t[(i + p.count)...].contains { $0.number != nil } ? ([.partOf(list: true)], p.count) : nil
+        }
+        guard let n = t[i].number, i + 1 < t.count, let p = phrase(at: i + 1), p[0] == "of" || p[0] == "out",
+              i + 1 + p.count >= t.count || t[i + 1 + p.count].number == nil else { return nil }
+        return ([.partOf(list: false), .number(n)], 1 + p.count)
+    }
+
+    /// "with 400 biryani" is part of the meal; "with 20 friends", "with 500 cash" and "with 200 discount" are not.
+    private func namesPart(_ t: [EntryToken], _ i: Int) -> Bool {
+        guard i + 1 < t.count, let n = t[i].number, n.hasCurrency || n.value >= 30, t[i + 1].isWord else { return false }
+        let w = t[i + 1].norm
+        return lexicon.units[w] == nil && !lexicon.people.contains(w) && !lexicon.reductions.contains(w) && w != "cash"
+            && Self.generic[w] == nil && !Self.rails.contains(w) && account(t, i + 1) == nil
+    }
+
+    /// "650 for meals coupon": the coupon is what was bought, not something taken off.
+    private func isBought(_ out: [EntryElement]) -> Bool {
+        let thing = out.reversed().prefix { if case .word = $0 { true } else { false } }
+        guard !thing.isEmpty, case .marker("for")? = out.dropLast(thing.count).last else { return false }
+        return true
     }
 
     private func isPlace(_ e: EntryElement?) -> Bool {

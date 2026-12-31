@@ -34,6 +34,14 @@ struct SlotReader {
         /// A comma, "and" or similar stands between this part and the next.
         var separated = false
         var choices: [Double] = []
+        /// Said to be inside the amount before it.
+        var isPart = false
+        /// The words that say so cover a list, not just this figure.
+        var startsList = false
+        /// A full stop, "then" or "plus" comes before it.
+        var startsAfresh = false
+        /// What the amount was for, apart from the parts listed in `items`: only this decides the category.
+        var about: [String]?
         /// "at 1947": the figure stands where a shop's name would.
         var figureAfterAt = false
         var empty: Bool { items.isEmpty && merchant == nil && account == nil && date == nil }
@@ -44,8 +52,13 @@ struct SlotReader {
         var parts = decoded.segments.map(part)
         for i in parts.indices.dropLast() {
             let ends = decoded.segments[i].elements.last, starts = decoded.segments[i + 1].elements.first
-            for edge in [ends, starts] { if case .separator? = edge { parts[i].separated = true } }
+            for edge in [ends, starts] {
+                guard case .separator(let strong)? = edge else { continue }
+                parts[i].separated = true
+                if strong { parts[i + 1].startsAfresh = true }
+            }
         }
+        parts = putInside(parts)
         if let q = decoded.question { parts[0].question = parts[0].question ?? EntryQuestion(kind: .twoPrices, text: q) }
         let verdicts = zip(parts, parts.dropFirst()).map { pair($0, $1, inList: parts.count > 2) }
         let shown = drafts(joined(parts, verdicts, unsureIsOne: false))
@@ -56,6 +69,58 @@ struct SlotReader {
             return (shown, share(parts.map { finish(Bill(parts: [$0], amount: $0.amount, items: $0.items, question: nil)) }, bills: parts.map { [$0] }))
         }
         return (shown, [])
+    }
+
+    /// "650 for meals of which 350 non veg and 300 veg and 220 for lunch": the parts go inside the 650, up to where they
+    /// fill it. They are never added to it; when it isn't clear where they end, it asks.
+    private func putInside(_ input: [Part]) -> [Part] {
+        var out: [Part] = [], i = 0
+        while i < input.count {
+            guard input[i].isPart, var whole = out.popLast() else { out.append(input[i]); i += 1; continue }
+            guard input[i].amount < whole.amount else {
+                whole.question = whole.question ?? EntryQuestion(kind: .partOfTotal, text: "Is \(plain(input[i].amount)) part of the \(plain(whole.amount))?")
+                out += [whole, input[i]]; i += 1; continue
+            }
+            var end = i + 1, sum = input[i].amount
+            var j = end
+            while j < input.count, !input[j].saysTotal {
+                sum += input[j].amount; j += 1
+                if abs(sum - whole.amount) < 0.005 { end = j }
+                if sum >= whole.amount { break }
+            }
+            let first = input[i], filled = end > i + 1
+            // "with 400 biryani and 300 starters" is one list; "and 220 for lunch" starts something of its own.
+            var listed = first.amount
+            while !filled, first.startsList, end < input.count, !input[end].isPart, !input[end].startsAfresh, !input[end].namedByMarker,
+                  listed + input[end].amount <= whole.amount, mayBeInside(input[end], whole) {
+                listed += input[end].amount; end += 1
+            }
+            let inside = input[i..<end]
+            if !filled, end < input.count, !input[end].isPart, !input[end].startsAfresh, input[end].amount < whole.amount,
+               first.startsList || listed + input[end].amount < whole.amount, mayBeInside(input[end], whole) {
+                whole.question = whole.question ?? EntryQuestion(kind: .partOfTotal, text: "Is \(plain(input[end].amount)) also part of the \(plain(whole.amount))?")
+            }
+            whole.about = whole.items.isEmpty ? nil : (whole.about ?? whole.items.map(\.name))
+            for p in inside {
+                whole.items += p.items.count == 1 ? [ItemDraft(name: p.items[0].name, quantity: p.items[0].quantity, unit: p.items[0].unit, linePrice: p.amount)] : p.items
+                whole.question = whole.question ?? p.question
+                whole.account = whole.account ?? p.account
+                whole.date = whole.date ?? p.date
+                whole.clock = whole.clock ?? p.clock
+                if whole.merchant == nil, p.merchant != nil {
+                    whole.merchant = p.merchant; whole.markedMerchant = p.markedMerchant; whole.merchantTrails = p.merchantTrails
+                }
+            }
+            whole.separated = input[end - 1].separated
+            out.append(whole); i = end
+        }
+        return out
+    }
+
+    /// Another part, unless it has its own shop or is clearly a different kind of spending.
+    private func mayBeInside(_ p: Part, _ whole: Part) -> Bool {
+        guard p.merchant == nil, let a = category.of(items: p.items.map(\.name)), let b = category.of(items: whole.about ?? whole.items.map(\.name)) else { return p.merchant == nil }
+        return a === b
     }
 
     private func drafts(_ input: [Part]) -> [EntryDraft] {
@@ -215,6 +280,7 @@ struct SlotReader {
                 close(at: i)
                 if d.hour != nil { p.clock = d } else if d.day != nil || d.question != nil, p.date == nil { p.date = d; p.dateLeads = spans.isEmpty && i < segment.price }
             case .total: p.saysTotal = true
+            case .partOf(let list): p.isPart = true; p.startsList = list
             case .question(let q): close(at: i); p.question = q
             }
         }
@@ -318,7 +384,7 @@ struct SlotReader {
         }
 
         // A shop said before a list covers what follows it; said after one, it covers the goods before it.
-        func kind(_ p: Part) -> String? { category.of(items: p.items.map(\.name))?.name.lowercased() }
+        func kind(_ p: Part) -> String? { category.of(items: p.about ?? p.items.map(\.name))?.name.lowercased() }
         func bill(_ parts: [Part], sure: Bool) -> Bill {
             let kinds = Set(parts.map { kind($0) ?? "" })
             return Bill(parts: parts, amount: sum(parts), items: priced(parts), question: parts.compactMap(\.question).first,
@@ -381,6 +447,7 @@ struct SlotReader {
 
     private func couldBeTotal(_ head: Part, of parts: [Part]) -> Bool {
         let words = Set(head.items.flatMap { $0.name.split(separator: " ").map(String.init) })
+        if words.contains("meal") || words.contains("meals") { return true }
         return parts.contains { $0.items.isEmpty } || !head.items.contains { category.knows($0.name) }
             || !words.isDisjoint(with: lexicon.meals.union(lexicon.shopNouns).union(["shop", "bill"]))
     }
@@ -395,7 +462,7 @@ struct SlotReader {
     private func finish(_ bill: Bill) -> EntryDraft {
         let shop = bill.parts.first { $0.merchant != nil }
         let account = bill.parts.compactMap(\.account).first
-        let kind = category.read(items: bill.items.map(\.name), shop: shop?.merchant)
+        let kind = category.read(items: bill.parts.contains { $0.about != nil } ? bill.parts.flatMap { $0.about ?? $0.items.map(\.name) } : bill.items.map(\.name), shop: shop?.merchant)
         return EntryDraft(
             amount: ParsedField(value: bill.amount, confidence: bill.question == nil ? .high : .low, question: bill.question),
             amountChoices: bill.parts.flatMap(\.choices),

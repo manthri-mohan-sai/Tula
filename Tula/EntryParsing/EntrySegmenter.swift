@@ -62,6 +62,7 @@ struct EntrySegmenter {
     }
 
     private func cutScore(_ e: [EntryElement], at i: Int) -> Double {
+        if case .partOf = e[i] { return 10 }
         for j in [i, i - 1] { if case .separator(let strong) = e[j] { return strong ? 2 : 1.2 } }
         return -0.5
     }
@@ -88,6 +89,7 @@ struct EntrySegmenter {
                 marker = true
                 if i == s.startIndex, !first { total -= m == "for" || m == "on" ? 1.5 : 2 }
                 if i > price { governed = true }
+            case .partOf: if i > s.startIndex { total -= 10 }
             case .account: hasAccount = true
                 if separatorSincePrice { total -= 1 }
             case .separator:

@@ -133,6 +133,16 @@ struct ParserLexicon: Codable {
     /// What someone did at the shop. After its name, one of these ends the name and starts the thing bought.
     var buyingVerbs: Set<String> = ["buying", "purchasing", "getting", "having", "ordering", "eating", "drinking", "taking",
                                     "bought", "purchased", "got", "had", "ordered", "ate", "drank", "took"]
+    /// Before a priced thing, these say it is inside the amount already given.
+    var partWords: Set<String> = ["with", "including", "includes", "include", "incl"]
+    /// "Of the last amount": what follows is inside it. One list for all four languages, which put it in the same place.
+    var partPhrases: [[String]] = [
+        "out of which", "out of that", "out of it", "of which", "of that", "of it", "of them", "of those", "in which", "in that", "among them",      // English
+        "jisme se", "jismein se", "jis me se", "jis mein se", "jisme", "jismein", "jis me", "jis mein",                                  // Hindi
+        "usme se", "usmein se", "us me se", "us mein se", "usme", "usmein", "us me", "us mein", "isme se", "ismein se", "isme", "ismein",
+        "andulo", "andhulo", "indulo", "indhulo", "vaatilo", "vatilo",                                                                   // Telugu
+        "adhula", "athula", "adula", "idhula", "adhil", "athil",                                                                         // Tamil
+    ].map { $0.split(separator: " ").map(String.init) }.sorted { $0.count > $1.count }
     var payVerbs: Set<String> = ["paid", "pay", "gave", "sent", "transferred", "give", "send"]
     var people: Set<String> = ["mom", "dad", "mother", "father", "amma", "nanna", "wife", "husband", "brother", "sister",
                                "son", "daughter", "friend", "friends", "family", "me", "kids", "colleagues", "team"]
