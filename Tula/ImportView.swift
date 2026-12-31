@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// Multi-step CSV import flow:
+/// Imports expenses from an Excel file, a CSV or a Tula export:
 /// 1. Pick a file
 /// 2. Detect format → if generic, map columns
 /// 3. Preview parsed rows
@@ -23,9 +23,16 @@ struct ImportView: View {
 
     @State private var step: ImportStep = .pickFile
     @State private var showingFilePicker = true
-    @State private var csvContent: String = ""
-    @State private var format: ImportManager.CSVFormat = .generic
-    @State private var headers: [String] = []
+    /// One for a CSV, or each sheet of a workbook.
+    @State private var sheets: [ExcelReader.Sheet] = []
+    @State private var sheet = 0
+    /// The chosen sheet from its header row down.
+    @State private var table: [[String]] = []
+    @State private var isReading = false
+    @State private var format: ImportManager.Format = .generic
+    /// Rows left out, so nothing goes missing without a word.
+    @State private var unreadable = 0
+    @State private var notSpending = 0
     @State private var mapping = ImportManager.ColumnMapping()
     @State private var parsedRows: [ImportManager.ParsedRow] = []
     @State private var importResult: ImportManager.ImportResult?
@@ -66,12 +73,12 @@ struct ImportView: View {
                         Button("Cancel") { dismiss() }
                     }
                 }
-                if step == .preview && format == .generic {
+                if step == .preview, format == .generic || sheets.count > 1 {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             step = .mapColumns
                         } label: {
-                            Label("Back to column mapping", systemImage: "chevron.backward")
+                            Label("Columns", systemImage: "chevron.backward")
                                 .labelStyle(.titleAndIcon)
                         }
                     }
@@ -91,6 +98,7 @@ struct ImportView: View {
                             parseGenericWithMapping()
                         }
                         .fontWeight(.semibold)
+                        .disabled(isReading || mapping.dateCol == nil || mapping.amountCol == nil)
                     }
                 }
             }
@@ -105,12 +113,15 @@ struct ImportView: View {
         }
         .fileImporter(
             isPresented: $showingFilePicker,
-            allowedContentTypes: [UTType.commaSeparatedText, UTType.plainText],
+            allowedContentTypes: Self.fileTypes,
             allowsMultipleSelection: false
         ) { result in
             handleFileSelection(result)
         }
     }
+
+    private static let fileTypes: [UTType] = [.commaSeparatedText, .tabSeparatedText, .plainText]
+        + ["org.openxmlformats.spreadsheetml.sheet", "org.openxmlformats.spreadsheetml.sheet.macroenabled", "com.microsoft.excel.xls"].compactMap { UTType($0) }
 
     // MARK: - Non-duplicate count
 
@@ -141,19 +152,23 @@ struct ImportView: View {
                 .accessibilityHidden(true)
                 .padding(.top, Spacing.xxxl)
 
-                Text("Select a CSV file")
+                Text("Select a File")
                     .font(.tula(.headline))
                     .accessibilityAddTraits(.isHeader)
-                Text("Choose a Tula export or any CSV with expense data.")
+                Text("An Excel file (.xlsx), a CSV or a Tula export. Bank statements work too.")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, Spacing.xxl)
 
-                SettingsPrimaryButton(title: "Choose File") {
-                    showingFilePicker = true
+                if isReading {
+                    ProgressView("Reading the file…").font(.tula(.subheadline))
+                } else {
+                    SettingsPrimaryButton(title: "Choose File") {
+                        showingFilePicker = true
+                    }
+                    .settingsHorizontalMargin()
                 }
-                .settingsHorizontalMargin()
             }
             .frame(maxWidth: .infinity)
         }
@@ -166,15 +181,29 @@ struct ImportView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Map Your Columns")
+                    Text("Choose the Columns")
                         .font(.tula(.title3, weight: .bold))
                         .accessibilityAddTraits(.isHeader)
-                    Text("Tell us which columns contain which data. Date and Amount are required.")
+                    Text("Date and amount are needed. The rest is optional.")
                         .font(.tula(.subheadline))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, SettingsMetrics.rowHorizontal)
                 .clearSettingsRow()
+            }
+
+            if sheets.count > 1 {
+                Section {
+                    mappingRow(label: "Sheet", icon: "tablecells") {
+                        Picker("Sheet", selection: Binding(get: { sheet }, set: { openSheet($0) })) {
+                            ForEach(sheets.indices, id: \.self) { Text(sheets[$0].name).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityLabel("Sheet")
+                    }
+                } footer: {
+                    Text("One sheet at a time. Import again for another.").font(.tula(.footnote))
+                }
             }
 
             Section {
@@ -206,6 +235,8 @@ struct ImportView: View {
                 SettingsHeader("Columns")
             }
         }
+        .disabled(isReading)
+        .overlay { if isReading { ProgressView().controlSize(.large) } }
     }
 
     /// Label + picker side by side when there's room; stacked when the
@@ -231,11 +262,12 @@ struct ImportView: View {
         .frame(minHeight: SettingsMetrics.rowMinHeight)
     }
 
-    private func mappingPicker(label: String, icon: String, selection: Binding<Int>) -> some View {
+    private func mappingPicker(label: String, icon: String, selection: Binding<Int?>) -> some View {
         mappingRow(label: label, icon: icon) {
             Picker(label, selection: selection) {
+                if selection.wrappedValue == nil { Text("Choose").tag(nil as Int?) }
                 ForEach(headers.indices, id: \.self) { i in
-                    Text(headers[i]).tag(i)
+                    Text(headers[i]).tag(i as Int?)
                 }
             }
             .labelsHidden()
@@ -276,9 +308,17 @@ struct ImportView: View {
                             color: .orange
                         )
                     }
+                    if unreadable > 0 {
+                        statPill(count: unreadable, label: "not readable", icon: "exclamationmark.triangle.fill", color: .red)
+                    }
+                    if notSpending > 0 {
+                        statPill(count: notSpending, label: "not spending", icon: "minus.circle.fill", color: .gray)
+                    }
                 }
                 .padding(.horizontal, SettingsMetrics.rowHorizontal)
                 .clearSettingsRow()
+            } footer: {
+                if !previewNotes.isEmpty { Text(previewNotes.joined(separator: "\n")).font(.tula(.footnote)) }
             }
 
             Section {
@@ -289,6 +329,25 @@ struct ImportView: View {
                 SettingsHeader("Expenses")
             }
         }
+    }
+
+    private var previewNotes: [String] {
+        var notes: [String] = []
+        if unreadable > 0 { notes.append("Not readable: the date or the amount is missing or unclear.") }
+        if notSpending > 0 { notes.append("Not spending: no amount, money coming in, or a transfer.") }
+        if let names = missing(parsedRows.compactMap(\.categoryName), from: categories.map(\.name)) {
+            notes.append("Not a category in Tula: \(names). These come in without one.")
+        }
+        if let names = missing(parsedRows.compactMap(\.accountName), from: accounts.map(\.name)) {
+            notes.append("Not an account in Tula: \(names). These come in without one.")
+        }
+        return notes
+    }
+
+    private func missing(_ names: [String], from known: [String]) -> String? {
+        let known = Set(known.map { $0.lowercased() }), missing = Set(names).filter { !known.contains($0.lowercased()) }.sorted()
+        guard !missing.isEmpty else { return nil }
+        return missing.prefix(3).joined(separator: ", ") + (missing.count > 3 ? " and \(missing.count - 3) more" : "")
     }
 
     /// Count in `.primary`, status colour only on the glyph.
@@ -402,11 +461,18 @@ struct ImportView: View {
                                     text: Text("^[\(result.skipped) duplicate](inflect: true) skipped")
                                 )
                             }
-                            if result.errors > 0 {
+                            if unreadable > 0 {
                                 summaryLine(
                                     icon: "exclamationmark.triangle.fill",
                                     color: .red,
-                                    text: Text("^[\(result.errors) error](inflect: true)")
+                                    text: Text("^[\(unreadable) row](inflect: true) couldn't be read")
+                                )
+                            }
+                            if notSpending > 0 {
+                                summaryLine(
+                                    icon: "minus.circle.fill",
+                                    color: .gray,
+                                    text: Text("^[\(notSpending) row](inflect: true) not spending")
                                 )
                             }
                         }
@@ -440,7 +506,7 @@ struct ImportView: View {
     // MARK: - Actions
 
     /// Every failure surfaces an alert and leaves the user on the
-    /// "Select a CSV file" page so they can try another file. Only a
+    /// "Select a File" page so they can try another file. Only a
     /// clean cancel (no URL) closes the sheet.
     private func handleFileSelection(_ result: Result<[URL], Error>) {
         switch result {
@@ -457,28 +523,9 @@ struct ImportView: View {
             defer { url.stopAccessingSecurityScopedResource() }
 
             do {
-                csvContent = try String(contentsOf: url, encoding: .utf8)
+                read(try Data(contentsOf: url), named: url.deletingPathExtension().lastPathComponent)
             } catch {
-                fail("The file couldn't be read as text. Make sure it's a UTF-8 CSV. (\(error.localizedDescription))")
-                return
-            }
-
-            format = ImportManager.detectFormat(csvContent)
-
-            switch format {
-            case .tulaExport:
-                parsedRows = ImportManager.parseTulaFormat(csvContent)
-                ImportManager.markDuplicates(&parsedRows, existing: PrivacySession.shared.visible(existingExpenses))
-                step = .preview
-            case .generic:
-                headers = ImportManager.readHeaders(csvContent)
-                if headers.count >= 2 {
-                    // Auto-detect common column names
-                    autoDetectMapping()
-                    step = .mapColumns
-                } else {
-                    fail("That CSV needs at least two columns (a date and an amount). Check the file's header row and try again.")
-                }
+                fail("Tula couldn't open that file. (\(error.localizedDescription))")
             }
 
         case .failure(let error):
@@ -486,35 +533,90 @@ struct ImportView: View {
         }
     }
 
+    /// Off the main thread: a year of bank statements takes a moment.
+    private func read(_ data: Data, named name: String) {
+        isReading = true
+        Task {
+            let result = await Task.detached { Result { try Self.sheets(in: data, named: name) } }.value
+            isReading = false
+            switch result {
+            case .success(let found) where found.isEmpty: fail("There is nothing in that file.")
+            case .success(let found):
+                sheets = found
+                openSheet(found.firstIndex { ImportTable.headerRow($0.rows) != nil } ?? 0)
+            case .failure(let error): fail(error.localizedDescription)
+            }
+        }
+    }
+
+    /// By what is in the file: an Excel file can carry any name.
+    nonisolated private static func sheets(in data: Data, named name: String) throws -> [ExcelReader.Sheet] {
+        if data.starts(with: [0x50, 0x4B]) || data.starts(with: [0xD0, 0xCF]) { return try ExcelReader.sheets(in: data) }
+        // Excel's own text files are UTF-16 or, from older versions, Windows text.
+        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        let text = isUTF16 ? String(data: data, encoding: .utf16) : String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
+        let rows = ImportTable.rows(fromCSV: text ?? "")
+        return rows.isEmpty ? [] : [ExcelReader.Sheet(name: name, rows: rows)]
+    }
+
+    private func openSheet(_ index: Int) {
+        sheet = index
+        let rows = sheets[index].rows
+        format = ImportManager.detectFormat(rows)
+        table = ImportTable.fromHeader(rows)
+        mapping = ImportTable.suggestedMapping(table.first ?? [])
+        if format == .tulaExport {
+            parse { ImportManager.parseTulaFormat(rows) }
+            return
+        }
+        // Another sheet can still be chosen, so only a file with one is turned away.
+        guard sheets.count > 1 || table.count > 1 && headers.count >= 2 else {
+            fail("That file needs a row of headings with at least a date and an amount, and expenses below it.")
+            return
+        }
+        step = .mapColumns
+    }
+
+    private var headers: [String] {
+        (table.first ?? []).enumerated().map { $1.isEmpty ? "Column \($0 + 1)" : $1 }
+    }
+
+    private func show(_ reading: ImportManager.Reading) {
+        parsedRows = reading.rows
+        unreadable = reading.unreadable
+        notSpending = reading.notSpending
+        ImportManager.markDuplicates(&parsedRows, existing: PrivacySession.shared.visible(existingExpenses))
+        step = .preview
+    }
+
     private func fail(_ message: String) {
-        csvContent = ""
+        sheets = []
+        table = []
         step = .pickFile
         errorMessage = message
         Haptics.error()
     }
 
-    private func autoDetectMapping() {
-        let lower = headers.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }
-
-        for (i, h) in lower.enumerated() {
-            if h.contains("date") { mapping.dateCol = i }
-            if h.contains("amount") || h.contains("sum") || h.contains("total") { mapping.amountCol = i }
-            if h.contains("merchant") || h.contains("payee") || h.contains("description") { mapping.merchantCol = i }
-            if h.contains("category") || h.contains("type") { mapping.categoryCol = i }
-            if h.contains("account") { mapping.accountCol = i }
-            if h.contains("note") || h.contains("memo") || h.contains("comment") { mapping.noteCol = i }
-        }
+    private func parseGenericWithMapping() {
+        let table = table, mapping = mapping
+        parse { ImportManager.parseGeneric(table, mapping: mapping) }
     }
 
-    private func parseGenericWithMapping() {
-        parsedRows = ImportManager.parseGeneric(csvContent, mapping: mapping)
-        ImportManager.markDuplicates(&parsedRows, existing: PrivacySession.shared.visible(existingExpenses))
-        if parsedRows.isEmpty {
-            errorMessage = "No rows could be parsed with that mapping. Check that the Date and Amount columns are right."
-            Haptics.warning()
-            return
+    /// Off the main thread, as dates are tried in many forms.
+    private func parse(_ read: @escaping @Sendable () -> ImportManager.Reading) {
+        isReading = true
+        Task {
+            let reading = await Task.detached(operation: read).value
+            isReading = false
+            if !reading.rows.isEmpty {
+                show(reading)
+            } else if step == .mapColumns {
+                errorMessage = "No expenses could be read with those columns. Check that Date and Amount are right."
+                Haptics.warning()
+            } else {
+                fail("There are no expenses in that file.")
+            }
         }
-        step = .preview
     }
 
     private func performImport() {
@@ -525,17 +627,16 @@ struct ImportView: View {
         Task {
             // Yield so the importing state paints before the commit blocks.
             await Task.yield()
-            let result = ImportManager.commit(
-                rows: parsedRows,
-                into: context,
-                categories: categories,
-                accounts: accounts
-            )
-
-            importResult = result
-            isImporting = false
-            step = .summary
-            Haptics.success()
+            defer { isImporting = false }
+            do {
+                importResult = try ImportManager.commit(rows: parsedRows, into: context, categories: categories, accounts: accounts)
+                step = .summary
+                Haptics.success()
+            } catch {
+                step = .preview
+                errorMessage = "Tula couldn't save these, so nothing was imported. Try again."
+                Haptics.error()
+            }
         }
     }
 }

@@ -3,18 +3,13 @@ import SwiftData
 
 // MARK: - Import Manager
 
-/// Parses CSV files and imports expenses into the SwiftData store.
+/// Turns the rows of a CSV or Excel file into expenses.
 ///
-/// Supports two formats:
-/// 1. **Tula export** — detected by "Tula Expense Report" header. Skips
-///    the preamble and parses the transaction table directly.
-/// 2. **Generic CSV** — any CSV with a header row. User maps columns
-///    via `ColumnMapping`.
+/// 1. **Tula export**, also after Excel has saved it: read as it is.
+/// 2. **Anything else** with a date and an amount: the person says which column is which.
 ///
-/// Duplicate detection: rows matching (calendar day + amount + merchant
-/// lowercase) against existing expenses are flagged as duplicates and
-/// skipped during commit.
-enum ImportManager {
+/// A row with the same day, amount and merchant as a saved expense is a duplicate and is skipped.
+nonisolated enum ImportManager {
 
     // MARK: - Types
 
@@ -29,14 +24,23 @@ enum ImportManager {
         var isDuplicate: Bool = false
     }
 
-    enum CSVFormat {
+    enum Format {
         case tulaExport
         case generic
     }
 
+    /// What came out of a file, and how many rows didn't.
+    struct Reading {
+        var rows: [ParsedRow] = []
+        /// A date or an amount that is missing or makes no sense.
+        var unreadable = 0
+        /// No amount, or money the other way, such as a deposit on a bank statement.
+        var notSpending = 0
+    }
+
     struct ColumnMapping {
-        var dateCol: Int = 0
-        var amountCol: Int = 1
+        var dateCol: Int? = nil
+        var amountCol: Int? = nil
         var merchantCol: Int? = nil
         var categoryCol: Int? = nil
         var accountCol: Int? = nil
@@ -46,223 +50,74 @@ enum ImportManager {
     struct ImportResult {
         var imported: Int = 0
         var skipped: Int = 0
-        var errors: Int = 0
     }
 
-    // MARK: - Format Detection
+    // MARK: - Reading
 
-    /// Detects whether a CSV string is a Tula export or generic CSV.
-    static func detectFormat(_ csv: String) -> CSVFormat {
-        let firstLine = csv.prefix(while: { $0 != "\n" && $0 != "\r" })
-        if firstLine.contains("Tula Expense Report") {
-            return .tulaExport
+    static func detectFormat(_ rows: [[String]]) -> Format {
+        rows.first?.first?.contains("Tula Expense Report") == true && tulaHeader(rows) != nil ? .tulaExport : .generic
+    }
+
+    private static func tulaHeader(_ rows: [[String]]) -> Int? { rows.firstIndex { $0.starts(with: ["Date", "Time", "Amount"]) } }
+
+    /// Date, Time, Amount, Currency, Merchant, Category, Account, Source, Note, below a summary.
+    static func parseTulaFormat(_ rows: [[String]]) -> Reading {
+        guard let header = tulaHeader(rows) else { return Reading() }
+        let body = rows[(header + 1)...].map { $0 + Array(repeating: "", count: max(0, 9 - $0.count)) }
+        let dates = ImportTable.dates(body.map { "\($0[0]) \($0[1])".trimmingCharacters(in: .whitespaces) })
+        var reading = Reading()
+        for (row, date) in zip(body, dates) {
+            guard let date, let amount = money(ImportTable.amount(row[2])), amount > 0 else { reading.unreadable += 1; continue }
+            reading.rows.append(ParsedRow(date: date, amount: amount, merchant: nilIfEmpty(row[4]), categoryName: nilIfEmpty(row[5]),
+                                          accountName: nilIfEmpty(row[6]), note: nilIfEmpty(row[8])))
         }
-        return .generic
+        return reading
     }
 
-    // MARK: - CSV Parsing Utilities
+    /// - Parameter table: the header row first, every row as wide as it. See `ImportTable.fromHeader`.
+    static func parseGeneric(_ table: [[String]], mapping: ColumnMapping) -> Reading {
+        guard let header = table.first, let dateCol = mapping.dateCol, let amountCol = mapping.amountCol,
+              header.indices.contains(dateCol), header.indices.contains(amountCol) else { return Reading() }
+        let body = Array(table.dropFirst())
+        let dates = ImportTable.dates(body.map { $0[dateCol] }), amounts = ImportTable.amounts(body.map { $0[amountCol] }).map(money)
+        let direction = ImportTable.directionColumn(header, zip(body, dates).compactMap { $1 == nil ? nil : $0 })
+        let isIncoming = body.map { row in direction.map { ImportTable.isIncoming(row, $0) } ?? false }
+        // Some apps write spending as -450 and income as 450. Most rows of an expense list are spending.
+        let spending = zip(amounts, isIncoming).compactMap { $1 ? nil : $0 }
+        let negative = spending.count { $0 < 0 }, positive = spending.count { $0 > 0 }
+        let sign: Double = negative > positive ? -1 : 1
 
-    /// Strips UTF-8 BOM if present.
-    private static func stripBOM(_ csv: String) -> String {
-        var s = csv
-        if s.hasPrefix("\u{FEFF}") {
-            s.removeFirst()
-        }
-        return s
-    }
-
-    /// Splits a CSV string into lines, handling both CRLF and LF.
-    private static func splitLines(_ csv: String) -> [String] {
-        csv.replacingOccurrences(of: "\r\n", with: "\n")
-           .replacingOccurrences(of: "\r", with: "\n")
-           .components(separatedBy: "\n")
-    }
-
-    /// Parses a single CSV line into fields, respecting quoted fields
-    /// and escaped quotes (doubled double-quotes).
-    static func parseCSVLine(_ line: String) -> [String] {
-        var fields: [String] = []
-        var current = ""
-        var inQuotes = false
-        var chars = line.makeIterator()
-
-        while let c = chars.next() {
-            if inQuotes {
-                if c == "\"" {
-                    // Peek for doubled quote
-                    // We need a different approach since makeIterator doesn't support peek
-                    current.append(c)
-                    inQuotes = false
-                } else {
-                    current.append(c)
-                }
-            } else {
-                if c == "\"" {
-                    // Check if this is an escaped quote inside a field
-                    if current.last == "\"" {
-                        // Doubled quote → literal quote
-                        current.removeLast()
-                        current.append("\"")
-                        inQuotes = true
-                    } else {
-                        inQuotes = true
-                    }
-                } else if c == "," {
-                    fields.append(current)
-                    current = ""
-                } else {
-                    current.append(c)
-                }
+        var reading = Reading()
+        for (index, row) in body.enumerated() {
+            func text(_ column: Int?) -> String? { column.flatMap { row.indices.contains($0) ? nilIfEmpty(row[$0]) : nil } }
+            let hasAmount = text(amountCol) != nil
+            guard let date = dates[index] else {
+                // Counted even when it is only a total: money with no day must not go missing unseen.
+                if amounts[index] != nil || hasAmount && text(dateCol) != nil { reading.unreadable += 1 }
+                continue
             }
-        }
-        fields.append(current)
-
-        // Clean up: remove surrounding quotes and unescape
-        return fields.map { field in
-            var f = field.trimmingCharacters(in: .whitespaces)
-            if f.hasPrefix("\"") && f.hasSuffix("\"") && f.count >= 2 {
-                f = String(f.dropFirst().dropLast())
-                f = f.replacingOccurrences(of: "\"\"", with: "\"")
+            guard let value = amounts[index] else {
+                if hasAmount { reading.unreadable += 1 } else { reading.notSpending += 1 }
+                continue
             }
-            return f
+            guard value * sign > 0, !isIncoming[index] else { reading.notSpending += 1; continue }
+            reading.rows.append(ParsedRow(date: date, amount: value * sign, merchant: text(mapping.merchantCol), categoryName: mapping.categoryCol == direction ? nil : text(mapping.categoryCol),
+                                          accountName: text(mapping.accountCol), note: text(mapping.noteCol)))
         }
+        return reading
     }
 
-    // MARK: - Tula Format Parsing
-
-    /// Parses a Tula-exported CSV. Skips the preamble (summary + category
-    /// breakdown) and reads from the transaction header row onward.
-    static func parseTulaFormat(_ csv: String) -> [ParsedRow] {
-        let cleaned = stripBOM(csv)
-        let lines = splitLines(cleaned)
-
-        // Find the transaction header row: "Date,Time,Amount,..."
-        guard let headerIndex = lines.firstIndex(where: {
-            $0.hasPrefix("Date,Time,Amount")
-        }) else {
-            return []
-        }
-
-        let dateFmt = DateFormatter()
-        dateFmt.dateFormat = "yyyy-MM-dd HH:mm"
-        dateFmt.locale = Locale(identifier: "en_US_POSIX")
-
-        let dateOnlyFmt = DateFormatter()
-        dateOnlyFmt.dateFormat = "yyyy-MM-dd"
-        dateOnlyFmt.locale = Locale(identifier: "en_US_POSIX")
-
-        var rows: [ParsedRow] = []
-
-        for i in (headerIndex + 1)..<lines.count {
-            let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-
-            let fields = parseCSVLine(line)
-            // Expected: Date, Time, Amount, Currency, Merchant, Category, Account, Source, Note
-            guard fields.count >= 3 else { continue }
-
-            let dateStr = fields[0]
-            let timeStr = fields.count > 1 ? fields[1] : "00:00"
-            guard let amount = Double(fields[2].trimmingCharacters(in: .whitespaces)),
-                  amount > 0 else { continue }
-
-            let date = dateFmt.date(from: "\(dateStr) \(timeStr)")
-                ?? dateOnlyFmt.date(from: dateStr)
-                ?? Date()
-
-            let merchant = fields.count > 4 ? nilIfEmpty(fields[4]) : nil
-            let category = fields.count > 5 ? nilIfEmpty(fields[5]) : nil
-            let account  = fields.count > 6 ? nilIfEmpty(fields[6]) : nil
-            let note     = fields.count > 8 ? nilIfEmpty(fields[8]) : nil
-
-            rows.append(ParsedRow(
-                date: date,
-                amount: amount,
-                merchant: merchant,
-                categoryName: category,
-                accountName: account,
-                note: note
-            ))
-        }
-
-        return rows
-    }
-
-    // MARK: - Generic Format Parsing
-
-    /// Reads headers from the first row of a generic CSV.
-    static func readHeaders(_ csv: String) -> [String] {
-        let cleaned = stripBOM(csv)
-        let lines = splitLines(cleaned)
-        guard let first = lines.first else { return [] }
-        return parseCSVLine(first)
-    }
-
-    /// Parses a generic CSV using the provided column mapping.
-    static func parseGeneric(_ csv: String, mapping: ColumnMapping) -> [ParsedRow] {
-        let cleaned = stripBOM(csv)
-        let lines = splitLines(cleaned)
-        guard lines.count > 1 else { return [] }
-
-        // Try multiple date formats
-        let dateFormats = [
-            "yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy",
-            "dd-MM-yyyy", "yyyy/MM/dd", "d/M/yyyy",
-            "yyyy-MM-dd HH:mm", "dd/MM/yyyy HH:mm"
-        ]
-
-        var rows: [ParsedRow] = []
-
-        // Skip header row (index 0)
-        for i in 1..<lines.count {
-            let line = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-
-            let fields = parseCSVLine(line)
-            guard fields.count > max(mapping.dateCol, mapping.amountCol) else { continue }
-
-            let dateStr = fields[mapping.dateCol].trimmingCharacters(in: .whitespaces)
-            let amountStr = fields[mapping.amountCol]
-                .trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: ",", with: "")
-
-            guard let amount = Double(amountStr), amount > 0 else { continue }
-
-            // Try each date format
-            var date: Date?
-            for fmt in dateFormats {
-                let df = DateFormatter()
-                df.dateFormat = fmt
-                df.locale = Locale(identifier: "en_US_POSIX")
-                if let d = df.date(from: dateStr) {
-                    date = d
-                    break
-                }
-            }
-            guard let parsedDate = date else { continue }
-
-            let merchant = mapping.merchantCol.flatMap { fields.count > $0 ? nilIfEmpty(fields[$0]) : nil }
-            let category = mapping.categoryCol.flatMap { fields.count > $0 ? nilIfEmpty(fields[$0]) : nil }
-            let account  = mapping.accountCol.flatMap { fields.count > $0 ? nilIfEmpty(fields[$0]) : nil }
-            let note     = mapping.noteCol.flatMap { fields.count > $0 ? nilIfEmpty(fields[$0]) : nil }
-
-            rows.append(ParsedRow(
-                date: parsedDate,
-                amount: amount,
-                merchant: merchant,
-                categoryName: category,
-                accountName: account,
-                note: note
-            ))
-        }
-
-        return rows
+    /// To the paisa: Excel keeps 0.3 as 0.30000000000000004.
+    private static func money(_ value: Double?) -> Double? {
+        guard let value, abs(value) <= AmountLimits.maximum else { return nil }
+        return (value * 100).rounded() / 100
     }
 
     // MARK: - Duplicate Detection
 
     /// Marks rows that match existing expenses as duplicates.
     /// Match criteria: same calendar day + same amount + same merchant (case-insensitive).
+    @MainActor
     static func markDuplicates(_ rows: inout [ParsedRow], existing: [Expense]) {
         let calendar = Calendar.current
         // Build a set of (day, amount, merchant) keys from existing expenses
@@ -282,15 +137,15 @@ enum ImportManager {
 
     // MARK: - Commit
 
-    /// Inserts non-duplicate parsed rows as Expense records into the context.
+    /// Saves the rows that aren't duplicates, all of them or, when it throws, none.
     @MainActor
     static func commit(
         rows: [ParsedRow],
         into context: ModelContext,
         categories: [Category],
         accounts: [Account]
-    ) -> ImportResult {
-        var result = ImportResult()
+    ) throws -> ImportResult {
+        var result = ImportResult(), added: [Expense] = []
 
         // Build lookup dictionaries (case-insensitive)
         // Two categories can share a name (one archived, or from two phones): keep the first.
@@ -317,13 +172,15 @@ enum ImportManager {
             )
 
             context.insert(expense)
+            added.append(expense)
             result.imported += 1
         }
 
         do {
             try context.save()
         } catch {
-            result.errors += 1
+            for expense in added { context.delete(expense) }
+            throw error
         }
 
         return result

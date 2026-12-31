@@ -657,7 +657,7 @@ enum ExpenseSource: String, Codable {
     case siri         // Via Siri shortcut
     case widget       // Quick-add from widget
     case recurring    // Auto-created by a RecurringRule
-    case imported     // Imported from a CSV file
+    case imported     // Imported from a file
     case automation   // Parsed from a bank/card alert via Shortcuts
     case watch        // Quick-logged from the Apple Watch app
     /// Retired "Pay through Tula" flow. Kept so rows saved by test builds still decode.
