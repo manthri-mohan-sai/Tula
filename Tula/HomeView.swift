@@ -702,21 +702,7 @@ struct HomeView: View {
     // MARK: - Body
 
     private var scrollBackground: some View {
-        // Mostly-flat canvas with a *very* subtle warm tint at the very top that
-        // fades into the background within the header — a whisper of depth, not
-        // a wash.
-        LinearGradient(
-            colors: [
-                Color.tulaBrandFallback.opacity(0.18),
-                Color.tulaBrandFallback.opacity(0.06),
-                Color.tulaBackground
-            ],
-            startPoint: .top,
-            endPoint: UnitPoint(x: 0.5, y: 0.45)
-        )
-        .background(Color.tulaBackground)
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
+        TulaGlow()
         .onTapGesture { hideKeyboard() }
     }
 
@@ -783,8 +769,6 @@ struct HomeView: View {
                 AddExpenseView(existingExpense: expense)
             }
             .fullScreenCover(isPresented: $showingVoiceOverlay) {
-                // The stack only hosts the keyboard toolbar (the amount pad's Done);
-                // its bar stays hidden.
                 NavigationStack {
                     VoiceInputOverlay(
                         accounts: allAccounts.filter { !$0.isArchived },
@@ -834,7 +818,6 @@ struct HomeView: View {
                         },
                         onDismiss: {}
                     )
-                    .toolbar(.hidden, for: .navigationBar)
                 }
             }
             .sheet(isPresented: $showingSettings) {
@@ -4023,11 +4006,11 @@ private struct QuickLogBar: View {
                 }
             }
         } label: {
-            pillLabel(
+            TulaPill(
                 icon: current?.iconKey ?? "tag",
                 text: current?.name ?? "Category",
                 tint: current.map { Color(hex: $0.colorHex) } ?? .orange,
-                muted: current == nil
+                opensMenu: true
             )
         }
     }
@@ -4042,39 +4025,18 @@ private struct QuickLogBar: View {
                 } label: {
                     Label(
                         account.name,
-                        systemImage: EditableExpenseCard.icon(for: account)
+                        systemImage: account.kindIcon
                     )
                 }
             }
         } label: {
-            pillLabel(
-                icon: current.map(EditableExpenseCard.icon(for:))
-                    ?? "creditcard",
+            TulaPill(
+                icon: current?.kindIcon ?? "creditcard",
                 text: current?.name ?? "Account",
                 tint: current.map { Color(hex: $0.colorHex) } ?? .orange,
-                muted: current == nil
+                opensMenu: true
             )
         }
-    }
-
-    /// Shared pill look: icon + label + chevron, tinted, soft fill — reads as
-    /// an editable control, not static text.
-    private func pillLabel(icon: String, text: String, tint: Color, muted: Bool)
-        -> some View
-    {
-        let color = muted ? Color.orange : tint
-        return HStack(spacing: 5) {
-            Image(systemName: icon).font(.tula(.caption2, weight: .semibold))
-            Text(text).font(.tula(.caption, weight: .semibold)).lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.tula(.caption2, weight: .bold))
-                .opacity(0.6)
-                .accessibilityHidden(true)
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Capsule().fill(color.opacity(0.15)))
     }
 
     private var saveButton: some View {

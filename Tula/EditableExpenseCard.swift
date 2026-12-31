@@ -1,555 +1,690 @@
+import SwiftData
 import SwiftUI
 
-// MARK: - Editable Expense Card
-//
-// SRP: renders a parsed draft and lets the user correct it inline. It owns no
-// save/discard logic — hosts compose it with `ResultActionBar`. Every field is
-// tap-to-edit; fields the parser wasn't confident about wear an amber ring so
-// the user knows exactly what to glance at, which is how we hold the line on
-// ≥90% accurate saved data without slowing down the confident path.
+/// Expenses that were read but not saved yet, for every screen that shows them: one card, a row each, corrected in place.
+/// A lone expense is always open; of several, one at a time. Swiping takes one out, and dropping one on another makes them
+/// one expense; both can be undone. It owns no saving.
+struct EditableExpenseCard<Item: Identifiable>: View {
+    @Binding var items: [Item]
+    /// Where an item keeps its draft.
+    let draft: WritableKeyPath<Item, ExpenseDraft>
+    @Binding var openItem: Item.ID?
+    let accounts: [Account]
+    let categories: [Category]
+    let currencyCode: String
+    /// Reads the category again after items change. A closure, so it is only built when that happens.
+    let interpreter: () -> ExpenseInterpreter
+    /// Points on the screen the icons fly in from, one for each row. Empty when they are simply there.
+    var origins: [CGPoint] = []
+    /// Whether the last one can be taken out too.
+    var allowsEmpty = false
+    /// Set where the full form can be opened instead.
+    var onMoreDetails: (() -> Void)? = nil
 
-struct EditableExpenseCard: View {
+    private struct Drag {
+        let id: Item.ID
+        var offset: CGFloat = 0
+        var target: Item.ID?
+        /// Going into the target, or back to its place.
+        var isEnding = false
+        var isMerging = false
+    }
+
+    private struct Undo {
+        let message: String
+        let removed: Item
+        let index: Int
+        /// The one it was merged into, as it was.
+        var target: Item?
+        /// The rows this was offered for. Any other rows, and it no longer applies.
+        let rows: [Item.ID]
+    }
+
+    /// Row frames, for finding what a drag is over. Not state: nothing is drawn from them.
+    private final class Frames { var rows: [Item.ID: CGRect] = [:] }
+
+    @State private var drag: Drag?
+    @State private var undo: Undo?
+    @State private var frames = Frames()
+    @State private var hints: [Item.ID: Int] = [:]
+    @AppStorage("expenseMergeHintsShown") private var hintsShown = 0
+    @AppStorage("hasMergedExpenses") private var hasMerged = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            card
+            if let undo {
+                undoRow(undo).transition(.opacity)
+            } else if items.count > 1, !hasMerged {
+                TulaFormHint(text: "Hold an expense and drop it on another to make them one.", icon: "hand.draw")
+                    .padding(.horizontal, Spacing.sm)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: items.map(\.id)) { _, rows in
+            if let undo, undo.rows != rows { self.undo = nil }
+        }
+        .task(id: canHint) { await hintAtDragging() }
+    }
+
+    private var card: some View {
+        // Nothing is clipped while the icons fly in from outside, or a row is held over the edge.
+        let clip: CGFloat = origins.isEmpty && drag == nil ? 0 : -2000
+        return VStack(spacing: 0) {
+            ForEach(items) { item in
+                row(item, clip: clip)
+            }
+        }
+        .coordinateSpace(.named("editableExpenses"))
+        .frame(maxWidth: .infinity)
+        .background(Color.tulaCardSurface, in: RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: CornerRadius.large, style: .continuous).inset(by: clip))
+    }
+
+    private func row(_ item: Item, clip: CGFloat) -> some View {
+        let id = item.id, index = items.firstIndex { $0.id == id } ?? 0, isListed = items.count > 1
+        let isHeld = drag?.id == id
+        let remove: (() -> Void)? = isListed || allowsEmpty ? { self.remove(id) } : nil
+        return VStack(spacing: 0) {
+            if index > 0 { Divider().opacity(drag == nil ? 1 : 0) }
+            EditableExpenseRow(
+                draft: binding(for: item),
+                accounts: accounts,
+                categories: categories,
+                currencyCode: currencyCode,
+                interpreter: interpreter,
+                isOpen: !isListed || openItem == id,
+                dropNote: dropNote(on: item),
+                origin: origins.indices.contains(index) ? origins[index] : nil,
+                landingDelay: Double(index) * 0.07,
+                onToggle: isListed ? { toggle(id) } : nil,
+                onHold: { phase, offset in hold(id, phase, offset) },
+                onRemove: remove,
+                onMoreDetails: onMoreDetails
+            )
+            .swipeToRemove(drag == nil ? remove : nil)
+        }
+        .clipShape(Rectangle().inset(by: clip))
+        .overlay { if let drag, drag.id != id, !drag.isEnding { dropOutline(isTarget: drag.target == id) } }
+        .hintsAtDragging(trigger: hints[id] ?? 0)
+        .modifier(LiftedRow(lift: isHeld && drag?.isEnding == false ? 1 : 0, offset: isHeld ? drag?.offset ?? 0 : 0,
+                            scale: isHeld && drag?.isMerging == true ? 0.6 : 1))
+        .opacity(isHeld && drag?.isMerging == true ? 0 : 1)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editableExpenses")) } action: { frames.rows[id] = $0 }
+        .zIndex(isHeld ? 1 : 0)
+        .accessibilityActions {
+            if index > 0 { Button("Merge with the expense above") { merge(id, into: items[index - 1].id) } }
+        }
+        .id(id)
+    }
+
+    /// Every other row shows it can take the held one; the one under it fills in.
+    private func dropOutline(isTarget: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
+        return shape
+            .fill(Color.tulaBrandFallback.opacity(isTarget ? 0.1 : 0))
+            .overlay {
+                shape.strokeBorder(Color.tulaBrandFallback.opacity(isTarget ? 1 : 0.4),
+                                   style: StrokeStyle(lineWidth: isTarget ? 2 : 1.5, dash: isTarget ? [] : [5, 4]))
+            }
+            .padding(Spacing.xs)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+
+    /// What dropping here would make it, on the row that is under the held one.
+    private func dropNote(on item: Item) -> String? {
+        guard let drag, drag.target == item.id, !drag.isEnding, let held = items.first(where: { $0.id == drag.id }) else { return nil }
+        return "Together \(Currency.format(item[keyPath: draft].amount + held[keyPath: draft].amount, code: currencyCode))"
+    }
+
+    /// By id: a row that is on its way out still reads its draft.
+    private func binding(for item: Item) -> Binding<ExpenseDraft> {
+        Binding {
+            (items.first { $0.id == item.id } ?? item)[keyPath: draft]
+        } set: { changed in
+            guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+            items[index][keyPath: draft] = changed
+        }
+    }
+
+    private func toggle(_ id: Item.ID) {
+        Haptics.selection()
+        withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) { openItem = openItem == id ? nil : id }
+    }
+
+    // MARK: Dragging
+
+    private func hold(_ id: Item.ID, _ phase: HoldToDrag.Phase, _ offset: CGFloat) {
+        switch phase {
+        case .began:
+            guard drag == nil, items.count > 1 else { return }
+            Haptics.impact()
+            withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { drag = Drag(id: id) }
+        case .moved:
+            guard let current = drag, current.id == id, !current.isEnding else { return }
+            drag?.offset = offset
+            let target = target(of: id, offset: offset)
+            guard target != current.target else { return }
+            if target != nil { Haptics.selection() }
+            withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { drag?.target = target }
+        case .dropped:
+            guard let current = drag, current.id == id, !current.isEnding else { return }
+            if let target = current.target { drop(id, into: target) } else { putBack() }
+        case .cancelled:
+            guard drag?.id == id, drag?.isEnding == false else { return }
+            putBack()
+        }
+    }
+
+    /// The row under the top of the held one, which is where the finger holds it.
+    private func target(of id: Item.ID, offset: CGFloat) -> Item.ID? {
+        guard let held = frames.rows[id] else { return nil }
+        let y = held.minY + min(held.height, 64) / 2 + offset
+        return items.first { item in
+            guard item.id != id, let frame = frames.rows[item.id] else { return false }
+            return frame.minY <= y && y < frame.maxY
+        }?.id
+    }
+
+    private func putBack() {
+        drag?.target = nil
+        withAnimation(AppAnimation.adaptive(AppAnimation.cardPhysics)) {
+            drag?.isEnding = true
+            drag?.offset = 0
+        } completion: {
+            drag = nil
+        }
+    }
+
+    /// The held row goes into the one under it, and then they are one.
+    private func drop(_ id: Item.ID, into target: Item.ID) {
+        let distance = (frames.rows[target]?.minY ?? 0) - (frames.rows[id]?.minY ?? 0)
+        withAnimation(AppAnimation.adaptive(.snappy(duration: 0.22))) {
+            drag?.isEnding = true
+            drag?.isMerging = true
+            drag?.offset = distance
+        } completion: {
+            merge(id, into: target)
+        }
+    }
+
+    private func merge(_ id: Item.ID, into target: Item.ID) {
+        defer { drag = nil }
+        guard let from = items.firstIndex(where: { $0.id == id }), let to = items.firstIndex(where: { $0.id == target }), from != to else { return }
+        let held = items[from], whole = items[to]
+        let merged = whole[keyPath: draft].merged(with: held[keyPath: draft], interpreter: interpreter())
+        Haptics.success()
+        withAnimation(AppAnimation.adaptive(AppAnimation.bouncy)) {
+            items[to][keyPath: draft] = merged
+            items.remove(at: from)
+            openItem = target
+            hasMerged = true
+            undo = Undo(message: "Merged into one expense", removed: held, index: from, target: whole, rows: items.map(\.id))
+        }
+        AccessibilityNotification.Announcement("Merged. \(Currency.format(merged.amount, code: currencyCode))").post()
+    }
+
+    // MARK: Removing and undoing
+
+    private func remove(_ id: Item.ID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let removed = items[index]
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+            items.remove(at: index)
+            if openItem == id { openItem = nil }
+            undo = items.isEmpty ? nil : Undo(message: "Removed", removed: removed, index: index, rows: items.map(\.id))
+        }
+    }
+
+    private func undoRow(_ undo: Undo) -> some View {
+        HStack {
+            Text(undo.message).font(.tula(.footnote)).foregroundStyle(.secondary)
+            Spacer()
+            Button("Undo") { putBack(undo) }.buttonStyle(.tulaLink)
+        }
+        .padding(.horizontal, Spacing.sm)
+    }
+
+    private func putBack(_ undo: Undo) {
+        Haptics.selection()
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
+            if let target = undo.target, let index = items.firstIndex(where: { $0.id == target.id }) { items[index] = target }
+            items.insert(undo.removed, at: min(undo.index, items.count))
+            openItem = nil
+            self.undo = nil
+        }
+    }
+
+    // MARK: Hint
+
+    private var canHint: Bool { items.count > 1 && origins.isEmpty }
+
+    /// Shows, rather than says, that a row can be moved: the second and the third lift for a moment, one after the other.
+    /// Only until the first merge, and a few times at most. Touching anything ends it.
+    private func hintAtDragging() async {
+        guard canHint, !hasMerged, !reduceMotion, hintsShown < 5 else { return }
+        try? await Task.sleep(for: .seconds(0.9))
+        let open = openItem
+        let closed = items.map(\.id).filter { $0 != open }
+        let rows = Array(items.dropFirst().map(\.id).filter { $0 != open }.prefix(2))
+        for id in rows.isEmpty ? Array(closed.prefix(1)) : rows {
+            guard !Task.isCancelled, drag == nil, openItem == open, items.contains(where: { $0.id == id }) else { return }
+            if id == rows.first || rows.isEmpty { hintsShown += 1 }
+            Haptics.soft()
+            hints[id, default: 0] += 1
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+    }
+}
+
+/// What was bought, where from and how much. Open, everything about it can be changed.
+private struct EditableExpenseRow: View {
     @Binding var draft: ExpenseDraft
     let accounts: [Account]
     let categories: [Category]
     let currencyCode: String
-    /// Plays the scramble/roll reveal the first time the card appears.
-    var animateIn: Bool = true
+    let interpreter: () -> ExpenseInterpreter
+    let isOpen: Bool
+    /// Said in place of the details while another expense is held over this one.
+    let dropNote: String?
+    let origin: CGPoint?
+    let landingDelay: Double
+    let onToggle: (() -> Void)?
+    let onHold: (HoldToDrag.Phase, CGFloat) -> Void
+    let onRemove: (() -> Void)?
+    let onMoreDetails: (() -> Void)?
 
-    @State private var editingAmount = false
-    @State private var editingMerchant = false
-    @State private var showDatePicker = false
+    @State private var hasLanded: Bool
     @State private var amountText = ""
-    @State private var merchantText = ""
+    @State private var isPickingDate = false
+    @State private var isEditingItems = false
+    /// The items as the sheet opened with them. Kept, because their ids are how the edited ones are matched.
+    @State private var sheetItems: [EditableItem] = []
+    @Environment(\.modelContext) private var modelContext
     @FocusState private var amountFocused: Bool
     @FocusState private var merchantFocused: Bool
-    @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 48
-    @ScaledMetric(relativeTo: .title) private var categoryGlyphSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .subheadline) private var disc: CGFloat = 38
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Items paired with a stable identity. `id: \.offset` made SwiftUI
-    /// reuse the row at a given position after a removal, so deleting one
-    /// chip animated the wrong one away.
-    private struct IndexedItem: Identifiable {
-        let index: Int
-        let item: ItemDraft
-        var id: String { "\(index)-\(item.title)" }
+    init(draft: Binding<ExpenseDraft>, accounts: [Account], categories: [Category], currencyCode: String,
+         interpreter: @escaping () -> ExpenseInterpreter, isOpen: Bool, dropNote: String?, origin: CGPoint?, landingDelay: Double,
+         onToggle: (() -> Void)?, onHold: @escaping (HoldToDrag.Phase, CGFloat) -> Void, onRemove: (() -> Void)?, onMoreDetails: (() -> Void)?) {
+        _draft = draft
+        self.accounts = accounts
+        self.categories = categories
+        self.currencyCode = currencyCode
+        self.interpreter = interpreter
+        self.isOpen = isOpen
+        self.dropNote = dropNote
+        self.origin = origin
+        self.landingDelay = landingDelay
+        self.onToggle = onToggle
+        self.onHold = onHold
+        self.onRemove = onRemove
+        self.onMoreDetails = onMoreDetails
+        _hasLanded = State(initialValue: origin == nil)
     }
-    private var indexedItems: [IndexedItem] {
-        draft.items.enumerated().map { IndexedItem(index: $0.offset, item: $0.element) }
-    }
-
-    private var activeAccounts: [Account] { accounts.filter { !$0.isArchived } }
-    private var activeCategories: [Category] { categories.filter { !$0.isArchived } }
-    private var catColor: Color { draft.category.map { Color(hex: $0.colorHex) } ?? .green }
 
     var body: some View {
-        VStack(spacing: 0) {
-            confidenceSummary
-            categoryBanner
-            divider(catColor.opacity(0.12), inset: Spacing.xxl)
-            amountField
-            DraftQuestion(draft: $draft, currencyCode: currencyCode)
-                .padding(.horizontal, Spacing.lg)
-                .padding(.bottom, Spacing.sm)
-            CategoryQuestion(choices: draft.categoryChoices) { draft.pick($0) }
-                .padding(.horizontal, Spacing.lg)
-                .padding(.bottom, Spacing.sm)
-            itemsSection
-            detailsSection
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if isOpen { drawer.transition(.opacity) }
         }
-        .padding(.bottom, Spacing.md)
-        .background(cardBackground)
+        .onAppear {
+            guard !hasLanded else { return }
+            withAnimation(AppAnimation.bouncy.delay(landingDelay)) { hasLanded = true }
+        }
+        .sheet(isPresented: $isEditingItems) { itemsEditor }
     }
 
-    // MARK: Items
+    // MARK: Header
 
-    /// Purchased items as removable chips. Hidden when the parse found none.
-    @ViewBuilder
-    private var itemsSection: some View {
-        if !draft.items.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Items")
-                    .font(.tula(.caption2, weight: .bold))
-                    .textCase(.uppercase)
-                    .tracking(1.2)
-                    .foregroundStyle(.white.opacity(0.6))
-                    .accessibilityAddTraits(.isHeader)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(indexedItems) { item in
-                            itemChip(item.item, at: item.index)
-                        }
-                    }
+    private var header: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.sm)) : AnyLayout(HStackLayout(spacing: Spacing.md))
+        return layout {
+            icon
+            Group {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.tula(.body, weight: .semibold)).foregroundStyle(.primary)
+                    subtitle
                 }
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAction(named: isOpen ? "Close" : "Open") { onToggle?() }
+                amount
             }
-            .padding(.horizontal, Spacing.lg)
-            .padding(.bottom, Spacing.sm)
+            .opacity(hasLanded ? 1 : 0)
+            .offset(y: hasLanded ? 0 : 10)
+            .animation(AppAnimation.adaptive(AppAnimation.gentle.delay(landingDelay + 0.18)), value: hasLanded)
         }
-    }
-
-    private func itemLabel(_ item: ItemDraft) -> String {
-        var label = item.title
-        if item.count > 1 { label += " × \(item.count)" }
-        if let price = item.linePrice, draft.items.count > 1 { label += " · \(Currency.format(price, code: currencyCode))" }
-        return label
-    }
-
-    private func itemChip(_ item: ItemDraft, at index: Int) -> some View {
-        HStack(spacing: 0) {
-            Text(itemLabel(item))
-                .font(.tula(.caption, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
-                .padding(.leading, 12)
-            Button {
-                Haptics.selection()
-                // Guard against a stale index if the list changed under us.
-                if draft.items.indices.contains(index), draft.items[index] == item {
-                    draft.items.remove(at: index)
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.tula(.caption2, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(item.title)")
-        }
-        .background(Capsule().fill(.white.opacity(0.08)))
-    }
-
-    // MARK: Confidence summary
-
-    private var confidenceSummary: some View {
-        let needsReview = draft.confidence.needsReview || draft.question != nil
-        return HStack(spacing: 6) {
-            Image(systemName: needsReview ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                .font(.tula(.caption2))
-            Text(needsReview ? "Tap highlighted fields to confirm" : "High confidence")
-                .font(.tula(.caption2, weight: .semibold))
-            Spacer()
-            Text("\(Int((draft.confidence.overall * 100).rounded()))%")
-                .font(.tula(.caption2, weight: .bold))
-                .monospacedDigit()
-        }
-        .foregroundStyle(needsReview ? Color.orange : Color.green)
         .padding(.horizontal, Spacing.lg)
-        .padding(.top, Spacing.md)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            needsReview
-                ? "Confidence \(Int((draft.confidence.overall * 100).rounded())) percent. Tap highlighted fields to confirm."
-                : "High confidence, \(Int((draft.confidence.overall * 100).rounded())) percent."
-        )
+        .padding(.vertical, Spacing.md)
+        .contentShape(Rectangle())
+        .onTapGesture { onToggle?() }
+        .gesture(HoldToDrag(isEnabled: onToggle != nil && !amountFocused, onChange: onHold))
+        .accessibilityElement(children: isOpen ? .contain : .combine)
+        .accessibilityAddTraits(isOpen ? [] : .isButton)
     }
 
-    // MARK: Category banner
-
-    private var categoryBanner: some View {
-        Menu {
-            categoryMenuItems
-        } label: {
-            VStack(spacing: Spacing.sm) {
-                ZStack {
-                    Circle().fill(catColor.opacity(0.15)).frame(width: 56, height: 56)
-                    Circle().fill(catColor.opacity(0.06)).frame(width: 72, height: 72).blur(radius: 10)
-                    Image(systemName: draft.category?.iconKey ?? "questionmark.circle.fill")
-                        .font(.system(size: categoryGlyphSize, weight: .medium))
-                        .foregroundStyle(catColor)
-                }
-                .reviewRing(active: draft.confidence.category < .high)
-
-                HStack(spacing: 4) {
-                    Text(draft.category?.name ?? "Pick category")
-                        .font(.tula(.caption, weight: .bold))
-                        .textCase(.uppercase)
-                        .tracking(1.5)
-                    Image(systemName: "chevron.down")
-                        .font(.tula(.caption2, weight: .bold))
-                }
-                .foregroundStyle(catColor)
+    private var icon: some View {
+        let tint = draft.category.map { Color(hex: $0.colorHex).legibleTint() } ?? .secondary
+        return Image(systemName: draft.category?.iconKey ?? "questionmark")
+            .font(.system(size: disc * 0.42, weight: .medium))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: disc, height: disc)
+            .background(Circle().fill(tint.opacity(0.16)))
+            .visualEffect { [origin, hasLanded] content, proxy in
+                let frame = proxy.frame(in: .global)
+                let start = origin ?? CGPoint(x: frame.midX, y: frame.midY)
+                return content
+                    .scaleEffect(hasLanded ? 1 : 0.26)
+                    .offset(x: hasLanded ? 0 : start.x - frame.midX, y: hasLanded ? 0 : start.y - frame.midY)
             }
-        }
-        .padding(.top, Spacing.lg)
-        .padding(.bottom, Spacing.md)
-        .accessibilityLabel("Category, \(draft.category?.name ?? "not set"). Tap to change.")
-        .accessibilityHint(draft.confidence.category < .high ? "Low confidence, please verify" : "")
+            .accessibilityHidden(true)
     }
 
-    private var categoryMenuItems: some View {
-        ForEach(activeCategories, id: \.id) { category in
-            Button {
-                Haptics.selection()
-                draft.pick(category)
-            } label: {
-                Label(category.name, systemImage: category.iconKey)
+    private var itemNames: String { draft.items.map(\.title).joined(separator: ", ") }
+
+    private var title: String {
+        if let merchant = draft.merchant, !merchant.isEmpty { return merchant }
+        return itemNames.isEmpty ? draft.category?.name ?? "Uncategorized" : itemNames
+    }
+
+    /// The question while the row is closed, so it can't be missed. Open, the question has its own place below.
+    @ViewBuilder private var subtitle: some View {
+        if let dropNote {
+            Text(dropNote).font(.tula(.footnote, weight: .semibold)).foregroundStyle(Color.tulaBrandFallback.legibleInk())
+        } else if !isOpen, let question = draft.question ?? (draft.categoryChoices.count > 1 ? "Which category?" : nil) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(question).foregroundStyle(.primary)
+            }
+            .font(.tula(.footnote))
+        } else {
+            let day = Calendar.current.isDateInToday(draft.date) ? nil : draft.date.formatted(.dateTime.day().month(.abbreviated))
+            let detail = [title == itemNames ? nil : itemNames, draft.account?.name, day].compactMap { $0 }.filter { !$0.isEmpty }
+            if !detail.isEmpty {
+                Text(detail.joined(separator: " · ")).font(.tula(.footnote)).foregroundStyle(.secondary)
             }
         }
     }
 
     // MARK: Amount
 
-    /// One TextField that is always in the hierarchy. While not editing it
-    /// is transparent and the formatted amount (with roll-in) is drawn on
-    /// top; tapping anywhere focuses the field, which flips `editingAmount`
-    /// and swaps the styling. Keeping a single identity means focus is
-    /// never lost mid-transition, and the keyboard toolbar below gives the
-    /// decimal pad a way to resign.
+    /// Open, it is a field: the formatted amount keeps the space and is drawn until the field is tapped.
+    private var amount: some View {
+        Text(Currency.format(draft.amount, code: currencyCode))
+            .contentTransition(.numericText(value: draft.amount))
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: isOpen ? 56 : nil, alignment: .trailing)
+            .opacity(amountFocused ? 0 : 1)
+            .accessibilityHidden(isOpen)
+            .overlay { if isOpen { amountField } }
+            .font(.tula(.headline).monospacedDigit())
+            .foregroundStyle(.primary)
+            // Drawn past its own edges, so opening the row doesn't move the number.
+            .background {
+                Capsule().fill(Color(.tertiarySystemFill))
+                    .padding(.horizontal, -10)
+                    .padding(.vertical, -7)
+                    .opacity(isOpen ? 1 : 0)
+            }
+            .padding(.trailing, isOpen ? 10 : 0)
+            .motionSafeAnimation(AppAnimation.snappy, value: draft.amount)
+    }
+
     private var amountField: some View {
-        ZStack {
-            TextField("0", text: $amountText)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.center)
-                .font(.tulaSystem(size: heroSize, weight: .heavy, design: .rounded))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .focused($amountFocused)
-                .opacity(editingAmount ? 1 : 0)
-                .onSubmit(commitAmount)
-                .onChange(of: amountFocused) { _, focused in
-                    if focused {
-                        beginEditingAmount()
-                    } else {
-                        commitAmount()
-                    }
-                }
-                .accessibilityLabel("Amount")
-                .accessibilityValue(Currency.format(draft.amount, code: currencyCode))
-                .accessibilityHint(draft.confidence.amount < .high ? "Low confidence, please verify" : "Double tap to edit")
-                .toolbar {
-                    ToolbarItemGroup(placement: .keyboard) {
+        TextField("0", text: $amountText)
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.trailing)
+            .focused($amountFocused)
+            .opacity(amountFocused ? 1 : 0.02)
+            .contentShape(Rectangle().inset(by: -12))
+            .onTapGesture { amountFocused = true }
+            .accessibilityLabel("Amount")
+            .accessibilityValue(Currency.format(draft.amount, code: currencyCode))
+            .accessibilityHint(draft.confidence.amount < .high ? "Please check" : "Double tap to edit")
+            .onChange(of: amountFocused) { _, focused in
+                if focused { amountText = draft.amount > 0 ? Self.plain(draft.amount) : "" }
+            }
+            // As it is typed, so tapping Save straight from the field saves what is on screen.
+            .onChange(of: amountText) { if amountFocused { commitAmount() } }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    if amountFocused {
                         Spacer()
-                        Button("Done") { amountFocused = false }
+                        Button("Done") { amountFocused = false }.font(.tula(.subheadline, weight: .semibold))
                     }
-                }
-
-            if !editingAmount {
-                Group {
-                    if animateIn {
-                        RollingAmount(value: draft.amount, currencyCode: currencyCode,
-                                      color: Color.tulaBrandFallback)
-                    } else {
-                        Text(Currency.format(draft.amount, code: currencyCode))
-                            .font(.tulaSystem(size: heroSize, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color.tulaBrandFallback)
-                    }
-                }
-                .reviewRing(active: draft.confidence.amount < .high)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard !editingAmount else { return }
-            Haptics.tap()
-            amountFocused = true
-        }
-        .shadow(color: Color.tulaBrandFallback.opacity(0.25), radius: 18, y: 4)
-        .padding(.vertical, Spacing.lg)
-    }
-
-    private func beginEditingAmount() {
-        amountText = draft.amount > 0 ? trimmedAmount(draft.amount) : ""
-        editingAmount = true
-    }
-
-    // MARK: Details
-
-    private var detailsSection: some View {
-        VStack(spacing: Spacing.md) {
-            merchantRow
-            accountRow
-            dateRow
-        }
-        .padding(.vertical, Spacing.md)
-    }
-
-    private var merchantRow: some View {
-        HStack(spacing: Spacing.sm) {
-            rowIcon("mappin.circle.fill", color: .blue.opacity(0.7))
-            Text("Merchant").font(.tula(.subheadline)).foregroundStyle(.white.opacity(0.65))
-            Spacer()
-            if editingMerchant {
-                TextField("Merchant", text: $merchantText)
-                    .limitText($merchantText, to: TextLimits.merchant)
-                    .multilineTextAlignment(.trailing)
-                    .font(.tula(.subheadline, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .focused($merchantFocused)
-                    .onSubmit(commitMerchant)
-                    .onChange(of: merchantFocused) { _, focused in
-                        if !focused { commitMerchant() }
-                    }
-            } else {
-                Button {
-                    Haptics.tap()
-                    merchantText = draft.merchant ?? ""
-                    editingMerchant = true
-                    merchantFocused = true
-                } label: {
-                    Text(draft.merchant?.isEmpty == false ? draft.merchant! : "Add merchant")
-                        .font(.tula(.subheadline, weight: .semibold))
-                        .foregroundStyle(draft.merchant?.isEmpty == false ? .white : .white.opacity(0.6))
-                        .reviewRing(active: draft.confidence.merchant < .high && draft.merchant?.isEmpty == false)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Merchant, \(draft.merchant ?? "not set"). Tap to edit.")
-                .accessibilityHint(draft.confidence.merchant < .high && draft.merchant?.isEmpty == false ? "Low confidence, please verify" : "")
-            }
-        }
-        .padding(.horizontal, Spacing.lg)
-        .frame(minHeight: 44)
-    }
-
-    private var accountRow: some View {
-        HStack(spacing: Spacing.sm) {
-            rowIcon(draft.account.map(Self.icon(for:)) ?? "creditcard",
-                    color: draft.account.map { Color(hex: $0.colorHex) } ?? .white.opacity(0.6))
-            Text("Account").font(.tula(.subheadline)).foregroundStyle(.white.opacity(0.65))
-            Spacer()
-            Menu {
-                ForEach(activeAccounts, id: \.id) { account in
-                    Button {
-                        Haptics.selection()
-                        draft.account = account
-                        draft.confidence.account = .high
-                        // With the amount certain, the account was what the question was about.
-                        if draft.confidence.amount == .high { draft.question = nil }
-                    } label: {
-                        Label(account.name, systemImage: Self.icon(for: account))
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(draft.account?.name ?? "Select account")
-                        .font(.tula(.subheadline, weight: .semibold))
-                        .foregroundStyle(draft.account == nil ? .white.opacity(0.6) : .white)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.tula(.caption2, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-                .reviewRing(active: draft.confidence.account == .low)
-            }
-            .accessibilityLabel("Account, \(draft.account?.name ?? "not set"). Tap to change.")
-            .accessibilityHint(draft.confidence.account == .low ? "Low confidence, please verify" : "")
-        }
-        .padding(.horizontal, Spacing.lg)
-        .frame(minHeight: 44)
-    }
-
-    private var dateRow: some View {
-        HStack(spacing: Spacing.sm) {
-            rowIcon("calendar", color: .white.opacity(0.65))
-            Text("Date").font(.tula(.subheadline)).foregroundStyle(.white.opacity(0.65))
-            Spacer()
-            Button {
-                Haptics.tap()
-                showDatePicker = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text(dateLabel)
-                        .font(.tula(.subheadline, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Image(systemName: "chevron.down")
-                        .font(.tula(.caption2, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Date, \(dateLabel). Tap to change.")
-        }
-        .padding(.horizontal, Spacing.lg)
-        .frame(minHeight: 44)
-        .sheet(isPresented: $showDatePicker) { datePickerSheet }
     }
-
-    /// Human-readable date — "Today" / "Yesterday" / "3 Jun 2026".
-    private var dateLabel: String {
-        let cal = Calendar.current
-        if cal.isDateInToday(draft.date) { return "Today" }
-        if cal.isDateInYesterday(draft.date) { return "Yesterday" }
-        return draft.date.formatted(.dateTime.day().month(.abbreviated).year())
-    }
-
-    /// Graphical date picker on a standard (readable) sheet background.
-    private var datePickerSheet: some View {
-        NavigationStack {
-            DatePicker("Date", selection: $draft.date, displayedComponents: .date)
-                .datePickerStyle(.graphical)
-                .tint(Color.tulaBrandFallback)
-                .padding()
-                .navigationTitle("Date")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { showDatePicker = false }
-                    }
-                }
-        }
-        .presentationDetents([.medium])
-    }
-
-    // MARK: Building blocks
-
-    private func rowIcon(_ name: String, color: Color) -> some View {
-        Image(systemName: name)
-            .font(.tula(.caption))
-            .foregroundStyle(color)
-            .frame(width: 20, alignment: .center)
-    }
-
-    private func divider(_ color: Color, inset: CGFloat) -> some View {
-        Rectangle().fill(color).frame(height: 1).padding(.horizontal, inset)
-    }
-
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: CornerRadius.xLarge, style: .continuous)
-            .fill(.ultraThinMaterial.opacity(0.35))
-            .overlay(
-                RoundedRectangle(cornerRadius: CornerRadius.xLarge, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [catColor.opacity(0.2), .white.opacity(0.04), catColor.opacity(0.08)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
-            .shadow(color: catColor.opacity(0.08), radius: 30, y: 10)
-    }
-
-    // MARK: Commit helpers
 
     private func commitAmount() {
-        let cleaned = amountText.replacingOccurrences(of: ",", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        if let value = Double(cleaned), value > 0 {
-            // The field also commits when it only loses focus; that settles nothing.
-            if value != draft.amount { draft.settle(amount: value) }
+        let typed = amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+        let value = Double(typed) ?? 0
+        // Focusing the field fills in the same amount; that settles nothing.
+        guard abs(value - draft.amount) > 0.004 else { return }
+        draft.settle(amount: value)
+    }
+
+    private static func plain(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.2f", value)
+    }
+
+    // MARK: Drawer
+
+    private var drawer: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            DraftQuestion(draft: $draft, currencyCode: currencyCode)
+            CategoryQuestion(choices: draft.categoryChoices) { draft.pick($0) }
+            if draft.items.count > 1 { itemList }
+            merchantField
+            WrapLayout(spacing: Spacing.sm, alignment: .leading) {
+                categoryPill
+                accountPill
+                datePill
+                if draft.items.count < 2 {
+                    Button(action: editItems) {
+                        TulaPill(icon: "list.bullet", text: draft.items.isEmpty ? "Add Items" : "Items", tint: .secondary)
+                    }
+                    .buttonStyle(PressableScaleStyle())
+                    .accessibilityLabel(draft.items.isEmpty ? "Add items" : "Edit items")
+                }
+                if let onMoreDetails {
+                    Button("More Details", action: onMoreDetails)
+                        .buttonStyle(.tulaLink)
+                        .disabled(!draft.isValid)
+                }
+                if let onRemove {
+                    Button(action: onRemove) { TulaPill(icon: "trash", tint: .secondary) }
+                        .buttonStyle(PressableScaleStyle())
+                        .accessibilityLabel("Remove this expense")
+                }
+            }
         }
-        editingAmount = false
+        .padding(.horizontal, Spacing.lg)
+        .padding(.top, Spacing.xs)
+        .padding(.bottom, Spacing.lg)
     }
 
-    private func commitMerchant() {
-        let trimmed = merchantText.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft.merchant = trimmed.isEmpty ? nil : trimmed
-        if !trimmed.isEmpty { draft.confidence.merchant = .high }
-        editingMerchant = false
-    }
-
-    private func trimmedAmount(_ value: Double) -> String {
-        value == value.rounded()
-            ? String(Int(value))
-            : String(format: "%.2f", value)
-    }
-
-    nonisolated static func icon(for account: Account) -> String {
-        switch account.kind {
-        case .creditCard: return "creditcard.fill"
-        case .bank:       return "building.columns.fill"
-        case .cash:       return "banknote.fill"
-        case .wallet:     return "wallet.bifold.fill"
+    /// Like a bill. All of it is one button: adding, renaming, pricing and sorting happen in the items sheet.
+    private var itemList: some View {
+        Button(action: editItems) {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                ForEach(Array(draft.items.prefix(Self.itemsShown).enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+                        Text(item.count > 1 ? "\(item.title) × \(item.count)" : item.title)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: Spacing.sm)
+                        if let price = item.linePrice {
+                            Text(Currency.format(price, code: currencyCode)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                HStack {
+                    if draft.items.count > Self.itemsShown {
+                        Text("\(draft.items.count - Self.itemsShown) more").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Label("Edit Items", systemImage: "pencil")
+                        .font(.tula(.footnote, weight: .semibold))
+                        .foregroundStyle(Color.tulaBrandFallback.legibleInk())
+                }
+            }
+            .font(.tula(.subheadline, weight: .medium))
+            .padding(Spacing.md)
+            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(PressableScaleStyle(scale: 0.98))
+        .accessibilityHint("Opens the items to edit")
+    }
+
+    private static let itemsShown = 6
+
+    private func editItems() {
+        Haptics.selection()
+        sheetItems = draft.items.map { item in
+            var row = EditableItem(name: item.title, priceText: item.linePrice.map(EditableItem.editable) ?? "", quantity: item.count)
+            row.placement = ItemPlacement(categoryID: item.categoryID, subcategory: item.subcategory)
+            row.placedByUser = item.isPlaced
+            return row
+        }
+        isEditingItems = true
+    }
+
+    private var itemsEditor: some View {
+        ItemsEditorSheet(
+            initial: sheetItems,
+            amount: draft.amount,
+            sortContext: ItemSortContext(bill: draft.category, categories: categories, rules: interpreter().itemRules),
+            onDone: saveItems,
+            onNewSubcategory: { id, name in
+                categories.first { $0.id == id }?.addSubcategory(name)
+                modelContext.safeSave()
+            }
+        )
+        .presentationDragIndicator(.visible)
+    }
+
+    private func saveItems(_ rows: [EditableItem]) {
+        let read = Dictionary(uniqueKeysWithValues: zip(sheetItems.map(\.id), draft.items))
+        let edited = rows.map { row in
+            // Untouched ones keep what was read about them, such as "2 kg".
+            if let was = read[row.id], sheetItems.contains(row) { return was }
+            return ItemDraft(name: row.trimmedName, quantity: row.quantity > 1 ? Double(row.quantity) : nil, linePrice: row.price,
+                             categoryID: row.placement.categoryID, subcategory: row.placement.subcategory, isPlaced: row.placedByUser)
+        }
+        let interpreter = interpreter()
+        withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) { draft.replaceItems(edited, interpreter: interpreter) }
+    }
+
+    private var merchantField: some View {
+        let isUnsure = draft.confidence.merchant < .high && draft.merchant?.isEmpty == false
+        return HStack(spacing: Spacing.sm) {
+            Image(systemName: isUnsure ? "questionmark.circle.fill" : "storefront")
+                .font(.tula(.footnote, weight: .semibold))
+                .foregroundStyle(isUnsure ? Color.orange : Color.secondary)
+                .accessibilityHidden(true)
+            TextField("Add merchant", text: merchant)
+                .font(.tula(.subheadline, weight: .medium))
+                .textInputAutocapitalization(.words)
+                .submitLabel(.done)
+                .limitText(merchant, to: TextLimits.merchant)
+                .focused($merchantFocused)
+                .accessibilityLabel("Merchant")
+                .accessibilityHint(isUnsure ? "Please check" : "")
+                .onChange(of: merchantFocused) { _, focused in
+                    if !focused { merchant.wrappedValue = merchant.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+        }
+        .padding(.horizontal, Spacing.md)
+        .frame(minHeight: 44)
+        .background(Capsule().fill(Color(.tertiarySystemFill)))
+        .contentShape(Capsule())
+        .onTapGesture { merchantFocused = true }
+    }
+
+    private var merchant: Binding<String> {
+        Binding(get: { draft.merchant ?? "" }, set: { name in
+            guard name != draft.merchant ?? "" else { return }
+            draft.merchant = name.isEmpty ? nil : name
+            draft.confidence.merchant = .high
+        })
+    }
+
+    // MARK: Pills
+
+    private var categoryPill: some View {
+        Menu {
+            ForEach(categories.filter { !$0.isArchived }, id: \.id) { category in
+                Button {
+                    Haptics.selection()
+                    draft.pick(category)
+                } label: { Label(category.name, systemImage: category.iconKey) }
+            }
+        } label: {
+            TulaPill(icon: draft.confidence.category < .high ? "questionmark.circle.fill" : draft.category?.iconKey ?? "tag",
+                     text: draft.category?.name ?? "Category",
+                     tint: draft.category.map { Color(hex: $0.colorHex) } ?? .orange, opensMenu: true)
+        }
+        .accessibilityLabel("Category, \(draft.category?.name ?? "not set")")
+    }
+
+    private var accountPill: some View {
+        Menu {
+            ForEach(accounts.filter { !$0.isArchived }, id: \.id) { account in
+                Button {
+                    Haptics.selection()
+                    draft.account = account
+                    draft.confidence.account = .high
+                    // With the amount certain, the account was what the question was about.
+                    if draft.confidence.amount == .high { draft.question = nil }
+                } label: { Label(account.name, systemImage: account.kindIcon) }
+            }
+        } label: {
+            TulaPill(icon: draft.confidence.account == .low ? "questionmark.circle.fill" : draft.account?.kindIcon ?? "creditcard",
+                     text: draft.account?.name ?? "Account",
+                     tint: draft.account.map { Color(hex: $0.colorHex) } ?? .orange, opensMenu: true)
+        }
+        .accessibilityLabel("Account, \(draft.account?.name ?? "not set")")
+    }
+
+    private var datePill: some View {
+        let day = Calendar.current.isDateInToday(draft.date) ? "Today"
+            : Calendar.current.isDateInYesterday(draft.date) ? "Yesterday" : draft.date.formatted(.dateTime.day().month(.abbreviated))
+        return Button {
+            Haptics.selection()
+            isPickingDate = true
+        } label: { TulaPill(icon: "calendar", text: day, tint: .secondary, opensMenu: true) }
+            .buttonStyle(PressableScaleStyle())
+            .accessibilityLabel("Date, \(day)")
+            .popover(isPresented: $isPickingDate) {
+                DatePicker("Date", selection: $draft.date, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .frame(width: 320)
+                    .padding(Spacing.sm)
+                    .presentationCompactAdaptation(.popover)
+                    .onChange(of: draft.date) { isPickingDate = false }
+            }
     }
 }
 
-// MARK: - Review Ring
-
-/// Amber pulsing outline that marks a field the parser wasn't sure about.
-/// Draws attention without blocking — the value is still usable as-is.
-/// The ring is the *visual* channel only; every field that wears it also
-/// exposes a "Low confidence, please verify" accessibility hint so the
-/// information isn't carried by colour + motion alone.
-private struct ReviewRing: ViewModifier {
-    var active: Bool
-    @State private var pulse = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var ringOpacity: Double {
-        guard active else { return 0 }
-        if reduceMotion { return 0.6 }      // steady, no pulse
-        return pulse ? 0.7 : 0.3
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, active ? 8 : 0)
-            .padding(.vertical, active ? 4 : 0)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.orange.opacity(ringOpacity), lineWidth: 1.5)
-            )
-            .onAppear {
-                guard active, !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
-    }
-}
-
-private extension View {
-    func reviewRing(active: Bool) -> some View {
-        modifier(ReviewRing(active: active))
-    }
-}
-
-// MARK: - Result Action Bar
-//
-// The four-verb control row shared by every review surface: Discard the parse,
-// Start Over (re-capture), open the full Edit form, or Save. Hosts supply the
-// closures; the bar owns only its layout and enabled state.
-
-struct ResultActionBar: View {
-    var canSave: Bool
-    /// "Edit" opens the full form — only meaningful for a single expense, so
-    /// hosts hide it when reviewing a multi-expense list.
-    var showEdit: Bool = true
-    var saveTitle: String = "Save"
-    var onDiscard: () -> Void
-    var onStartOver: () -> Void
-    var onEdit: () -> Void
-    var onSave: () -> Void
-
-    var body: some View {
-        VStack(spacing: Spacing.sm) {
-            HStack(spacing: Spacing.md) {
-                secondary(title: "Discard", icon: "trash", action: onDiscard)
-                secondary(title: "Start Over", icon: "arrow.counterclockwise", action: onStartOver)
-                if showEdit {
-                    secondary(title: "Edit", icon: "pencil", action: onEdit)
-                }
-            }
-
-            Button {
-                onSave()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark").font(.tula(.caption, weight: .bold))
-                    Text(saveTitle).font(.tula(.headline, weight: .semibold))
-                }
-                .foregroundStyle(canSave ? Color.onBrand : .white.opacity(0.6))
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 54)
-                .background(canSave ? Color.tulaBrandFallback : Color.tulaBrandFallback.opacity(0.2),
-                           in: Capsule())
-                .shadow(color: canSave ? Color.tulaBrandFallback.opacity(0.4) : .clear, radius: 18, y: 6)
-            }
-            .disabled(!canSave)
-        }
-    }
-
-    private func secondary(title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.tula(.subheadline, weight: .medium))
-                Text(title).font(.tula(.caption2, weight: .medium))
-            }
-            .foregroundStyle(.white.opacity(0.7))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
-            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
+extension Account {
+    /// For the kind of account, not the icon chosen for this one.
+    var kindIcon: String {
+        switch kind {
+        case .creditCard: "creditcard.fill"
+        case .bank: "building.columns.fill"
+        case .cash: "banknote.fill"
+        case .wallet: "wallet.bifold.fill"
         }
     }
 }

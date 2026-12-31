@@ -5,6 +5,10 @@ extension ItemRules {
     /// A category picked on a typed or voice card, kept for the next time. Only when it says something about the item:
     /// with several items it is about the mix, and with a shop `UserLearningEngine` learns it for the shop.
     static func learn(from draft: ExpenseDraft, in context: ModelContext) {
+        // Sorted by hand in the items sheet.
+        for item in draft.items where item.isPlaced {
+            remember(item.name, category: item.categoryID ?? draft.category?.id, subcategory: item.subcategory, in: context)
+        }
         guard draft.categoryPicked, let category = draft.category, draft.items.count == 1, draft.merchant?.isEmpty != false else { return }
         let name = draft.items[0].name, id = StableID.itemRule(ItemTaxonomy.key(name))
         var descriptor = FetchDescriptor<ItemRule>(predicate: #Predicate { $0.id == id })

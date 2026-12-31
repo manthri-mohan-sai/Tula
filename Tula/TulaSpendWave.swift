@@ -233,6 +233,19 @@ struct TulaSpendWave: View {
         }
     }
 
+    /// A smooth line through the points, never above or below any two neighbours.
+    static func curve(through points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        for (a, b) in zip(points, points.dropFirst()) {
+            // Horizontal tangents at both ends, so it can't overshoot a point.
+            let midX = (a.x + b.x) / 2
+            path.addCurve(to: b, control1: CGPoint(x: midX, y: a.y), control2: CGPoint(x: midX, y: b.y))
+        }
+        return path
+    }
+
     fileprivate static func points(_ levels: [CGFloat], in size: CGSize, inset: CGFloat) -> [CGPoint] {
         guard !levels.isEmpty else { return [] }
         let usableW = max(size.width - inset * 2, 0)
@@ -255,19 +268,8 @@ private struct WaveShape: Shape {
 
     func path(in rect: CGRect) -> Path {
         let pts = TulaSpendWave.points(levels, in: rect.size, inset: inset)
-        var path = Path()
-        guard let first = pts.first else { return path }
-        path.move(to: first)
-        for (a, b) in zip(pts, pts.dropFirst()) {
-            // Horizontal tangents at both ends: smooth, and monotone within
-            // each segment so the curve never overshoots a point.
-            let midX = (a.x + b.x) / 2
-            path.addCurve(
-                to: b,
-                control1: CGPoint(x: midX, y: a.y),
-                control2: CGPoint(x: midX, y: b.y)
-            )
-        }
+        guard let first = pts.first else { return Path() }
+        var path = TulaSpendWave.curve(through: pts)
         if closed, let last = pts.last {
             let baseY = rect.height - inset
             path.addLine(to: CGPoint(x: last.x, y: baseY))

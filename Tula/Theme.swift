@@ -42,6 +42,14 @@ extension Color {
         })
     }
 
+    /// The colour as small text on a light wash of itself: light mode darkens it until it reads, dark mode is `legibleTint()`.
+    func legibleInk() -> Color {
+        var light = UIColor(self)
+        for _ in 0..<12 where Self.contrastWithWhite(light) < 5.4 { light = Self.darkened(light, by: 0.08) }
+        let dark = UIColor(legibleTint()), ink = light
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark.resolvedColor(with: $0) : ink })
+    }
+
     /// WCAG contrast ratio of white text on `color`.
     private static func contrastWithWhite(_ color: UIColor) -> Double {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -58,6 +66,24 @@ extension Color {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         return UIColor(red: r * (1 - amount), green: g * (1 - amount), blue: b * (1 - amount), alpha: a)
+    }
+}
+
+/// The page behind Home and Voice: the brand colour, faint at the very top and gone by the middle.
+struct TulaGlow: View {
+    var body: some View {
+        LinearGradient(
+            colors: [
+                Color.tulaBrandFallback.opacity(0.18),
+                Color.tulaBrandFallback.opacity(0.06),
+                Color.tulaBackground
+            ],
+            startPoint: .top,
+            endPoint: UnitPoint(x: 0.5, y: 0.45)
+        )
+        .background(Color.tulaBackground)
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 

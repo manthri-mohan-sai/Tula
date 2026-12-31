@@ -38,6 +38,9 @@ import Combine
 ///    interruption / route-change notifications and end the session cleanly
 ///    with a user-visible message instead of appearing to "just stop working".
 ///
+/// 5. **Two engines on iOS 26.** `GeneralListener` hears the same audio and leads, as it is better at amounts.
+///    This recogniser, which knows the person's names, becomes the second opinion in `alternatives`.
+///
 /// The processed transcript is the public `transcript` property. Consumers
 /// (QuickLogBar) bind to it and treat it as the user's input.
 @MainActor
@@ -66,6 +69,13 @@ final class SpeechRecognizer: ObservableObject {
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private let audioEngine = AVAudioEngine()
+    private let locale: Locale
+    private let feed = VoiceAudioFeed()
+    private var general: (any VoiceListener)?
+
+    /// Between "Done" and the last words: the microphone is off, but text still arrives.
+    private var isFinishing = false
+    private var hasOwnFinalText = false
 
     /// Monotonic session token. Bumped on every `start()` and `stop()`. Each
     /// recognition callback captures the generation it was created under and
@@ -99,8 +109,13 @@ final class SpeechRecognizer: ObservableObject {
 
     /// Whole transcripts as the recogniser's other guesses would have them, best first. Read after `stop()`.
     /// "fifteen" against "fifty" only shows up here.
+    /// With two engines it is what this one heard, unless it lost part of the entry, as it can offline after a pause.
     var alternatives: [String] {
-        segmentAlternates.map { Self.processForIntents(textBeforeSegment.isEmpty ? $0 : textBeforeSegment + " " + $0) }
+        guard generalText.isEmpty else {
+            let words = { (text: String) in text.split(separator: " ").count }
+            return committedText.isEmpty || words(committedText) * 2 < words(generalText) ? [] : [committedText]
+        }
+        return segmentAlternates.map { Self.processForIntents(textBeforeSegment.isEmpty ? $0 : textBeforeSegment + " " + $0) }
     }
 
     /// Trigger phrases that clear everything up to and including themselves.
@@ -113,6 +128,7 @@ final class SpeechRecognizer: ObservableObject {
     ]
 
     init(locale: Locale = Locale(identifier: "en-IN")) {
+        self.locale = locale
         self.speechRecognizer = SFSpeechRecognizer(locale: locale)
             ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
         registerSessionObservers()
@@ -159,27 +175,19 @@ final class SpeechRecognizer: ObservableObject {
         errorMessage = nil
         requireOnDevice = false
         didFallBackToOnDevice = false
+        general = nil
+        isFinishing = false
+        feed.reset()
 
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
             errorMessage = "Speech recognizer unavailable."
             return
         }
 
-        // Play the start tone and wait for it to finish before touching the
-        // audio session — switching to a recording category mid-tone silences
-        // it. The completion handler ensures the full cue is audible.
+        // The microphone opens before the tone, so words said right away are heard.
         Haptics.tap()
-        let gen = generation
-        SoundEffects.voiceStart { [weak self] in
-            // The completion fires on the main queue (see SoundEffects), so we
-            // can assert main-actor isolation rather than hop through a Task.
-            MainActor.assumeIsolated {
-                // If the user already stopped (or restarted) during the ~200ms
-                // tone, this session is stale — don't open the mic.
-                guard let self, self.generation == gen else { return }
-                self.beginRecordingSession()
-            }
-        }
+        beginRecordingSession()
+        if isRecording { SoundEffects.voiceStart() }
     }
 
     /// Configures the audio session, installs the mic tap, and starts the
@@ -199,6 +207,8 @@ final class SpeechRecognizer: ObservableObject {
             try audioSession.setCategory(.record,
                                          mode: .measurement,
                                          options: .duckOthers)
+            // The start tone plays while the microphone is already open.
+            try? audioSession.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
             errorMessage = "Couldn't use the microphone. Another app, like a call, may be using it."
@@ -217,12 +227,10 @@ final class SpeechRecognizer: ObservableObject {
             return
         }
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
-            // The tap runs on a realtime audio thread. Feed the *current*
-            // request directly (no hop) — appending is thread-safe and the
-            // request reference is swapped atomically on the main actor during
-            // restarts, so we always feed whichever task is live.
-            self?.recognitionRequest?.append(buffer)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self, feed] buffer, _ in
+            // The tap runs on a realtime audio thread. The feed is thread-safe
+            // and keeps the audio while one task ends and the next begins.
+            feed.append(buffer)
 
             // Compute RMS amplitude for dynamic waveform visualization.
             guard let channelData = buffer.floatChannelData?[0] else { return }
@@ -254,6 +262,7 @@ final class SpeechRecognizer: ObservableObject {
 
         isRecording = true
         startRecognitionTask()
+        startGeneral()
     }
 
     /// Spins up a fresh recognition task against the running audio engine.
@@ -289,6 +298,7 @@ final class SpeechRecognizer: ObservableObject {
         }
 
         recognitionRequest = request
+        feed.send(to: request)
 
         // Capture the generation this task belongs to. Every branch of the
         // callback checks it before mutating state.
@@ -298,18 +308,19 @@ final class SpeechRecognizer: ObservableObject {
             guard let self else { return }
 
             if let result {
+                if result.isFinal { self.feed.hold(after: request) }
                 let text = result.bestTranscription.formattedString
                 let isFinal = result.isFinal
                 let alternates = result.transcriptions.dropFirst().prefix(4).map(\.formattedString)
                 Task { @MainActor in
-                    guard self.generation == gen, self.isRecording else { return }
+                    guard self.generation == gen, self.isRecording || self.isFinishing else { return }
                     if !text.isEmpty { self.segmentAlternates = alternates }
                     if isFinal {
                         self.commit(segment: text)
                         self.volatilePartial = ""
                         self.refreshTranscript()
                         // Continue capturing — start the next task seamlessly.
-                        self.startRecognitionTask()
+                        if self.isFinishing { self.hasOwnFinalText = true } else { self.startRecognitionTask() }
                     } else {
                         self.volatilePartial = text
                         self.refreshTranscript()
@@ -319,7 +330,8 @@ final class SpeechRecognizer: ObservableObject {
 
             if let error {
                 Task { @MainActor in
-                    guard self.generation == gen, self.isRecording else { return }
+                    guard self.generation == gen else { return }
+                    guard self.isRecording else { self.hasOwnFinalText = true; return }
                     self.handleRecognitionError(error)
                 }
             }
@@ -348,12 +360,65 @@ final class SpeechRecognizer: ObservableObject {
             return
         }
 
+        // The other engine is still listening, so the entry goes on without this one.
+        if let general, !general.hasFailed {
+            recognitionTask = nil
+            return
+        }
+
         // Unrecoverable. If we already captured text, keep it and end quietly;
         // only surface an error when the session produced nothing usable.
         if committedText.isEmpty && volatilePartial.isEmpty {
             errorMessage = "Couldn't hear that. Try again."
         }
         finish(playEndCue: false)
+    }
+
+    /// Starts the second engine, where there is one. The feed keeps the audio until it is ready.
+    private func startGeneral() {
+        general = nil
+        guard #available(iOS 26, *) else { return }
+        feed.expectGeneral()
+        let gen = generation, microphone = audioEngine.inputNode.outputFormat(forBus: 0)
+        Task {
+            let made = await GeneralListener.make(locale: locale, microphone: microphone)
+            guard generation == gen, isRecording else { made?.listener.cancel(); return }
+            made?.listener.onChange = { [weak self] in
+                guard let self else { return }
+                refreshTranscript()
+                // Both engines are gone: end here with what there is.
+                if isRecording, recognitionTask == nil, self.general?.hasFailed == true { finish(playEndCue: false) }
+            }
+            general = made?.listener
+            feed.sendGeneral(to: made?.hear)
+        }
+    }
+
+    /// Longest wait for the last words after "Done".
+    private static let finalWordsLimit: TimeInterval = 1.2
+
+    /// Turns the microphone off and waits briefly for the engines to settle the last words, which is often the amount
+    /// or the shop. After the limit, the live text is used as it stands.
+    /// - Returns: false when it was stopped or restarted meanwhile, so there is nothing to process.
+    func finishListening() async -> Bool {
+        guard isRecording else { return true }
+        let gen = generation
+        isFinishing = true
+        isRecording = false
+        audioLevel = 0
+        hasOwnFinalText = recognitionTask == nil
+        stopMicrophone()
+        SoundEffects.voiceEnd()
+        recognitionRequest?.endAudio()
+        general?.finish()
+
+        let deadline = Date.now.addingTimeInterval(Self.finalWordsLimit)
+        while Date.now < deadline, generation == gen, !(hasOwnFinalText && general?.isFinished ?? true) {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        guard generation == gen else { return false }
+        finish(playEndCue: false)
+        return true
     }
 
     /// Public stop — user tapped the stop control. Plays the end cue.
@@ -369,6 +434,8 @@ final class SpeechRecognizer: ObservableObject {
         volatilePartial = ""
         segmentAlternates = []
         textBeforeSegment = ""
+        general?.cancel()
+        general = nil
         refreshTranscript()
         // Restart the recognition task so the recognizer's internal audio
         // buffer is flushed — otherwise the next partial result will carry
@@ -389,6 +456,7 @@ final class SpeechRecognizer: ObservableObject {
         recognitionTask = nil
         recognitionRequest?.endAudio()
         recognitionRequest = nil
+        startGeneral()
         startRecognitionTask()
     }
 
@@ -401,7 +469,10 @@ final class SpeechRecognizer: ObservableObject {
         // Invalidate all in-flight callbacks atomically.
         generation &+= 1
         isRecording = false
+        isFinishing = false
         audioLevel = 0
+        // Its text stays: the entry is read from it.
+        general?.cancel()
 
         teardownAudio(deactivateSession: wasRecording)
 
@@ -421,22 +492,23 @@ final class SpeechRecognizer: ObservableObject {
 
     /// Stops the audio engine and recognition task. Safe to call repeatedly.
     private func teardownAudio(deactivateSession: Bool) {
-        if audioEngine.isRunning {
-            audioEngine.stop()
-            audioEngine.inputNode.removeTap(onBus: 0)
-        }
+        if deactivateSession { stopMicrophone() }
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
         recognitionTask = nil
+        feed.reset()
+    }
 
-        if deactivateSession {
-            // Deactivate BEFORE any end cue so the tone routes through normal
-            // media output rather than being suppressed by the recording mode.
-            try? AVAudioSession.sharedInstance().setActive(
-                false, options: .notifyOthersOnDeactivation
-            )
-        }
+    private func stopMicrophone() {
+        // The tap is there even when the engine failed to start.
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        // Deactivate BEFORE any end cue so the tone routes through normal
+        // media output rather than being suppressed by the recording mode.
+        try? AVAudioSession.sharedInstance().setActive(
+            false, options: .notifyOthersOnDeactivation
+        )
     }
 
     // MARK: - Transcript assembly
@@ -456,6 +528,7 @@ final class SpeechRecognizer: ObservableObject {
     /// partial. Single source of truth — `transcript` is never written
     /// directly anywhere else.
     private func refreshTranscript() {
+        guard generalText.isEmpty else { transcript = generalText; return }
         let live = volatilePartial.trimmingCharacters(in: .whitespacesAndNewlines)
         if live.isEmpty {
             transcript = committedText
@@ -464,6 +537,12 @@ final class SpeechRecognizer: ObservableObject {
         } else {
             transcript = committedText + " " + live
         }
+    }
+
+    /// What the general engine heard. Empty when there is none, so this recogniser leads.
+    private var generalText: String {
+        guard let general, !general.hasFailed else { return "" }
+        return [Self.processForIntents(general.settled), general.partial].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     // MARK: - Interruptions & route changes

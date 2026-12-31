@@ -11,32 +11,25 @@ struct DraftQuestion: View {
 
     var body: some View {
         if let question = draft.question {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Label(question, systemImage: "questionmark.circle.fill")
-                    .font(.tula(.caption, weight: .semibold))
-                    .foregroundStyle(Color.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                if amounts.count > 1 {
-                    HStack(spacing: Spacing.sm) {
-                        ForEach(amounts, id: \.self) { amount in
-                            Button {
-                                Haptics.selection()
-                                draft.settle(amount: amount)
-                            } label: {
-                                Text(Currency.format(amount, code: currencyCode))
-                                    .font(.tula(.subheadline, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.orange)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 44)
-                                    .background(Capsule().fill(Color.orange.opacity(0.15)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+            // The answers sit beside a short question and under a long one.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.sm) {
+                    QuestionLabel(text: question)
+                    answers.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    QuestionLabel(text: question)
+                    if amounts.count > 1 { WrapLayout(spacing: Spacing.sm, alignment: .leading) { answers } }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private var answers: some View {
+        if amounts.count > 1 {
+            ForEach(amounts, id: \.self) { amount in
+                TulaChoiceChip(title: Currency.format(amount, code: currencyCode), selected: false) { draft.settle(amount: amount) }
+            }
         }
     }
 }
@@ -48,31 +41,29 @@ struct CategoryQuestion: View {
 
     var body: some View {
         if choices.count > 1 {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Label("Which category?", systemImage: "questionmark.circle.fill")
-                    .font(.tula(.caption, weight: .semibold))
-                    .foregroundStyle(Color.orange)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Spacing.sm) {
-                        ForEach(choices, id: \.id) { category in
-                            Button {
-                                Haptics.selection()
-                                onPick(category)
-                            } label: {
-                                Label(category.name, systemImage: category.iconKey)
-                                    .font(.tula(.subheadline, weight: .semibold))
-                                    .foregroundStyle(Color.orange)
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 44)
-                                    .background(Capsule().fill(Color.orange.opacity(0.15)))
-                            }
-                            .buttonStyle(.plain)
-                        }
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                QuestionLabel(text: "Which category?")
+                WrapLayout(spacing: Spacing.sm, alignment: .leading) {
+                    ForEach(choices, id: \.id) { category in
+                        TulaChoiceChip(title: category.name, selected: false) { onPick(category) }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// Orange only on the icon: orange text is too faint on a light card.
+private struct QuestionLabel: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
+            Image(systemName: "questionmark.circle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.tula(.subheadline, weight: .medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -82,13 +73,9 @@ struct SwitchReadingButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Label(count == 1 ? "Make it one expense" : "Make it \(count) expenses", systemImage: "arrow.triangle.branch")
-                .font(.tula(.caption, weight: .semibold))
-                .foregroundStyle(Color.tulaBrandFallback)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        Button(count == 1 ? "Make it one expense" : "Make it \(count) expenses", action: action)
+            .buttonStyle(.tulaLink)
+            .padding(.vertical, 7)      // 44 pt to tap
+            .contentShape(Rectangle())
     }
 }

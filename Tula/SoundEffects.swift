@@ -25,18 +25,6 @@ enum SoundEffects {
         AudioServicesPlaySystemSound(1113)
     }
 
-    /// Plays the start tone and calls `completion` on the main queue
-    /// once the sound finishes. Use this when the caller needs to
-    /// reconfigure the audio session afterwards — switching to
-    /// `.playAndRecord` while the tone is still playing cuts it off.
-    static func voiceStart(completion: @escaping @Sendable () -> Void) {
-        AudioServicesPlaySystemSoundWithCompletion(1113) {
-            DispatchQueue.main.async {
-                completion()
-            }
-        }
-    }
-
     /// "End recording" — short descending two-tone. Voice Memos /
     /// Siri stop tone. Plays when the recognizer finalizes its result
     /// or the user manually stops dictation.

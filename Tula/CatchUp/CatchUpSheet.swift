@@ -39,6 +39,8 @@ struct CatchUpSheet: View {
     @State private var staged: [StagedDraft] = []
     @State private var resolvedRecurring: Set<String> = []
     @State private var locallyClosed: Set<String> = []
+    /// Of several expenses ready to save, the one that is open.
+    @State private var openStaged: UUID?
     /// User edits to recurring amounts, keyed by occurrence ID.
     @State private var amountOverrides: [String: Double] = [:]
     @FocusState private var inputFocused: Bool
@@ -512,15 +514,16 @@ struct CatchUpSheet: View {
             SectionHeader(title: "Ready to save")
                 .padding(.bottom, Spacing.xs)
 
-            ForEach($staged) { $item in
-                EditableExpenseCard(
-                    draft: $item.draft,
-                    accounts: activeAccounts,
-                    categories: activeCategories,
-                    currencyCode: currencyCode,
-                    animateIn: false
-                )
-            }
+            EditableExpenseCard(
+                items: $staged,
+                draft: \.draft,
+                openItem: $openStaged,
+                accounts: activeAccounts,
+                categories: activeCategories,
+                currencyCode: currencyCode,
+                interpreter: { interpreter(for: .now) },
+                allowsEmpty: true
+            )
 
             HStack {
                 Text("^[\(staged.count) expense](inflect: true)")
@@ -583,22 +586,28 @@ struct CatchUpSheet: View {
         parseTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
-            previewDrafts = ExpenseInterpreter(
-                accounts: accounts,
-                categories: categories,
-                merchantRules: merchantRules,
-                defaultAccount: defaultAccount,
-                itemRules: itemRules,
-                referenceDate: reference
-            ).interpret(text)
+            previewDrafts = interpreter(for: reference).interpret(text)
         }
+    }
+
+    private func interpreter(for day: Date) -> ExpenseInterpreter {
+        ExpenseInterpreter(
+            accounts: accounts,
+            categories: categories,
+            merchantRules: merchantRules,
+            defaultAccount: defaultAccount,
+            itemRules: itemRules,
+            referenceDate: day
+        )
     }
 
     private func stagePreview() {
         let drafts = validPreviewDrafts
         guard !drafts.isEmpty else { return }
         Haptics.success()
-        staged.append(contentsOf: drafts.map { StagedDraft(draft: $0) })
+        let added = drafts.map { StagedDraft(draft: $0) }
+        staged.append(contentsOf: added)
+        openStaged = added.first { $0.draft.question != nil }?.id
         input = ""
         previewDrafts = []
         parseTask?.cancel()

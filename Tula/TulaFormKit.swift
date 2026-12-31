@@ -153,6 +153,33 @@ struct TulaFormCapsule: View {
     }
 }
 
+/// A value in its own colour that can be changed with a tap: a category, an account, a day.
+struct TulaPill: View {
+    let icon: String
+    var text: String? = nil
+    let tint: Color
+    var opensMenu = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.tula(.caption2, weight: .semibold))
+            if let text { Text(text).font(.tula(.caption, weight: .semibold)).lineLimit(1) }
+            if opensMenu {
+                Image(systemName: "chevron.down")
+                    .font(.tula(.caption2, weight: .bold))
+                    .opacity(0.6)
+                    .accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(tint.legibleInk())
+        .padding(.horizontal, 10)
+        .frame(minHeight: 30)
+        .background(Capsule().fill(tint.opacity(0.15)))
+        // 44 pt to tap, without the pill looking that tall.
+        .contentShape(Rectangle().inset(by: -7))
+    }
+}
+
 /// Why Save is off, or what a setting means.
 struct TulaFormHint: View {
     let text: String
