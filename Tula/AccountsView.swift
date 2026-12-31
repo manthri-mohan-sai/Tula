@@ -402,7 +402,7 @@ struct AccountFormView: View {
                 }
 
                 Section("Name") {
-                    TextField("e.g. HDFC Bank, ICICI CC", text: $name)
+                    TextField("e.g. Salary account, Credit card", text: $name)
                         .limitText($name, to: TextLimits.name)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()

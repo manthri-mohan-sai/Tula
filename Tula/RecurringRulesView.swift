@@ -931,7 +931,7 @@ struct RecurringRuleFormView: View {
 
     private var detailsSection: some View {
         Section {
-            TextField("Name (e.g. Rent, Netflix)", text: $name)
+            TextField("Name (e.g. Rent, Internet)", text: $name)
                 .limitText($name, to: TextLimits.name)
                 .textInputAutocapitalization(.words)
             if !isVariable {

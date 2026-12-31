@@ -25,7 +25,7 @@ struct PrivateMerchantsView: View {
             List {
                 Section {
                     HStack {
-                        TextField("Merchant name, e.g. Apollo Pharmacy", text: $newMerchant)
+                        TextField("Merchant name, e.g. City Pharmacy", text: $newMerchant)
                             .limitText($newMerchant, to: TextLimits.merchant)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()

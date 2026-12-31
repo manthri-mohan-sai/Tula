@@ -1038,7 +1038,7 @@ struct SupplierFormView: View {
                                   icon: { $0 == .service ? "person.fill" : "shippingbox.fill" })
                     TulaFormCard {
                         TulaFormTextRow(icon: "person", label: kind == .service ? "Who" : "From",
-                                        placeholder: kind == .service ? "e.g. Lakshmi" : "e.g. Heritage Dairy",
+                                        placeholder: kind == .service ? "e.g. Lakshmi" : "e.g. Milk dairy",
                                         text: $name, capitalization: .words)
                             .focused($focused, equals: .name)
                             .submitLabel(.next)

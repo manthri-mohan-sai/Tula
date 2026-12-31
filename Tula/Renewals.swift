@@ -304,11 +304,11 @@ extension RenewalKind {
 
     var providerPlaceholder: String {
         switch self {
-        case .insurance: "ICICI Lombard"
-        case .warranty: "Croma"
-        case .document: "Passport Seva"
-        case .membership: "Cult.fit"
-        case .other: "GoDaddy"
+        case .insurance: "Insurance company"
+        case .warranty: "Store name"
+        case .document: "Issuing office"
+        case .membership: "Gym name"
+        case .other: "Provider"
         }
     }
 }

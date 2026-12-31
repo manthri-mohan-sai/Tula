@@ -210,10 +210,10 @@ private struct CaptureCards: View {
         VStack(spacing: 12) {
             card(icon: "mic", caption: "“chai forty at Sharma's”", title: "Sharma's · Food", amount: "₹40")
                 .modifier(Falling(shown: landed > 2, rotation: -1.5, spin: 6))
-            card(icon: "doc.viewfinder", caption: "Receipt photo", title: "D-Mart · Groceries", amount: "₹1,284")
+            card(icon: "doc.viewfinder", caption: "Receipt photo", title: "Corner Store · Groceries", amount: "₹1,284")
                 .modifier(Falling(shown: landed > 1, rotation: 1, spin: -5))
                 .padding(.leading, 12)
-            card(icon: "square.and.arrow.up", caption: "UPI screenshot, shared", title: "Uber · Transport", amount: "₹236", dark: true)
+            card(icon: "square.and.arrow.up", caption: "UPI screenshot, shared", title: "Cab · Transport", amount: "₹236", dark: true)
                 .modifier(Falling(shown: landed > 0, rotation: -0.5, spin: 4))
         }
         .task(id: active) {

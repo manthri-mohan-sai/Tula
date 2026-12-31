@@ -253,7 +253,7 @@ struct ReimbursementSheet: View {
             }
             .padding(.vertical, Spacing.sm)
             TulaFormDivider()
-            TulaFormTextRow(icon: "person", label: "Who", placeholder: kind == .refund ? "e.g. Amazon, Swiggy" : "e.g. your company or a client",
+            TulaFormTextRow(icon: "person", label: "Who", placeholder: kind == .refund ? "e.g. an online store" : "e.g. your company or a client",
                             text: $draft.payer, capitalization: .words)
             let suggestions = suggestedPayers
             if !suggestions.isEmpty {

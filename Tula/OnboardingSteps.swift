@@ -535,8 +535,8 @@ struct AlertsStep: View {
                         .background(Color(light: Color(hex: "#E7F3EA"), dark: Color(hex: "#1D3324")),
                                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Messages · AX-HDFCBK").font(OB.sans(12, relativeTo: .caption)).foregroundStyle(OB.muted)
-                        Text("Rs.236.00 debited from a/c **1234 to UBER INDIA via UPI")
+                        Text("Messages · Your bank").font(OB.sans(12, relativeTo: .caption)).foregroundStyle(OB.muted)
+                        Text("Rs.236.00 debited from a/c **1234 to CITY CABS via UPI")
                             .font(OB.sans(14, relativeTo: .subheadline))
                             .foregroundStyle(OB.ink)
                             .fixedSize(horizontal: false, vertical: true)
@@ -560,7 +560,7 @@ struct AlertsStep: View {
                         .background(OB.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Tula · now").font(OB.sans(12, relativeTo: .caption)).foregroundStyle(Color(hex: "#CFC6B8"))
-                        Text("Logged Uber · Transport · \(Currency.format(236, code: currencyCode))")
+                        Text("Logged Cab · Transport · \(Currency.format(236, code: currencyCode))")
                             .font(OB.sans(14, .semibold, relativeTo: .subheadline))
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)

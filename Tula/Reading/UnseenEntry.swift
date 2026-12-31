@@ -43,7 +43,7 @@ struct UnseenEntry {
         let found = TextReader(interpreter: interpreter).readOwnWords(text).drafts
         var drafts = found.filter(\.isValid)
         guard !drafts.isEmpty else {
-            return .other(message: account == nil ? "Add an account in Tula first." : "I couldn't find an amount in that. Try “450 at Swiggy”.", isLogged: false)
+            return .other(message: account == nil ? "Add an account in Tula first." : "I couldn't find an amount in that. Try “lunch 220”.", isLogged: false)
         }
         if let category { for i in drafts.indices { drafts[i].pick(category) } }
         return .expenses(UnseenEntry(drafts: drafts, question: found.lazy.compactMap(\.question).first, meaning: interpreter.meaning))
