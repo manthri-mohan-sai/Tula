@@ -316,18 +316,19 @@ struct DeliveriesView: View {
     @PrimaryCurrency private var currencyCode
     @State private var adding = false
 
-    /// "₹1,470 owed this month · 2 due today".
+    /// "₹1,470 owed · 2 due today".
     private var summary: String {
         guard !suppliers.isEmpty else { return "" }
-        let owed = suppliers.filter { $0.loggedFrom == nil }.reduce(0) { $0 + $1.tally().due }
+        let owed = DeliveryDues(suppliers, accounts: accounts).total
         let dueToday = suppliers.filter { $0.isScheduled(.now) }.count
         var parts: [String] = []
-        if owed > 0 { parts.append("\(Currency.format(owed, code: currencyCode)) owed this month") }
+        if owed > 0 { parts.append("\(Currency.format(owed, code: currencyCode)) owed") }
         if dueToday > 0 { parts.append("\(dueToday) due today") }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
+        let dues = DeliveryDues(suppliers, accounts: accounts)
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsMetrics.cardGap) {
                 if suppliers.isEmpty {
@@ -351,7 +352,7 @@ struct DeliveriesView: View {
                             NavigationLink {
                                 SupplierDetailView(supplier: supplier)
                             } label: {
-                                supplierCard(supplier)
+                                supplierCard(supplier, dues)
                             }
                             .buttonStyle(PressableScaleStyle(scale: 0.98))
                         }
@@ -379,7 +380,7 @@ struct DeliveriesView: View {
         .onAppear { DeliveryBook.refresh(in: context) }
     }
 
-    private func supplierCard(_ supplier: Supplier) -> some View {
+    private func supplierCard(_ supplier: Supplier, _ dues: DeliveryDues) -> some View {
         let tally = supplier.loggedFrom == nil ? supplier.tally() : supplier.loggedThisMonth()
         let category = categories.first { $0.id == supplier.categoryID }
         let tint = supplier.tint(category: category)
@@ -410,7 +411,7 @@ struct DeliveriesView: View {
                             .foregroundStyle(.primary)
                             .monospacedDigit()
                         if tally.due > 0 {
-                            Text(wayToPay(supplier))
+                            Text(dues.label(for: supplier, month: tally.due, code: currencyCode))
                                 .font(.tula(.caption))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -429,11 +430,6 @@ struct DeliveriesView: View {
 
     private var emptyState: some View {
         FeatureHero(intro: .deliveries, actionTitle: "Add a Delivery", action: { adding = true })
-    }
-
-    private func wayToPay(_ s: Supplier) -> String {
-        guard s.loggedFrom != nil else { return "Settle" }
-        return "Paid from \(accounts.first { $0.id == s.accountID }?.name ?? "its account")"
     }
 
     private func subtitle(_ s: Supplier, _ t: Supplier.Tally) -> String {
@@ -631,6 +627,7 @@ struct SupplierDetailView: View {
     private var loggedCard: some View {
         let logged = supplier.loggedThisMonth()
         let account = accounts.first { $0.id == supplier.accountID }
+        let owed = DeliveryDues([supplier], accounts: accounts).total
         return Card(padding: Spacing.lg, cornerRadius: SettingsMetrics.cardRadius) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(alignment: .bottom) {
@@ -652,7 +649,10 @@ struct SupplierDetailView: View {
                     .font(.tula(.caption))
                     .foregroundStyle(.secondary)
                 }
-                Text("Logged to \(account?.name ?? "its account") on the days you mark as came. Pay from there.")
+                Text(owed > 0 ? "\(Currency.format(owed, code: currencyCode)) left to pay" : "Nothing left to pay")
+                    .font(.tula(.subheadline, weight: .semibold))
+                    .monospacedDigit()
+                Text("Each day you mark is added to \(account?.name ?? "its account"). When you pay, tap I Paid there.")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                 if let account {

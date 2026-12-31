@@ -190,9 +190,11 @@ struct DeliveriesTimelineCard: View {
     /// smaller tiles.
     var compact = false
     @Query private var categories: [Category]
+    @Query private var accounts: [Account]
     @PrimaryCurrency private var currencyCode
     @ScaledMetric(relativeTo: .caption) private var timeColumn: CGFloat = 64
     @State private var settling: Supplier?
+    @State private var payingTab: Account?
 
     private var timeWidth: CGFloat { compact ? timeColumn * 0.8 : timeColumn }
 
@@ -204,6 +206,7 @@ struct DeliveriesTimelineCard: View {
             SettleSupplierSheet(supplier: supplier, suggested: supplier.tally().due)
                 .presentationDetents([.medium])
         }
+        .sheet(item: $payingTab) { CardPaymentSheet(account: $0) }
     }
 
     private func content(now: Date) -> some View {
@@ -320,44 +323,50 @@ struct DeliveriesTimelineCard: View {
     }
 
     private func footer(_ now: Date) -> some View {
-        let owed = suppliers.reduce(0) { $0 + $1.tally(through: now).due + $1.loggedThisMonth(through: now).due }
-        // The rest are paid from the account they're logged to.
-        let owing = suppliers.filter { $0.loggedFrom == nil && $0.tally(through: now).due > 0 }
+        let month = suppliers.reduce(0) { $0 + $1.tally(through: now).due + $1.loggedThisMonth(through: now).due }
         return VStack(spacing: Spacing.sm) {
             Divider().padding(.top, Spacing.sm)
             HStack {
                 Text("\(now.formatted(.dateTime.month(.wide))) so far")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
-                Text(Currency.format(owed, code: currencyCode))
+                Text(Currency.format(month, code: currencyCode))
                     .font(.tula(.subheadline, weight: .bold))
                     .monospacedDigit()
-                    .contentTransition(.numericText(value: owed))
+                    .contentTransition(.numericText(value: month))
                 Spacer()
             }
             .frame(minHeight: 44)
-            settleButton(owing)
+            settleButton(DeliveryDues(suppliers, accounts: accounts, today: now))
         }
     }
 
     /// The card's one filled button, shown only when someone is owed, with the amount on it.
     @ViewBuilder
-    private func settleButton(_ owing: [Supplier]) -> some View {
-        let due = owing.reduce(0) { $0 + $1.tally().due }
-        let label = Text("Settle All · \(Currency.format(due, code: currencyCode))")
+    private func settleButton(_ dues: DeliveryDues) -> some View {
+        let label = Text("Settle Up · \(Currency.format(dues.total, code: currencyCode))")
             .font(.tula(.subheadline, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(Color.onBrand)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(Capsule().fill(Color.tulaBrandFallback))
             .contentShape(Capsule())
-        if owing.count == 1, let only = owing.first {
-            Button { settling = only } label: { label }
+        switch (dues.unsettled.count, dues.tabs.count) {
+        case (0, 0):
+            EmptyView()
+        case (1, 0):
+            Button { settling = dues.unsettled[0].supplier } label: { label }
                 .buttonStyle(PressableScaleStyle(scale: 0.98))
-        } else if owing.count > 1 {
+        case (0, 1):
+            Button { payingTab = dues.tabs[0].account } label: { label }
+                .buttonStyle(PressableScaleStyle(scale: 0.98))
+        default:
             Menu {
-                ForEach(owing) { supplier in
-                    Button("\(supplier.name) · \(Currency.format(supplier.tally().due, code: currencyCode))") { settling = supplier }
+                ForEach(dues.unsettled, id: \.supplier.id) { due in
+                    Button("\(due.supplier.name) · \(Currency.format(due.owed, code: currencyCode))") { settling = due.supplier }
+                }
+                ForEach(dues.tabs) { tab in
+                    Button("\(tab.account.name) · \(Currency.format(tab.owed, code: currencyCode))") { payingTab = tab.account }
                 }
             } label: { label }
         }
