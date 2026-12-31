@@ -8,6 +8,7 @@
 //  summary for the email, retrying on later launches until it's sent.
 //
 
+import CryptoKit
 import Foundation
 import Observation
 import SwiftData
@@ -25,6 +26,7 @@ final class MonthlyReportCenter {
 
     private enum Keys {
         static let archive = "reports.archive.v1"
+        static let sources = "reports.sources"
         static let dismissedCard = "reports.dismissedCardMonth"
         static let emailEnabled = "reports.emailEnabled"
         static let emailDone = "reports.emailDoneMonths"
@@ -68,7 +70,8 @@ final class MonthlyReportCenter {
         let month = MonthlyReportBuilder.monthKey(MonthlyReportBuilder.previousMonth(of: now, calendar: calendar),
                                                   calendar: calendar)
         guard dismissedCardMonth != month else { return nil }
-        return reports.first { $0.month == month }
+        // Someone who started this month has nothing to look back on.
+        return reports.first { $0.month == month && $0.transactions > 0 }
     }
 
     func dismissHomeCard(_ report: MonthlyReport) {
@@ -82,8 +85,8 @@ final class MonthlyReportCenter {
 
     // MARK: Build
 
-    /// Builds last month's report if it isn't stored yet, then keeps the
-    /// notification and email in sync. Safe to call often.
+    /// Builds last month's report if it isn't stored yet or its expenses have
+    /// changed since, then keeps the notification and email in sync. Safe to call often.
     func runIfNeeded(container: ModelContainer, now: Date = .now, calendar: Calendar = .current) async {
         self.container = container
         let previous = MonthlyReportBuilder.previousMonth(of: now, calendar: calendar)
@@ -91,7 +94,7 @@ final class MonthlyReportCenter {
         // Build last month, and rebuild any stored report from before the
         // v1.4 story (no verdict) so it gets wins / worth a look too.
         var months: [Date] = []
-        if !reports.contains(where: { $0.month == key }) {
+        if !reports.contains(where: { $0.month == key }) || isOutOfDate(key, in: ModelContext(container), calendar: calendar) {
             months.append(previous)
         }
         // Once, so reports saved before "Paid back" existed gain it.
@@ -99,26 +102,63 @@ final class MonthlyReportCenter {
         let rebuildAll = !UserDefaults.standard.bool(forKey: paidBackKey)
         if rebuildAll { UserDefaults.standard.set(true, forKey: paidBackKey) }
         for stale in reports where rebuildAll || stale.verdict == nil || stale.recap == nil {
-            if let date = DayKey.date(from: stale.month + "-15", calendar: calendar) {
+            if stale.month != key, let date = DayKey.date(from: stale.month + "-15", calendar: calendar) {
                 months.append(date)
             }
         }
         if !months.isEmpty {
             let context = ModelContext(container)
-            for month in months {
-                store(MonthlyReportBuilder.build(
-                    month: month,
-                    context: context,
-                    noSpendRaw: defaults.string(forKey: "noSpendDaysRaw") ?? "",
-                    currency: defaults.string(forKey: "primaryCurrencyCode") ?? "INR",
-                    calendar: calendar,
-                    privacy: Self.privacyMode
-                ))
-            }
+            for month in months { rebuild(month, in: context, calendar: calendar) }
         }
         scheduleNotification(now: now, calendar: calendar)
         scheduleBackgroundBuild(now: now, calendar: calendar)
         await submitPendingEmails(now: now, calendar: calendar)
+    }
+
+    /// An expense added, changed or synced after its month's report was built belongs in that report.
+    func refreshChanged(calendar: Calendar = .current) async {
+        guard let container else { return }
+        let context = ModelContext(container)
+        for month in reports.map(\.month) where isOutOfDate(month, in: context, calendar: calendar) {
+            guard let date = DayKey.date(from: month + "-15", calendar: calendar) else { continue }
+            rebuild(date, in: context, calendar: calendar)
+            await Task.yield()
+        }
+    }
+
+    private func rebuild(_ month: Date, in context: ModelContext, calendar: Calendar) {
+        let report = MonthlyReportBuilder.build(
+            month: month,
+            context: context,
+            noSpendRaw: defaults.string(forKey: "noSpendDaysRaw") ?? "",
+            currency: defaults.string(forKey: "primaryCurrencyCode") ?? "INR",
+            calendar: calendar,
+            privacy: Self.privacyMode
+        )
+        store(report)
+        var sources = defaults.dictionary(forKey: Keys.sources) as? [String: String] ?? [:]
+        sources = sources.filter { source in reports.contains { $0.month == source.key } }
+        sources[report.month] = Self.source(of: month, in: context, calendar: calendar)
+        defaults.set(sources, forKey: Keys.sources)
+    }
+
+    private func isOutOfDate(_ month: String, in context: ModelContext, calendar: Calendar) -> Bool {
+        guard let date = DayKey.date(from: month + "-15", calendar: calendar) else { return false }
+        return (defaults.dictionary(forKey: Keys.sources) as? [String: String])?[month] != Self.source(of: date, in: context, calendar: calendar)
+    }
+
+    /// Changes when an expense of the month, or of the one it's compared with, does.
+    static func source(of month: Date, in context: ModelContext, calendar: Calendar) -> String {
+        guard let interval = calendar.dateInterval(of: .month, for: month),
+              let from = calendar.date(byAdding: .month, value: -1, to: interval.start) else { return "" }
+        let end = interval.end
+        let expenses = (try? context.fetch(FetchDescriptor<Expense>(predicate: #Predicate { $0.date >= from && $0.date < end }))) ?? []
+        let rows = expenses.map { expense in
+            let shares = CategoryShare.split(expense).map { "\($0.categoryID?.uuidString ?? "-")=\($0.amount)" }.sorted()
+            return ([expense.id.uuidString, "\(expense.spendAmount)", "\(expense.date.timeIntervalSince1970)", expense.merchant ?? "",
+                     expense.category?.name ?? ""] + shares).joined(separator: "|")
+        }
+        return SHA256.hash(data: Data(rows.sorted().joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Something was marked (un)private or the report option changed:
@@ -129,14 +169,7 @@ final class MonthlyReportCenter {
         let context = ModelContext(container)
         for report in reports {
             guard let date = DayKey.date(from: report.month + "-15", calendar: calendar) else { continue }
-            store(MonthlyReportBuilder.build(
-                month: date,
-                context: context,
-                noSpendRaw: defaults.string(forKey: "noSpendDaysRaw") ?? "",
-                currency: report.currency,
-                calendar: calendar,
-                privacy: Self.privacyMode
-            ))
+            rebuild(date, in: context, calendar: calendar)
         }
     }
 
@@ -161,6 +194,10 @@ final class MonthlyReportCenter {
         let content = UNMutableNotificationContent()
         content.title = "Tula"
         if let report = reports.first(where: { $0.month == key }) {
+            if report.transactions == 0 {
+                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.notificationID])
+                return
+            }
             content.body = Self.notificationBody(report: report, monthName: monthName, calendar: calendar)
         } else {
             content.body = "Your \(monthName) report is ready — see where your money went."
@@ -209,11 +246,22 @@ final class MonthlyReportCenter {
     // MARK: Background build
 
     func scheduleBackgroundBuild(now: Date = .now, calendar: Calendar = .current) {
-        guard let monthStart = calendar.dateInterval(of: .month, for: now)?.start,
-              let nextFirst = calendar.date(byAdding: .month, value: 1, to: monthStart) else { return }
+        guard let next = Self.nextBackgroundBuild(after: now, calendar: calendar) else { return }
         let request = BGAppRefreshTaskRequest(identifier: Self.backgroundTaskID)
-        request.earliestBeginDate = nextFirst.addingTimeInterval(5 * 60)
+        request.earliestBeginDate = next
         try? BGTaskScheduler.shared.submit(request)
+    }
+
+    /// Just after midnight on the 1st, for the notification, then after 9:00, for the email.
+    static func nextBackgroundBuild(after now: Date, calendar: Calendar) -> Date? {
+        guard let monthStart = calendar.dateInterval(of: .month, for: now)?.start else { return nil }
+        if let morning = emailTime(inMonthOf: now, calendar: calendar), now < morning { return morning.addingTimeInterval(5 * 60) }
+        return calendar.date(byAdding: .month, value: 1, to: monthStart)?.addingTimeInterval(5 * 60)
+    }
+
+    /// The email goes once and can't be corrected, so the last evening's expenses get the night to be added.
+    static func emailTime(inMonthOf now: Date, calendar: Calendar) -> Date? {
+        calendar.dateInterval(of: .month, for: now).flatMap { calendar.date(bySettingHour: 9, minute: 0, second: 0, of: $0.start) }
     }
 
     // MARK: Email (opt-in)
@@ -260,7 +308,10 @@ final class MonthlyReportCenter {
 
         let eligible = Self.eligibleMonths(now: now, calendar: calendar)
         var done = Set(defaults.stringArray(forKey: Keys.emailDone) ?? [])
-        for report in reports where eligible.contains(report.month) && !done.contains(report.month) {
+        let lastMonth = MonthlyReportBuilder.monthKey(MonthlyReportBuilder.previousMonth(of: now, calendar: calendar), calendar: calendar)
+        let isTooEarly = Self.emailTime(inMonthOf: now, calendar: calendar).map { now < $0 } ?? false
+        for report in reports where eligible.contains(report.month) && !done.contains(report.month) && report.transactions > 0 {
+            if isTooEarly, report.month == lastMonth { continue }
             // The email supports INR only (CONTRACT.md v1.3); other
             // currencies stay in-app.
             guard report.currency == "INR" else {

@@ -62,6 +62,7 @@ struct MonthlyReportHomeCard: View {
                 card(report)
             }
             .buttonStyle(PressableScaleStyle(scale: 0.98))
+            .task(id: SpendingIndex.shared.version) { await center.refreshChanged() }
         }
     }
 
@@ -749,6 +750,7 @@ struct MonthlyReportsListView: View {
         }
         .navigationTitle("Reports")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: SpendingIndex.shared.version) { await center.refreshChanged() }
     }
 }
 

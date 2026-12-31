@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Tula
 
@@ -205,5 +206,38 @@ struct MonthlyReportTests {
     func eligibleMonths() {
         let months = MonthlyReportCenter.eligibleMonths(now: TestCalendar.day(2027, 1, 1), calendar: calendar)
         #expect(months == ["2026-12", "2026-11", "2026-10"])
+    }
+
+    @Test("the email waits for the morning of the 1st, and the background wake follows it")
+    func newYearMorning() throws {
+        let nine = try #require(calendar.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 9)))
+        let midnight = TestCalendar.day(2027, 1, 1, hour: 0)
+        #expect(MonthlyReportCenter.emailTime(inMonthOf: midnight, calendar: calendar) == nine)
+        #expect(MonthlyReportCenter.nextBackgroundBuild(after: TestCalendar.day(2026, 12, 31), calendar: calendar) == midnight.addingTimeInterval(300))
+        #expect(MonthlyReportCenter.nextBackgroundBuild(after: midnight.addingTimeInterval(600), calendar: calendar) == nine.addingTimeInterval(300))
+        #expect(MonthlyReportCenter.nextBackgroundBuild(after: nine.addingTimeInterval(600), calendar: calendar)
+                == TestCalendar.day(2027, 2, 1, hour: 0).addingTimeInterval(300))
+    }
+
+    @Test("an expense added after the report was built is noticed, one from the new month isn't")
+    func lateExpense() throws {
+        let context = ModelContext(try ModelContainer(for: SharedStorage.schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+        let december = TestCalendar.day(2026, 12, 15)
+        func source() -> String { MonthlyReportCenter.source(of: december, in: context, calendar: calendar) }
+        func add(_ amount: Double, _ date: Date) -> Expense {
+            let expense = Expense(amount: amount, date: date, merchant: nil, note: nil, source: .manual, category: nil, account: nil)
+            context.insert(expense)
+            return expense
+        }
+        let lunch = add(200, TestCalendar.day(2026, 12, 3))
+        let built = source()
+        #expect(source() == built)
+        _ = add(90, TestCalendar.day(2027, 1, 1))
+        #expect(source() == built)
+        _ = add(1_500, TestCalendar.day(2026, 12, 31, hour: 21))
+        let withDinner = source()
+        #expect(withDinner != built)
+        lunch.amount = 250
+        #expect(source() != withDinner)
     }
 }
