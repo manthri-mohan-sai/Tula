@@ -126,7 +126,8 @@ struct EntrySegmenter {
 
     private func hasLaterContent(_ s: ArraySlice<EntryElement>, _ price: Int) -> Bool {
         // "at Burger King" after the price is the shop, not another thing bought.
-        s[price...].prefix { if case .marker = $0 { return false }; return true }
+        // "300 for petrol" is another thing bought.
+        s[price...].prefix { if case .marker(let m) = $0 { return m == "for" }; return true }
             .contains { switch $0 { case .word, .brand: return true; default: return false } }
     }
 }

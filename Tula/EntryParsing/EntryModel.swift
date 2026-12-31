@@ -19,6 +19,8 @@ struct EntryQuestion: Equatable {
         case reading
         /// Stated total and parts disagree, or a unit price has no count.
         case arithmetic
+        /// A figure the reading has no place for.
+        case unexplained
         case account, date
     }
     var kind: Kind

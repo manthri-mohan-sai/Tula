@@ -186,6 +186,7 @@
 				EntryParsing/EntryTokenizer.swift,
 				EntryParsing/ExpenseDraft.swift,
 				EntryParsing/ExpenseInterpreter.swift,
+				EntryParsing/FigureLedger.swift,
 				EntryParsing/IndianPhonetics.swift,
 				"EntryParsing/ItemRules+Draft.swift",
 				"EntryParsing/LineItem+ItemDraft.swift",

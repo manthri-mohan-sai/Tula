@@ -45,8 +45,20 @@ struct EntryParser {
         }
 
         let (intent, note) = readIntent(sentence, annotated)
-        return ParsedEntry(intent: intent, drafts: drafts, alternative: alternative,
-                           note: note ?? (drafts.isEmpty ? nil : doubtSpending(sentence, drafts, category)))
+        let entry = ParsedEntry(intent: intent, drafts: drafts, alternative: alternative,
+                                note: note ?? (drafts.isEmpty ? nil : doubtSpending(sentence, drafts, category)))
+        return askingAboutLostFigures(entry, tokens)
+    }
+
+    /// The last word before anything can save: a figure nobody accounted for is asked about, never dropped.
+    private func askingAboutLostFigures(_ entry: ParsedEntry, _ tokens: [EntryToken]) -> ParsedEntry {
+        guard case .save = entry.disposition else { return entry }
+        let ledger = FigureLedger(drafts: entry.drafts, units: lexicon.units, accountDigits: Set(accounts.compactMap(\.last4Digits)))
+        guard let lost = ledger.unexplained(tokens).first else { return entry }
+        var asking = entry
+        asking.drafts[0].amount.confidence = .low
+        asking.drafts[0].amount.question = EntryQuestion(kind: .unexplained, text: "What is the \(lost) for?")
+        return asking
     }
 
     /// Shops the person has saved, and shops whose name holds a number or an "&": these need protecting before figures are read.

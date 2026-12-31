@@ -89,7 +89,7 @@ struct ParserLexicon: Codable {
     var referenceWords: Set<String> = ["number", "otp", "ref", "invoice", "id", "txn", "code", "seat", "flat", "sector", "platform", "pin", "gst"]
 
     /// The same, but these are also things people pay for: "table 900".
-    var pricedReferences: Set<String> = ["table", "room"]
+    var pricedReferences: Set<String> = ["token", "table", "room"]
     var routeWords: Set<String> = ["bus", "train", "route"]
     var fareWords: Set<String> = ["ticket", "pass", "fare", "bus"]
 

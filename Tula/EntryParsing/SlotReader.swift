@@ -58,9 +58,14 @@ struct SlotReader {
                 if strong { parts[i + 1].startsAfresh = true }
             }
         }
+        askAboutCounts(&parts)
         parts = putInside(parts)
         if let q = decoded.question { parts[0].question = parts[0].question ?? EntryQuestion(kind: .twoPrices, text: q) }
         let verdicts = zip(parts, parts.dropFirst()).map { pair($0, $1, inList: parts.count > 2) }
+        if let whole = asBreakdown(parts) {
+            parts[0].question = parts[0].question ?? EntryQuestion(kind: .partOfTotal, text: "Is the rest part of the \(plain(parts[0].amount))?")
+            return (drafts(joined(parts, verdicts, unsureIsOne: false)), drafts(whole))
+        }
         let shown = drafts(joined(parts, verdicts, unsureIsOne: false))
         if verdicts.contains(.unsure) { return (shown, drafts(joined(parts, verdicts, unsureIsOne: true))) }
         if verdicts.contains(.one) { return (shown, drafts(parts)) }
@@ -69,6 +74,15 @@ struct SlotReader {
             return (shown, share(parts.map { finish(Bill(parts: [$0], amount: $0.amount, items: $0.items, question: nil)) }, bills: parts.map { [$0] }))
         }
         return (shown, [])
+    }
+
+    /// "onions 80 and 1 coconut", "grocery 640 4 bags": after a price that follows its noun, a tiny figure in front of one
+    /// is more likely how many than how much.
+    private func askAboutCounts(_ parts: inout [Part]) {
+        guard let head = parts.first, !head.priceLeads else { return }
+        for i in parts.indices.dropFirst() where parts[i].priceLeads && !parts[i].namedByMarker && !parts[i].hasCurrency && parts[i].amount < 10 {
+            parts[i].question = parts[i].question ?? EntryQuestion(kind: .twoPrices, text: "Is \(plain(parts[i].amount)) a count, or a price?")
+        }
     }
 
     /// "650 for meals of which 350 non veg and 300 veg and 220 for lunch": the parts go inside the 650, up to where they
@@ -115,6 +129,17 @@ struct SlotReader {
             out.append(whole); i = end
         }
         return out
+    }
+
+    /// "trip 900, 400 hotel and 300 cab": a list keeps one word order. When it turns after the first figure and the rest
+    /// fits inside that figure, the rest may be what it was made of.
+    private func asBreakdown(_ parts: [Part]) -> [Part]? {
+        guard parts.count > 2, !parts.contains(where: { $0.saysTotal || $0.isPart || $0.items.isEmpty }) else { return nil }
+        let head = parts[0], rest = parts.dropFirst()
+        func order(_ p: Part) -> [Bool] { [p.priceLeads, p.namedByMarker] }
+        guard rest.allSatisfy({ order($0) != order(head) && $0.priceLeads && !$0.namedByMarker && $0.merchant == nil }),
+              rest.reduce(0, { $0 + $1.amount }) < head.amount else { return nil }
+        return putInside([head] + rest.map { var p = $0; p.isPart = true; return p })
     }
 
     /// Another part, unless it has its own shop or is clearly a different kind of spending.
