@@ -104,6 +104,21 @@ struct TextReader {
                            notice: drafts.isEmpty ? "Couldn't find an amount. Enter it below." : nil)
     }
 
+    /// For a message that was turned down but the person says is a spend: what it holds, to be checked. Nothing in it
+    /// is certain, so even a lone figure waits for a yes.
+    func readAnyway(_ message: String) -> ExpenseDraft {
+        let text = withoutLinks(message)
+        var seen = Set<Double>()
+        let figures = MoneyFigure.all(in: text)
+            .filter { $0.role != .reference && ($0.isMarked || $0.role != .unlabelled) && AmountLimits.isAcceptable($0.value) && seen.insert($0.value).inserted }
+        var draft = draft(text, amount: figures.count == 1 ? figures[0].value : 0, shop: ShopName(in: text, rules: interpreter.merchantRules).name,
+                          date: nil, last4: nil)
+        draft.confidence.amount = .low
+        draft.amountChoices = figures.count > 1 ? Array(figures.map(\.value).prefix(4)) : []
+        draft.question = figures.count == 1 ? "Is this what you paid?" : figures.isEmpty ? "How much was it?" : "Which amount did you pay?"
+        return draft
+    }
+
     // MARK: Pieces
 
     private func draft(_ text: String, amount: Double, shop: String?, date: Date?, last4: String?) -> ExpenseDraft {

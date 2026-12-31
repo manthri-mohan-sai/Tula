@@ -92,6 +92,24 @@ struct SharedTextReviewTests {
         #expect(unread.rows.count == 1 && unread.ready.isEmpty && unread.notice != nil)
     }
 
+    @Test("added anyway, it starts from what the message says, and waits for a yes")
+    func anyway() throws {
+        let one = review("Your Zomato order #7712 was cancelled by the restaurant. ₹412 will be refunded to your original payment method.")
+        #expect(one.rows.isEmpty)
+        one.addAnyway()
+        #expect(one.rows[0].draft.amount == 412 && one.rows[0].draft.merchant == "Zomato" && one.ready.isEmpty && one.notice == nil)
+        one.confirm(one.rows[0].id)
+        #expect(one.ready.count == 1)
+
+        let several = review("Estimate for painting 2BHK: labour ₹18,000, material ₹22,500, total ₹40,500. Work starts after confirmation.")
+        several.addAnyway()
+        #expect(several.rows[0].draft.amount == 0 && several.rows[0].draft.amountChoices.contains(40_500) && several.ready.isEmpty)
+
+        let none = review("see you at the party")
+        none.addAnyway()
+        #expect(none.rows[0].draft.amount == 0 && none.rows[0].question != nil)
+    }
+
     @Test("a link has no amount in it")
     func link() { #expect(review("https://shop.example/item/7781?price=499").rows.isEmpty) }
 

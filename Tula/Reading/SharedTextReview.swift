@@ -62,6 +62,12 @@ final class SharedTextReview {
 
     // MARK: Changing
 
+    /// Turned down as not a payment, but the person knows better: filled in with what the message says, to be checked.
+    func addAnyway() {
+        rows.append(row(TextReader(interpreter: interpreter).readAnyway(text)))
+        notice = nil
+    }
+
     func addByHand() {
         let blank = ExpenseDraft(amount: 0, date: interpreter.referenceDate, account: interpreter.defaultAccount, rawInput: text,
                                  confidence: ParseConfidence(amount: .low, merchant: .low, category: .low, account: .medium))

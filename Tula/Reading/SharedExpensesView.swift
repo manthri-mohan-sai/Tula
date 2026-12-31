@@ -21,7 +21,7 @@ struct SharedExpensesView: View {
                                           focused: $focused)
                     }
                     if review.rows.isEmpty {
-                        quietButton("Add it anyway", icon: "plus") { review.addByHand() }
+                        quietButton("Add it anyway", icon: "plus") { review.addAnyway() }
                     } else if !review.alternative.isEmpty {
                         quietButton(review.alternative.count == 1 ? "Make it one expense" : "Make it \(review.alternative.count) expenses",
                                     icon: "arrow.triangle.branch") { review.switchReading() }
