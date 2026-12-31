@@ -26,11 +26,18 @@ extension ExpenseDraft {
         result.note = note ?? other.note
         result.rawInput = rawInput == other.rawInput ? rawInput : [rawInput, other.rawInput].filter { !$0.isEmpty }.joined(separator: ", ")
 
-        // An unanswered question stays, with its answers now being answers for the whole.
-        result.question = question ?? other.question
-        result.amountChoices = (amountChoices.map { $0 + other.amount } + other.amountChoices.map { $0 + amount })
-            .map(Self.cents).filter { $0 != result.amount }
+        // Unanswered questions stay, with their answers now being answers for the whole: every pair of what the two could be.
+        let asked = [question, other.question].compactMap { $0 }
+        result.question = asked.isEmpty ? nil : asked.count == 2 && asked[0] != asked[1] ? asked.joined(separator: " ") : asked[0]
+        result.amountChoices = ([amount] + amountChoices).flatMap { mine in ([other.amount] + other.amountChoices).map { Self.cents(mine + $0) } }
+            .reduce(into: []) { if $1 != result.amount, !$0.contains($1) { $0.append($1) } }
         result.confidence.amount = min(confidence.amount, other.confidence.amount)
+        result.otherQuestions += other.otherQuestions.filter { !otherQuestions.contains($0) }
+        if !Calendar.current.isDate(date, inSameDayAs: other.date) {
+            let days = [date, other.date].map { $0.formatted(.dateTime.day().month(.abbreviated)) }
+            result.otherQuestions.append(EntryQuestion(kind: .date, text: "\(days[0]), or \(days[1])?"))
+        }
+        result.question = result.question ?? result.waitingQuestion
 
         if let picked = [self, other].first(where: \.categoryPicked)?.category {
             result.pick(picked)
@@ -50,9 +57,12 @@ extension ExpenseDraft {
         let isComplete = !edited.isEmpty && edited.allSatisfy { $0.linePrice != nil }
         // "Items add up to 1300, not 1200" is about these prices, so it is asked again or settled.
         if question != nil, before != amount, amountChoices.contains(before) {
-            question = now == amount || now == 0 ? nil : "Items add up to \(EntryParser.plain(now)), not \(EntryParser.plain(amount))"
-            amountChoices = question == nil ? [] : [now]
-            confidence.amount = question == nil ? .high : .low
+            if now == amount || now == 0 {
+                settle(amount: amount)
+            } else {
+                question = "Items add up to \(EntryParser.plain(now)), not \(EntryParser.plain(amount))"
+                amountChoices = [now]
+            }
         } else if isComplete, now > 0, now != amount, amount <= 0 || before == amount {
             settle(amount: now)
         }
@@ -73,9 +83,10 @@ extension ExpenseDraft {
             let own = merchant.flatMap { $0.isEmpty || $0 == shop ? nil : $0 }
             return [ItemDraft(name: own ?? category?.name ?? merchant ?? "Item", linePrice: amount)]
         }
-        guard items.count == 1, items[0].linePrice == nil else { return items }
+        guard items.count == 1 else { return items }
         var only = items[0]
-        only.linePrice = amount
+        // While the amount is in doubt, so is the price.
+        only.linePrice = question != nil && !amountChoices.isEmpty ? nil : only.linePrice ?? amount
         return [only]
     }
 

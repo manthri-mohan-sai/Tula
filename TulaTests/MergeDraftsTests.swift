@@ -55,6 +55,59 @@ struct MergeDraftsTests {
         #expect(one.amountChoices == [1350])
     }
 
+    @Test("two doubtful amounts: every total is offered, and no price is made up")
+    func twoQuestions() throws {
+        var milk = try draft("milk 60"), tea = try draft("tea 15")
+        (milk.question, milk.amountChoices) = ("60 or 16?", [16])
+        (tea.question, tea.amountChoices) = ("15 or 50?", [50])
+        let one = milk.merged(with: tea, interpreter: interpreter)
+        #expect(one.question == "60 or 16? 15 or 50?")
+        #expect(one.amountChoices == [110, 31, 66])
+        #expect(one.items.allSatisfy { $0.linePrice == nil })
+    }
+
+    @Test("two days ask which one, and choosing a date answers it")
+    func days() throws {
+        var one = try draft("tea 20").merged(with: draft("chips 60 yesterday"), interpreter: interpreter)
+        #expect(one.amount == 80 && one.question != nil)
+        one.settle(amount: 85)
+        #expect(one.question != nil)
+        one.answer(.date)
+        #expect(one.question == nil)
+    }
+
+    @Test("the account and the day are both asked, whatever is answered first")
+    func accountAndDay() throws {
+        let tea = try draft("tea 20").merged(with: draft("chips 60 yesterday"), interpreter: interpreter)
+        var one = tea.merged(with: try draft("milk 60 using canara"), interpreter: interpreter)
+        one.answer(.date)
+        #expect(one.question?.localizedCaseInsensitiveContains("canara") == true)
+        one.settle(amount: 150)
+        #expect(one.question?.localizedCaseInsensitiveContains("canara") == true)
+        one.answer(.account)
+        #expect(one.question == nil)
+    }
+
+    @Test("editing the items doesn't answer a question about the account")
+    func itemsAndAccount() throws {
+        var party = try draft("Spent 1200 for dinner of which 600 for meals, 200 for drinks, 300 for mojito, 200 for tip using canara")
+        var items = party.items
+        items[1].linePrice = 500
+        party.replaceItems(items, interpreter: interpreter)
+        #expect(party.question?.localizedCaseInsensitiveContains("canara") == true)
+        #expect(party.amount == 1200)
+    }
+
+    @Test("a new amount doesn't answer a question about the account")
+    func accountQuestion() throws {
+        var milk = try draft("milk 60 using canara")
+        #expect(milk.question != nil)
+        milk.settle(amount: 65)
+        #expect(milk.question != nil)
+        milk.answer(.account)
+        #expect(milk.question == nil)
+    }
+
     @Test("a category the person picked is kept")
     func picked() throws {
         var milk = try draft("milk 60")

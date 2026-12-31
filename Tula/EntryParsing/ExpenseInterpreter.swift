@@ -51,6 +51,7 @@ struct ExpenseInterpreter {
 
     private func draft(_ entry: EntryDraft, _ text: String) -> ExpenseDraft {
         let assumed = entry.account.confidence == .low && entry.account.question == nil
+        let others = [entry.date.question, entry.account.question].compactMap { $0 }
         return ExpenseDraft(
             amount: entry.amount.value,
             date: entry.date.value,
@@ -62,9 +63,10 @@ struct ExpenseInterpreter {
             rawInput: text,
             confidence: ParseConfidence(amount: entry.amount.confidence, merchant: entry.merchant.confidence, category: entry.category.confidence,
                                         account: assumed && entry.account.value != nil ? .medium : entry.account.confidence),
-            question: (entry.amount.question ?? entry.date.question ?? entry.account.question)?.text
+            question: (entry.amount.question ?? others.first)?.text
                 ?? (entry.groupingUnsure ? "One bill or separate expenses?" : nil),
-            amountChoices: entry.amountChoices, categoryChoices: entry.categoryChoices)
+            amountChoices: entry.amountChoices, categoryChoices: entry.categoryChoices,
+            otherQuestions: others)
     }
 }
 

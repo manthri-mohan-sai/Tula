@@ -106,6 +106,12 @@ struct SlotReader {
                 if sum >= whole.amount { break }
             }
             let first = input[i], filled = end > i + 1
+            // "Dinner 900 with 400 biryani. Petrol 500" adds up by chance. What doesn't read like the rest of the list is asked about.
+            let strays = filled ? input[(i + 1)..<end].filter { !isSurelyInside($0, after: first, whole: whole) } : []
+            if let stray = strays.first {
+                whole.question = whole.question ?? EntryQuestion(kind: .partOfTotal, text: "Is \(plain(stray.amount)) part of the \(plain(whole.amount))?")
+                whole.choices.append(strays.reduce(whole.amount) { $0 + $1.amount })
+            }
             // "with 400 biryani and 300 starters" is one list; "and 220 for lunch" starts something of its own.
             var listed = first.amount
             while !filled, first.startsList, end < input.count, !input[end].isPart, !input[end].startsAfresh, !input[end].namedByMarker,
@@ -170,6 +176,16 @@ struct SlotReader {
         guard rest.allSatisfy({ order($0) != order(head) && $0.priceLeads && !$0.namedByMarker && $0.merchant == nil }),
               rest.reduce(0, { $0 + $1.amount }) < head.amount else { return nil }
         return putInside([head] + rest.map { var p = $0; p.isPart = true; return p })
+    }
+
+    /// "350 for non veg, 300 for veg" is one way of saying it, whatever they are. Said another way, only the same kind of
+    /// spending in the same sentence is.
+    private func isSurelyInside(_ p: Part, after first: Part, whole: Part) -> Bool {
+        guard !p.startsAfresh || p.afterComma else { return false }
+        if first.namedByMarker && p.namedByMarker || p.isPart || mayBeInside(p, whole) { return true }
+        // "chicken" alone is groceries, on a bill for food it isn't.
+        let kinds = [p.items.map(\.name), whole.about ?? whole.items.map(\.name)].map { category.of(items: $0)?.name }
+        return p.merchant == nil && kinds.allSatisfy { ["Food", "Groceries"].contains($0) }
     }
 
     /// Another part, unless it has its own shop or is clearly a different kind of spending.

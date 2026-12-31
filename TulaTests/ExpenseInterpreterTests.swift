@@ -323,6 +323,16 @@ struct ExpenseInterpreterTests {
         #expect(reading.question?.hasPrefix("Items add up to") == true)
     }
 
+    @Test("another expense that happens to fill the total is asked about, not swallowed", arguments: [
+        ("Dinner 900 with 400 biryani. Petrol 500", 1400), ("movie 800 with 300 popcorn, parking 100, dinner 400", 1300),
+        ("dinner 900 with 400 biryani 200 starters. petrol 300", 1200),
+    ] as [(String, Double)])
+    func filledByChance(text: String, withIt: Double) throws {
+        let reading = read(text)
+        #expect(reading.question != nil)
+        #expect(try #require(reading.drafts.first).amountChoices.contains(withIt))
+    }
+
     @Test("a list of parts that adds up needs no question")
     func partsThatAddUp() {
         let reading = read("Spend 1200 for dinner party, of which 500 for meals, 200 is for the drinks, 300 is for mojito, 200 is for the tip.")
