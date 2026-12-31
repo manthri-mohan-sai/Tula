@@ -894,6 +894,7 @@ enum BackupManager {
 
     @MainActor
     private static func wipeAll(in context: ModelContext) throws {
+        ImportHistory.erase()
         // Entries cascade with their ledger.
         for debt in (try? context.fetch(FetchDescriptor<Debt>())) ?? [] {
             context.delete(debt)

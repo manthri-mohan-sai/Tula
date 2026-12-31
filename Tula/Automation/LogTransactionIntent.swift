@@ -308,7 +308,7 @@ enum TransactionLogger {
 
     /// User-defined merchant rules win over the generic classifier — an
     /// explicit rule is the user telling us the answer.
-    private static func resolveCategory(
+    static func resolveCategory(
         merchant: String?,
         message: String,
         categories: [Category],
@@ -384,6 +384,10 @@ extension PaymentAlert {
     /// Compared with what the earlier alert said, not with the expense: the person may have renamed it since, and an
     /// alert without a card number is filed under an account it never named.
     func isAbout(_ expense: Expense) -> Bool {
+        if expense.source == .imported {
+            guard let text = expense.rawInput else { return false }
+            return isAbout(imported: text, amount: expense.amount, date: expense.date, merchant: expense.merchant, last4: expense.account?.last4Digits)
+        }
         guard let message = expense.rawInput, BankMessageParser.looksLikeBankAlert(message),
               let transaction = BankMessageParser.parse(message), transaction.isLoggableExpense else { return false }
         return isSamePayment(as: PaymentAlert(message, transaction, receivedAt: expense.createdAt))

@@ -1035,6 +1035,7 @@ final class CloudSyncCenter {
         func purge<T: PersistentModel>(_ type: T.Type) throws {
             for model in try context.fetch(FetchDescriptor<T>()) { context.delete(model) }
         }
+        ImportHistory.erase()
         try purge(DebtEntry.self)
         try purge(LineItem.self)
         try purge(EnrichmentTask.self)

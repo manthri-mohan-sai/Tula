@@ -40,6 +40,8 @@ struct ImportTests {
     @Test("ways of writing a date", arguments: [
         ("4 Mar 2026", "2026-03-04 00:00"), ("04-Mar-26", "2026-03-04 00:00"), ("25/03/26", "2026-03-25 00:00"), ("2026-03-25 18:45", "2026-03-25 18:45"),
         ("25/03/2026 6:45 PM", "2026-03-25 18:45"), ("2026-03-25T18:45:10", "2026-03-25 18:45"), ("Mar 4, 2026", "2026-03-04 00:00"),
+        ("25/03/2026, 18:45:10", "2026-03-25 18:45"), ("25/03/2026, 6:45:10 pm", "2026-03-25 18:45"), ("25/03/2026 6:45PM", "2026-03-25 18:45"), ("Mar 25, 2026, 6:45pm", "2026-03-25 18:45"),
+        ("4 Sept 2026", "2026-09-04 00:00"), ("04-Sept-26", "2026-09-04 00:00"), ("Sept 4, 2026", "2026-09-04 00:00"),
     ])
     func dateForms(text: String, is expected: String) { #expect(ImportTable.dates([text], region: .init("IN")).first.flatMap { $0 }.map(day) == expected) }
 
@@ -111,13 +113,18 @@ struct ImportTests {
     func workbook() throws {
         let sheets = try ExcelReader.sheets(in: Self.workbook)
         #expect(sheets == [ExcelReader.Sheet(name: "Expenses", rows: [
-            ["Date", "Amount", "", "Shop"], ["2026-03-04", "1234.5", "", "Lakshmi & Sons"], ["2026-03-25 18:45", "0.30000000000000004", "", "Udupi"],
+            ["Date", "Amount", "", "Shop"], ["2026-03-04", "1234.5", "", "Lakshmi & Sons"], ["2026-03-25 18:45", "0.3", "", "Udupi"],
         ])])
         let table = ImportTable.fromHeader(try #require(sheets.first).rows), rows = ImportManager.parseGeneric(table, mapping: ImportTable.suggestedMapping(table[0])).rows
         #expect(rows.map(\.amount) == [1234.5, 0.3])
         #expect(rows.map(\.merchant) == ["Lakshmi & Sons", "Udupi"])
         #expect(rows.map { day($0.date) } == ["2026-03-04 00:00", "2026-03-25 18:45"])
     }
+
+    @Test("a moment before midnight is the next day, without a time", arguments: [
+        (46_085.0, "2026-03-04"), (46_085.99999, "2026-03-04 23:59"), (46_085.999995, "2026-03-05"), (46_085.9999999999, "2026-03-05"), (0.78125, "18:45"),
+    ])
+    func serials(serial: Double, is expected: String) { #expect(ExcelReader.text(ofSerial: serial, startsIn1904: false) == expected) }
 
     @Test("Tula's own export")
     func tula() throws {
@@ -136,7 +143,7 @@ struct ImportTests {
 
     @Test("what isn't a workbook says why, and damage never crashes")
     func broken() throws {
-        #expect(throws: ExcelReader.Problem.oldOrLocked) { try ExcelReader.sheets(in: Data([0xD0, 0xCF, 0x11, 0xE0, 0, 0])) }
+        #expect(throws: ExcelReader.Problem.notExcel) { try ExcelReader.sheets(in: Data([0xD0, 0xCF, 0x11, 0xE0, 0, 0])) }
         #expect(throws: ExcelReader.Problem.notExcel) { try ExcelReader.sheets(in: Data("hello".utf8)) }
         for cut in 0..<Self.workbook.count { _ = try? ExcelReader.sheets(in: Self.workbook.prefix(cut)) }
         // The list of files at the end, and the first file's own header.

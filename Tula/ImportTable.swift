@@ -8,7 +8,8 @@ nonisolated enum ImportTable {
 
     /// Commas, semicolons (Excel in much of Europe) or tabs. Quoted fields can hold any of them, and line breaks.
     static func rows(fromCSV text: String) -> [[String]] {
-        let text = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        // One bank separates with "~|~", and another writes ="0012" so that Excel keeps the zeros.
+        let text = (text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text).replacingOccurrences(of: "~|~", with: "\t")
         let separator = Self.separator(in: text)
         var rows: [[String]] = [], row: [String] = [], field = "", isQuoted = false
         func endField() { row.append(field.trimmingCharacters(in: .whitespacesAndNewlines)); field = "" }
@@ -24,7 +25,7 @@ nonisolated enum ImportTable {
                 if c != "\"" { field.append(c) }
                 else if next == "\"" { field.append(c); next = characters.next() }
                 else { isQuoted = false }
-            } else if c == "\"", field.allSatisfy(\.isWhitespace) { isQuoted = true; field = "" }
+            } else if c == "\"", field.allSatisfy({ $0.isWhitespace || $0 == "=" }) { isQuoted = true; field = "" }
             else if c == separator { endField() }
             else if c.isNewline { endRow() }
             else { field.append(c) }
@@ -177,14 +178,14 @@ nonisolated enum ImportTable {
     private static let dayFirst = ["dd/MM/yyyy", "dd-MM-yyyy", "dd.MM.yyyy", "dd/MM/yy", "dd-MM-yy", "dd.MM.yy"]
     private static let monthFirst = ["MM/dd/yyyy", "MM-dd-yyyy", "MM/dd/yy", "MM-dd-yy"]
     private static let clear = ["yyyy-MM-dd", "yyyy/MM/dd", "yyyyMMdd", "dd MMM yyyy", "dd-MMM-yyyy", "dd/MMM/yyyy", "dd MMM yy", "dd-MMM-yy", "MMM dd, yyyy", "MMM dd yyyy"]
-    private static let times = ["", " HH:mm", " HH:mm:ss", " h:mm a", " h:mm:ss a", "'T'HH:mm:ss", "'T'HH:mm:ssXXXXX", "'T'HH:mm:ss.SSSXXXXX", ", h:mm a", ", HH:mm"]
+    private static let times = ["", " HH:mm", " HH:mm:ss", " h:mm a", " h:mm:ss a", "'T'HH:mm:ss", "'T'HH:mm:ssXXXXX", "'T'HH:mm:ss.SSSXXXXX"]
 
     /// Reads a whole column one way, so 03/04 and 25/04 can't end up in different orders. The way that fits most rows wins;
     /// when both orders fit them all, the region's own.
     static func dates(_ column: [String], region: Locale.Region? = Locale.current.region) -> [Date?] {
         let isMonthFirst = region?.identifier == "US"
         let formats = clear + (isMonthFirst ? monthFirst + dayFirst : dayFirst + monthFirst)
-        let texts = column.map { $0.split(separator: " ").joined(separator: " ") }
+        let texts = column.map(tidy)
         // Spread over the file: its first days alone could all be below the 13th.
         let filled = texts.filter { !$0.isEmpty }
         let sample = stride(from: 0, to: filled.count, by: max(1, filled.count / 100)).map { filled[$0] }
@@ -198,6 +199,14 @@ nonisolated enum ImportTable {
         guard let best = scored.max(by: { ($0.fits, -$0.place) < ($1.fits, -$1.place) }), best.fits > 0 else { return column.map { _ in nil } }
         let readers = Self.readers(best.format)
         return texts.map { read($0, readers) }
+    }
+
+    /// "25/03/2026, 6:45PM" and "4 Sept 2026" in the one form that the readers know.
+    private static func tidy(_ text: String) -> String {
+        text.split(separator: " ").joined(separator: " ")
+            .replacingOccurrences(of: #",(?= \d{1,2}:)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)(?<=\d)(?=[ap]m$)"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)(?<!\p{L})sept(?!\p{L})"#, with: "Sep", options: .regularExpression)
     }
 
     private static func readers(_ format: String) -> [DateFormatter] {

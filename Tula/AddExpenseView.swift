@@ -2303,8 +2303,8 @@ struct AddExpenseView: View {
         case .text(let markdown, let lines, _):
             if StatementDetector.looksLikeStatement(lines) {
                 pdfNotice = PDFNotice(
-                    title: "Statements aren't supported yet",
-                    message: "This looks like a bank or card statement. Statement import is on its way in a future update. For now, choose a single bill or receipt."
+                    title: "This is a statement",
+                    message: "To add all its payments, go to Settings, Import. Here you can add a single bill or receipt."
                 )
                 return
             }

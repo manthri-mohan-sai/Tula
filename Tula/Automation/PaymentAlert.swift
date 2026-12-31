@@ -32,6 +32,15 @@ struct PaymentAlert {
         wording = message.lowercased().filter(\.isLetter)
     }
 
+    /// A payment that came from a statement, before its alert did.
+    /// - Parameter text: what the bank wrote beside it.
+    func isAbout(imported text: String, amount: Double, date: Date, merchant: String?, last4: String?) -> Bool {
+        let row = Narration(text, isIncoming: false, isCard: false)
+        if let number = StatementMatcher.bankNumber(reference), let other = StatementMatcher.bankNumber(row.reference) { return number == other }
+        guard abs(amount - self.amount) < 0.01, !differs(last4, self.last4), Calendar.current.isDate(date, inSameDayAs: paidAt ?? receivedAt) else { return false }
+        return namesAgree(self.merchant, isMerchantCode, row.merchant, false) || namesAgree(self.merchant, isMerchantCode, merchant, false)
+    }
+
     func isSamePayment(as other: PaymentAlert) -> Bool {
         if let reference, let otherReference = other.reference {
             if reference == otherReference { return true }
@@ -61,9 +70,13 @@ struct PaymentAlert {
 
     /// "Swiggy" and "Swiggy Instamart" agree; so does a name with nothing, or with a code.
     private func namesAgree(with other: PaymentAlert) -> Bool {
-        guard let merchant, let otherMerchant = other.merchant else { return true }
+        namesAgree(merchant, isMerchantCode, other.merchant, other.isMerchantCode)
+    }
+
+    private func namesAgree(_ merchant: String?, _ isCode: Bool, _ otherMerchant: String?, _ isOtherCode: Bool) -> Bool {
+        guard let merchant, let otherMerchant else { return true }
         let a = merchant.lowercased().filter { $0.isLetter || $0.isNumber }, b = otherMerchant.lowercased().filter { $0.isLetter || $0.isNumber }
-        return a.contains(b) || b.contains(a) || isMerchantCode != other.isMerchantCode
+        return a.contains(b) || b.contains(a) || isCode != isOtherCode
     }
 
     private static func isBankNumber(_ reference: String) -> Bool { reference.count == 12 && reference.allSatisfy(\.isNumber) }

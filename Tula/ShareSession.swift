@@ -317,8 +317,8 @@ final class ShareSession: ObservableObject {
                     if StatementDetector.looksLikeStatement(lines) {
                         self.parsingStatus = ""
                         self.phase = .notice(
-                            title: "Statements aren't supported yet",
-                            message: "This looks like a bank or card statement. Statement import is on its way in a future update. For now, share a single bill or receipt."
+                            title: "This is a statement",
+                            message: "To add its payments, save the file to Files, then open Tula and go to Settings, Import."
                         )
                         return
                     }

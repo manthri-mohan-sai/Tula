@@ -50,6 +50,7 @@ nonisolated enum ImportManager {
     struct ImportResult {
         var imported: Int = 0
         var skipped: Int = 0
+        var added: [UUID] = []
     }
 
     // MARK: - Reading
@@ -173,6 +174,7 @@ nonisolated enum ImportManager {
 
             context.insert(expense)
             added.append(expense)
+            result.added.append(expense.id)
             result.imported += 1
         }
 

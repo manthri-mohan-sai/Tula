@@ -1,7 +1,7 @@
 import Compression
 import Foundation
 
-/// Reads the cells of an Excel workbook (.xlsx, .xlsm): a ZIP of XML files. Only what an import needs: text, numbers and
+/// Reads the cells of an Excel workbook: a ZIP of XML files (.xlsx, .xlsm), or an older .xls. Only what an import needs: text, numbers and
 /// dates as shown, sheet by sheet. The file is somebody else's, so nothing in it is trusted.
 nonisolated enum ExcelReader {
     struct Sheet: Equatable, Sendable {
@@ -10,11 +10,13 @@ nonisolated enum ExcelReader {
     }
 
     enum Problem: LocalizedError {
-        case oldOrLocked, notExcel, damaged, tooBig
+        case needsPassword, wrongPassword, locked, notExcel, damaged, tooBig
 
         var errorDescription: String? {
             switch self {
-            case .oldOrLocked: "This is an older Excel file, or it has a password. Open it in Excel or Numbers and save it as .xlsx without a password."
+            case .needsPassword: "This file is locked. Enter its password to read it."
+            case .wrongPassword: "That password didn't work. Try again."
+            case .locked: "This older Excel file has a password, which Tula can't open. Open it in Excel or Numbers and save a copy without one."
             case .notExcel: "This isn't an Excel file Tula can read. Save it as .xlsx or CSV and try again."
             case .damaged: "This Excel file is damaged. Open it in Excel or Numbers, save it again and try once more."
             case .tooBig: "This file is too big to import at once. Split it into smaller files."
@@ -23,9 +25,9 @@ nonisolated enum ExcelReader {
     }
 
     /// The sheets with something in them, in the workbook's order. Hidden ones are left out.
-    static func sheets(in data: Data) throws -> [Sheet] {
+    static func sheets(in data: Data, password: String? = nil) throws -> [Sheet] {
         // Old .xls files and locked .xlsx files share this container.
-        if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { throw Problem.oldOrLocked }
+        if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { return try OldExcelReader.sheets(in: data, password: password) }
         guard data.starts(with: [0x50, 0x4B]) else { throw Problem.notExcel }
         let zip = try ZipFile(data)
         guard let book = try zip.contents(of: "xl/workbook.xml") else { throw Problem.notExcel }
@@ -63,16 +65,26 @@ nonisolated enum ExcelReader {
         guard days < 2_958_466 else { return "" }      // the end of the year 9999
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = .gmt
-        let date = Date(timeIntervalSince1970: ((days - 25569) * 86400).rounded())
+        // To the second first: a day that is a hair short of midnight is the next one.
+        let seconds = ((days - 25569) * 86400).rounded()
+        let date = Date(timeIntervalSince1970: seconds)
         let part = utc.dateComponents([.year, .month, .day], from: date)
         let day = String(format: "%04d-%02d-%02d", part.year ?? 0, part.month ?? 0, part.day ?? 0)
-        let time = days - days.rounded(.down)
-        return time * 86400 < 0.5 ? day : day + " " + clock(time)
+        return seconds.truncatingRemainder(dividingBy: 86400) == 0 ? day : day + " " + clock(days - days.rounded(.down))
     }
 
     private static func clock(_ dayFraction: Double) -> String {
         let minutes = min(Int((dayFraction * 1440).rounded()), 1439)
         return String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
+
+    /// The numbers Excel keeps for its own date and time formats.
+    static func isDateFormat(_ number: Int) -> Bool { [14...22, 27...36, 45...47, 50...58].contains { $0.contains(number) } }
+
+    /// 0.05 can be stored as 5.0000000000000003E-2, and 0.3 as 0.30000000000000004.
+    static func text(of number: Double) -> String {
+        if number == number.rounded(), abs(number) < 1e15 { return String(Int(number)) }
+        return String(format: "%.10f", locale: Locale(identifier: "en_US_POSIX"), number).replacingOccurrences(of: "0+$", with: "", options: .regularExpression)
     }
 
     /// Whether a number format shows a date or a time: "dd/mm/yyyy" does, "#,##0.00" and "[Red]0" don't.
@@ -164,8 +176,7 @@ nonisolated private final class StylesXML: XMLReader {
         case "cellXfs": isInCells = true
         case "xf" where isInCells:
             let id = attributes["numFmtId"].flatMap { Int($0) } ?? 0
-            // The numbers Excel keeps for its own date and time formats.
-            if customDates[id] ?? [14...22, 27...36, 45...47, 50...58].contains(where: { $0.contains(id) }) { dateStyles.insert(style) }
+            if customDates[id] ?? ExcelReader.isDateFormat(id) { dateStyles.insert(style) }
             style += 1
         default: break
         }
@@ -233,9 +244,7 @@ nonisolated private final class SheetXML: XMLReader {
         case "n":
             guard let number = Double(value), number.isFinite else { return value }
             if dateStyles.contains(style) { return ExcelReader.text(ofSerial: number, startsIn1904: startsIn1904) }
-            if number == number.rounded(), abs(number) < 1e15 { return String(Int(number)) }
-            // 0.05 can be stored as 5.0000000000000003E-2.
-            return value.contains(where: { "eE".contains($0) }) ? String(format: "%.10f", locale: Locale(identifier: "en_US_POSIX"), number) : value
+            return ExcelReader.text(of: number)
         default: return value
         }
     }

@@ -1,8 +1,10 @@
+import PDFKit
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// Imports expenses from an Excel file, a CSV or a Tula export:
+/// Imports expenses from a bank or card statement, an Excel file, a CSV or a Tula export. A statement needs no columns
+/// chosen: it goes straight to `StatementReviewView`. For the others:
 /// 1. Pick a file
 /// 2. Detect format → if generic, map columns
 /// 3. Preview parsed rows
@@ -20,6 +22,7 @@ struct ImportView: View {
     @Query private var categories: [Category]
     @Query private var accounts: [Account]
     @Query private var existingExpenses: [Expense]
+    @Query private var rules: [MerchantRule]
 
     @State private var step: ImportStep = .pickFile
     @State private var showingFilePicker = true
@@ -36,13 +39,25 @@ struct ImportView: View {
     @State private var mapping = ImportManager.ColumnMapping()
     @State private var parsedRows: [ImportManager.ParsedRow] = []
     @State private var importResult: ImportManager.ImportResult?
+    /// The import that can be taken back.
+    @State private var last: ImportHistory.Record?
+    @State private var isAskingUndo = false
+    @State private var notice: String?
     @State private var isImporting = false
     @State private var errorMessage: String?
+    @State private var statements: [Statement] = []
+    @State private var chosenStatement = 0
+    @State private var statement: StatementImport?
+    /// A file that waits for its password.
+    @State private var locked: (data: Data, name: String)?
+    @State private var isPasswordWrong = false
 
     @ScaledMetric(relativeTo: .largeTitle) private var heroDiameter: CGFloat = 72
 
     enum ImportStep {
         case pickFile
+        case password
+        case statement
         case mapColumns
         case preview
         case importing
@@ -55,6 +70,14 @@ struct ImportView: View {
                 switch step {
                 case .pickFile:
                     pickFilePlaceholder
+                case .password:
+                    StatementPasswordView(isWrong: isPasswordWrong) { password in
+                        if let locked { read(locked.data, named: locked.name, password: password) }
+                    }
+                    .disabled(isReading)
+                    .overlay { if isReading { ProgressView().controlSize(.large) } }
+                case .statement:
+                    if let found = Binding($statement) { StatementReviewView(statement: found, accounts: shownAccounts, all: statements, chosen: chosenStatement, choose: review) }
                 case .mapColumns:
                     columnMappingView
                 case .preview:
@@ -81,6 +104,13 @@ struct ImportView: View {
                             Label("Columns", systemImage: "chevron.backward")
                                 .labelStyle(.titleAndIcon)
                         }
+                    }
+                }
+                if step == .statement {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Add") { addStatement() }
+                            .fontWeight(.semibold)
+                            .disabled(statement?.added == 0)
                     }
                 }
                 if step == .preview {
@@ -110,7 +140,19 @@ struct ImportView: View {
             } message: {
                 if let errorMessage { Text(errorMessage) }
             }
+            .alert("Already in Tula", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+                Button("OK", role: .cancel) { notice = nil }
+            } message: {
+                if let notice { Text(notice) }
+            }
+            .confirmationDialog("Undo this import?", isPresented: $isAskingUndo, titleVisibility: .visible) {
+                Button("Undo Import", role: .destructive) { undo() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Its expenses are deleted, also those you changed since. Everything else stays.")
+            }
         }
+        .onAppear { last = ImportHistory.load().records.last { !$0.added.isEmpty } }
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: Self.fileTypes,
@@ -120,7 +162,7 @@ struct ImportView: View {
         }
     }
 
-    private static let fileTypes: [UTType] = [.commaSeparatedText, .tabSeparatedText, .plainText]
+    private static let fileTypes: [UTType] = [.pdf, .commaSeparatedText, .tabSeparatedText, .plainText, .html]
         + ["org.openxmlformats.spreadsheetml.sheet", "org.openxmlformats.spreadsheetml.sheet.macroenabled", "com.microsoft.excel.xls"].compactMap { UTType($0) }
 
     // MARK: - Non-duplicate count
@@ -155,7 +197,7 @@ struct ImportView: View {
                 Text("Select a File")
                     .font(.tula(.headline))
                     .accessibilityAddTraits(.isHeader)
-                Text("An Excel file (.xlsx), a CSV or a Tula export. Bank statements work too.")
+                Text("A bank or card statement (PDF, Excel or CSV), or your own list from Excel. The file is read on this phone and never uploaded.")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -168,6 +210,15 @@ struct ImportView: View {
                         showingFilePicker = true
                     }
                     .settingsHorizontalMargin()
+                    if let last {
+                        VStack(spacing: Spacing.xs) {
+                            Text("Last import: ^[\(last.added.count) expense](inflect: true), \(last.date.formatted(.dateTime.day().month(.abbreviated).year()))")
+                                .font(.tula(.footnote))
+                                .foregroundStyle(.secondary)
+                            undoButton
+                        }
+                        .padding(.top, Spacing.md)
+                    }
                 }
             }
             .frame(maxWidth: .infinity)
@@ -419,7 +470,7 @@ struct ImportView: View {
                 .controlSize(.large)
             Text("Importing expenses…")
                 .font(.tula(.headline))
-            Text("^[\(nonDuplicateCount) expense](inflect: true)")
+            Text("^[\(statement?.added ?? nonDuplicateCount) expense](inflect: true)")
                 .font(.tula(.subheadline))
                 .foregroundStyle(.secondary)
             Spacer()
@@ -484,10 +535,18 @@ struct ImportView: View {
                     dismiss()
                 }
                 .settingsHorizontalMargin()
+                if last != nil, importResult?.imported ?? 0 > 0 { undoButton }
             }
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var undoButton: some View {
+        Button("Undo Import") { isAskingUndo = true }
+            .font(.tula(.subheadline, weight: .medium))
+            .foregroundStyle(.red)
+            .frame(minHeight: 44)
     }
 
     private func summaryLine(icon: String, color: Color, text: Text) -> some View {
@@ -533,30 +592,139 @@ struct ImportView: View {
         }
     }
 
+    /// What a file turned out to be.
+    nonisolated private enum Contents: Sendable {
+        /// One for each account in the file.
+        case statements([Statement])
+        case sheets([ExcelReader.Sheet])
+        case locked(isWrong: Bool)
+    }
+
     /// Off the main thread: a year of bank statements takes a moment.
-    private func read(_ data: Data, named name: String) {
+    private func read(_ data: Data, named name: String, password: String? = nil) {
         isReading = true
         Task {
-            let result = await Task.detached { Result { try Self.sheets(in: data, named: name) } }.value
+            let result = await Task.detached { Result { try Self.contents(of: data, named: name, password: password) } }.value
             isReading = false
+            if case .success(.locked(let isWrong)) = result {
+                locked = (data, name)
+                isPasswordWrong = isWrong
+                step = .password
+                if isWrong { Haptics.error() }
+                return
+            }
+            locked = nil
             switch result {
-            case .success(let found) where found.isEmpty: fail("There is nothing in that file.")
-            case .success(let found):
+            case .success(.statements(let found)):
+                statements = found
+                review(0)
+                Haptics.success()
+            case .success(.sheets(let found)) where found.isEmpty: fail("There is nothing in that file.")
+            case .success(.sheets(let found)):
                 sheets = found
                 openSheet(found.firstIndex { ImportTable.headerRow($0.rows) != nil } ?? 0)
+            case .success(.locked): break
             case .failure(let error): fail(error.localizedDescription)
             }
         }
     }
 
-    /// By what is in the file: an Excel file can carry any name.
-    nonisolated private static func sheets(in data: Data, named name: String) throws -> [ExcelReader.Sheet] {
-        if data.starts(with: [0x50, 0x4B]) || data.starts(with: [0xD0, 0xCF]) { return try ExcelReader.sheets(in: data) }
-        // Excel's own text files are UTF-16 or, from older versions, Windows text.
-        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        let text = isUTF16 ? String(data: data, encoding: .utf16) : String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
-        let rows = ImportTable.rows(fromCSV: text ?? "")
-        return rows.isEmpty ? [] : [ExcelReader.Sheet(name: name, rows: rows)]
+    nonisolated private static func contents(of data: Data, named name: String, password: String?) throws -> Contents {
+        if data.prefix(1024).range(of: Data("%PDF".utf8)) != nil {
+            guard let document = PDFDocument(data: data) else { throw StatementPDF.Problem.unreadable }
+            if document.isLocked, !document.unlock(withPassword: password ?? "") { return .locked(isWrong: password != nil) }
+            let found = Statement.read(try StatementPDF.pages(in: document))
+            guard !found.isEmpty else { throw NotAStatement() }
+            return .statements(found)
+        }
+        do {
+            let sheets = try TableFile.sheets(in: data, named: name, password: password)
+            // Tula's own export has everything already, and its own way in.
+            if let first = sheets.first, ImportManager.detectFormat(first.rows) == .tulaExport { return .sheets(sheets) }
+            let found = try Statement.read(data, named: name, password: password)
+            return found.isEmpty ? .sheets(sheets) : .statements(found)
+        } catch ExcelReader.Problem.needsPassword {
+            return .locked(isWrong: false)
+        } catch ExcelReader.Problem.wrongPassword {
+            return .locked(isWrong: true)
+        }
+    }
+
+    nonisolated private struct NotAStatement: LocalizedError {
+        var errorDescription: String? { "Tula couldn't find a list of payments in this PDF. If it's a bill, add it with the camera or Choose PDF on the Add screen." }
+    }
+
+    private func review(_ index: Int) {
+        do {
+            statement = StatementImport(statements[index], accounts: shownAccounts, saved: try saved(), categories: categories, rules: rules, history: .load())
+            chosenStatement = index
+            step = .statement
+        } catch {
+            fail("Tula couldn't compare this statement with your expenses. Try again.")
+        }
+    }
+
+    private func saved() throws -> StatementImport.Saved {
+        try StatementImport.Saved(in: context) { PrivacySession.shared.isHiddenFromMainViews($0) }
+    }
+
+    private func remember(_ record: ImportHistory.Record) {
+        var history = ImportHistory.load()
+        history.add(record)
+        history.save()
+        if !record.added.isEmpty { last = record }
+    }
+
+    private func undo() {
+        guard let last else { return }
+        do {
+            _ = try StatementImport.undo(last, in: context)
+            var history = ImportHistory.load()
+            history.remove(last.id)
+            history.save()
+            self.last = history.records.last { !$0.added.isEmpty }
+            WidgetRefresh.refresh(using: context)
+            importResult = nil
+            statement = nil
+            step = .pickFile
+            Haptics.success()
+        } catch {
+            errorMessage = "Tula couldn't undo this import, so nothing was changed. Try again."
+            Haptics.error()
+        }
+    }
+
+    /// The vault keeps to itself.
+    private var shownAccounts: [Account] { accounts.filter { !$0.isVault && !$0.isArchived } }
+
+    private func addStatement() {
+        guard let late = try? saved(), let count = self.statement?.update(late) else {
+            errorMessage = "Tula couldn't compare this statement with your expenses. Try again."
+            return
+        }
+        guard count == 0 else {
+            notice = "\(count) of these \(count == 1 ? "was" : "were") added while this list was open, so \(count == 1 ? "it isn't" : "they aren't") ticked any more. Check the list and tap Add again."
+            return
+        }
+        guard let statement else { return }
+        step = .importing
+        AccessibilityNotification.Announcement("Importing expenses").post()
+        Task {
+            await Task.yield()
+            do {
+                let record = try statement.save(into: context)
+                remember(record)
+                WidgetRefresh.refresh(using: context)
+                NotificationCenter.default.post(name: .tulaExpenseSaved, object: nil)
+                importResult = ImportManager.ImportResult(imported: record.added.count, skipped: statement.items(in: .known).count { !$0.isAdded })
+                step = .summary
+                Haptics.success()
+            } catch {
+                step = .statement
+                errorMessage = "Tula couldn't save these, so nothing was imported. Try again."
+                Haptics.error()
+            }
+        }
     }
 
     private func openSheet(_ index: Int) {
@@ -629,7 +797,9 @@ struct ImportView: View {
             await Task.yield()
             defer { isImporting = false }
             do {
-                importResult = try ImportManager.commit(rows: parsedRows, into: context, categories: categories, accounts: accounts)
+                let result = try ImportManager.commit(rows: parsedRows, into: context, categories: categories, accounts: accounts)
+                importResult = result
+                remember(ImportHistory.Record(entries: result.added.map { .init(key: "", expense: $0) }))
                 step = .summary
                 Haptics.success()
             } catch {

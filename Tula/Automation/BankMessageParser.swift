@@ -411,7 +411,7 @@ enum BankMessageParser {
     /// `zomato@ybl` → `Zomato`. The aggregator prefix and the trailing
     /// location noise carry no meaning for categorisation and make the
     /// expense list unreadable.
-    static func normalizeMerchant(_ raw: String) -> String {
+    nonisolated static func normalizeMerchant(_ raw: String) -> String {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // UPI handle: keep the name, drop the PSP.
@@ -481,7 +481,7 @@ enum BankMessageParser {
     /// A single token of 6+ letters and digits counts when it mixes in a
     /// digit or has a run of four consonants, which real brand names
     /// ("Starbucks", "Instamart", "Myntra") don't.
-    static func isOpaqueMerchantCode(_ value: String) -> Bool {
+    nonisolated static func isOpaqueMerchantCode(_ value: String) -> Bool {
         let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (6...32).contains(token.count),
               token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
