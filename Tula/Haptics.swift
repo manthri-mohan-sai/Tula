@@ -34,6 +34,12 @@ enum Haptics {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
 
+    /// Something heavy landing on a table. `strength`: 0…1.
+    static func thud(strength: Double) {
+        guard isEnabled else { return }
+        UIImpactFeedbackGenerator(style: strength > 0.9 ? .heavy : .rigid).impactOccurred(intensity: max(0.35, strength))
+    }
+
     /// Soft success — save an expense, complete a transfer.
     static func success() {
         guard isEnabled else { return }

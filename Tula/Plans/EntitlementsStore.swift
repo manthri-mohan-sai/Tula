@@ -120,7 +120,7 @@ final class EntitlementsStore {
         saveCache()
         publish()
         if let reportEmail = entitlements.reportEmail {
-            MonthlyReportCenter.shared.applyServerEmailSetting(reportEmail.enabled)
+            MonthlyReportCenter.shared.applyServerEmailSetting(reportEmail)
         }
     }
 

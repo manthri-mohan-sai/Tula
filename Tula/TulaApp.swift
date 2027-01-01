@@ -577,6 +577,7 @@ struct RootTabView: View {
         .task {
             RenewalAttachments.pruneOrphans(context: modelContext)
         }
+        .modifier(StatementRevealHost(launchFinished: launchAnimationDone) { planSheetTick += 1 })
         .overlay { AppNoticeOverlay() }
         .task(id: planSheetTrigger) {
             try? await Task.sleep(for: .seconds(1.2))
@@ -652,7 +653,7 @@ struct RootTabView: View {
     /// onboarding done, no Add sheet.
     private func evaluatePlanSheet() {
         guard launchAnimationDone, onboardingComplete, scenePhase == .active,
-              planSheet == nil, addExpenseMode == nil else { return }
+              planSheet == nil, addExpenseMode == nil, !StatementReveal.shared.isActive else { return }
         if TulaLegal.needsUpdatedTermsNotice(onboardingComplete: onboardingComplete) {
             planSheet = .updatedTerms
             return
@@ -670,6 +671,7 @@ struct RootTabView: View {
 
     private func handleDeepLink(_ url: URL) {
         guard url.scheme == "tula" else { return }
+        StatementReveal.shared.finish()
         switch url.host {
         case "add":
             Haptics.impact()

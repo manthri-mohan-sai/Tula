@@ -130,20 +130,10 @@ enum ExportManager {
         currencyCode: String,
         privateLeftOut: Bool = false
     ) throws -> URL {
-        let window = range.interval()
-        let filtered = expenses
-            .filter { $0.date >= window.start && $0.date < window.end }
-            .sorted { $0.date > $1.date }
-
-        let insights = ExportInsights.compute(
-            expenses: filtered,
-            rangeStart: window.start,
-            rangeEnd: window.end
-        )
-
         let data: Data
         switch format {
         case .csv:
+            let (filtered, insights) = read(expenses, in: range)
             data = generateCSV(
                 expenses: filtered,
                 insights: insights,
@@ -151,15 +141,29 @@ enum ExportManager {
                 currencyCode: currencyCode
             )
         case .pdf:
-            let content = ExportReportContent.make(inRange: filtered, all: expenses, insights: insights,
-                                                   range: range, privateLeftOut: privateLeftOut)
-            data = ExportReportPDF.render(content, currencyCode: currencyCode)
+            data = pdf(expenses: expenses, range: range, currencyCode: currencyCode, privateLeftOut: privateLeftOut)
         }
 
         let filename = makeFilename(range: range, format: format)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    /// `password` locks the file, for opening and for changing it.
+    static func pdf(expenses: [Expense], range: ExportRange, currencyCode: String, privateLeftOut: Bool, password: String? = nil) -> Data {
+        let (filtered, insights) = read(expenses, in: range)
+        let content = ExportReportContent.make(inRange: filtered, all: expenses, insights: insights,
+                                               range: range, privateLeftOut: privateLeftOut)
+        return ExportReportPDF.render(content, currencyCode: currencyCode, password: password)
+    }
+
+    private static func read(_ expenses: [Expense], in range: ExportRange) -> ([Expense], ExportInsights) {
+        let window = range.interval()
+        let filtered = expenses
+            .filter { $0.date >= window.start && $0.date < window.end }
+            .sorted { $0.date > $1.date }
+        return (filtered, ExportInsights.compute(expenses: filtered, rangeStart: window.start, rangeEnd: window.end))
     }
 
     private static func makeFilename(range: ExportRange, format: ExportFormat) -> String {

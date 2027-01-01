@@ -425,7 +425,7 @@ struct AccountSettingsView: View {
         }
     }
 
-    /// Opens a mail draft that already carries the Tula ID, so support never has to ask for it.
+    /// The Tula ID stays out of the draft: it opens the emailed statements, and both would sit in one mailbox.
     private func contactSupport() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         var components = URLComponents()
@@ -433,7 +433,7 @@ struct AccountSettingsView: View {
         components.path = TulaSupport.email
         components.queryItems = [
             URLQueryItem(name: "subject", value: "Tula support"),
-            URLQueryItem(name: "body", value: "\n\n---\nTula ID: \(services.tulaID ?? "not available")\nApp version: \(version) (iOS)"),
+            URLQueryItem(name: "body", value: "\n\n---\nApp version: \(version) (iOS)"),
         ]
         guard let url = components.url else { return }
         Task {

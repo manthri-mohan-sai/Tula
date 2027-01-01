@@ -597,15 +597,24 @@ enum ExportReportPDF {
 
     // MARK: Entry
 
-    static func render(_ content: Content, currencyCode: String) -> Data {
+    static func render(_ content: Content, currencyCode: String, password: String? = nil) -> Data {
         // Laid out once to count the pages, then drawn with "Page n of N".
         let count = draw(content, code: currencyCode, totalPages: 0).pages
-        return draw(content, code: currencyCode, totalPages: count).data
+        return draw(content, code: currencyCode, totalPages: count, password: password).data
     }
 
-    private static func draw(_ c: Content, code: String, totalPages: Int) -> (data: Data, pages: Int) {
+    private static func draw(_ c: Content, code: String, totalPages: Int, password: String? = nil) -> (data: Data, pages: Int) {
         var pages = 0
-        let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: L.page)).pdfData { ctx in
+        let format = UIGraphicsPDFRendererFormat()
+        if let password {
+            format.documentInfo = [
+                kCGPDFContextUserPassword as String: password,
+                kCGPDFContextOwnerPassword as String: password,
+                // 40 bits unless told otherwise, which a laptop breaks in minutes.
+                kCGPDFContextEncryptionKeyLength as String: 128,
+            ]
+        }
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: L.page), format: format).pdfData { ctx in
             let pager = Pager(ctx: ctx, content: c, total: totalPages)
             Report(c: c, code: code, pager: pager).run()
             pager.finish()

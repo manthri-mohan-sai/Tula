@@ -248,16 +248,20 @@ nonisolated struct TrialStatus: Codable, Equatable, Sendable {
 nonisolated struct ReportEmailStatus: Codable, Equatable, Sendable {
     var enabled: Bool
     var email: String?
+    /// The locked PDF goes with it. Nil from servers that don't know about it.
+    var statement: Bool?
 
-    init(enabled: Bool, email: String?) {
+    init(enabled: Bool, email: String?, statement: Bool? = nil) {
         self.enabled = enabled
         self.email = email
+        self.statement = statement
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         email = try c.decodeIfPresent(String.self, forKey: .email)
+        statement = try c.decodeIfPresent(Bool.self, forKey: .statement)
     }
 }
 

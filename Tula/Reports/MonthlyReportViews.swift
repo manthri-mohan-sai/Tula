@@ -2,7 +2,7 @@
 //  MonthlyReportViews.swift
 //  Tula
 //
-//  Home "Your <Month> in Tula" card, the report detail, Stats › Reports
+//  The report detail, Stats › Reports
 //  (last 12 months, local) and Settings › Reports (email opt-in).
 //
 
@@ -20,15 +20,6 @@ extension ReportVerdict.Tone {
         }
     }
 
-    var systemImage: String {
-        switch self {
-        case .great: return "party.popper.fill"
-        case .good: return "hand.thumbsup.fill"
-        case .steady: return "equal.circle.fill"
-        case .watch: return "eye.fill"
-        }
-    }
-
     var celebrates: Bool { self == .great || self == .good }
 }
 
@@ -36,7 +27,7 @@ extension MonthlyReport {
     /// Tone for reports built before the v1.4 story existed.
     var displayTone: ReportVerdict.Tone { verdict?.tone ?? .steady }
 
-    /// "November: 16% less than October" — the Home card title.
+    /// "November: 16% less than October" — said when a report has no verdict.
     var homeTitle: String {
         let month = ReportFormat.shortMonthName(self.month)
         if let change = changePct, let previous = ReportFormat.previousMonthName(self.month) {
@@ -48,84 +39,11 @@ extension MonthlyReport {
     }
 }
 
-// MARK: - Home card
-
-struct MonthlyReportHomeCard: View {
-    private var center: MonthlyReportCenter { MonthlyReportCenter.shared }
-
-    /// Pushes onto Home's navigation stack (the detail is a page, not a sheet).
-    var body: some View {
-        if let report = center.homeCardReport() {
-            NavigationLink {
-                MonthlyReportDetailView(report: report, autoRecap: true)
-            } label: {
-                card(report)
-            }
-            .buttonStyle(PressableScaleStyle(scale: 0.98))
-            .task(id: SpendingIndex.shared.version) { await center.refreshChanged() }
-        }
-    }
-
-    private func card(_ report: MonthlyReport) -> some View {
-        let tone = report.displayTone
-        return HStack(alignment: .top, spacing: Spacing.md) {
-            Image(systemName: tone.systemImage)
-                .font(.tula(.title3, weight: .semibold))
-                .foregroundStyle(tone.color)
-                .frame(width: 44, height: 44)
-                .background(tone.color.opacity(0.16), in: Circle())
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(report.homeTitle)
-                    .font(.tula(.subheadline, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(report.verdict.map { ReportFormat.text($0.sub, currency: report.currency) } ?? "\(ReportFormat.money(report.total, currency: report.currency)) spent")
-                    .font(.tula(.caption))
-                    .foregroundStyle(.secondary)
-                Text("See your \(ReportFormat.shortMonthName(report.month)) report")
-                    .font(.tula(.caption, weight: .semibold))
-                    .foregroundStyle(tone.color)
-                    .padding(.top, 2)
-            }
-            Spacer(minLength: 0)
-            Button {
-                withAnimation(AppAnimation.adaptive(AppAnimation.snappy)) {
-                    center.dismissHomeCard(report)
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.tula(.caption, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss report card")
-        }
-        .padding(Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous)
-                .fill(Color.tulaCardSurface)
-        )
-        .overlay(alignment: .leading) {
-            // Tone accent bar.
-            UnevenRoundedRectangle(topLeadingRadius: CornerRadius.medium,
-                                   bottomLeadingRadius: CornerRadius.medium,
-                                   style: .continuous)
-                .fill(tone.color)
-                .frame(width: 4)
-        }
-    }
-}
-
 // MARK: - Detail
 
 struct MonthlyReportDetailView: View {
     let report: MonthlyReport
-    /// Opens the recap first, once per month (the Home card's path).
+    /// Opens the recap first, once per month (the Home tile's path).
     var autoRecap = false
 
     @Query private var budgets: [Budget]
@@ -759,6 +677,12 @@ struct MonthlyReportsListView: View {
 struct ReportSettingsView: View {
     @State private var isUpdating = false
     @State private var errorMessage: String?
+    @State private var showingPaywall = false
+    #if DEBUG
+    @State private var confirmsReplay = false
+    @State private var confirmsResend = false
+    @State private var resendResult: String?
+    #endif
 
     private var center: MonthlyReportCenter { MonthlyReportCenter.shared }
     private var account: AccountSummary { AppServices.shared.account }
@@ -774,15 +698,22 @@ struct ReportSettingsView: View {
                 }
                 .tint(Color.tulaBrandFallback)
                 .disabled(!account.canReceiveReportEmail || isUpdating)
+
+                if center.emailEnabled { statementRow }
             } footer: {
                 Group {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
                         if account.canReceiveReportEmail, let email = account.email {
-                            Text("Sent to \(email) on the 1st of each month.")
+                            Text("Sent to \(email) on the 1st of each month, after 9:00 AM. If this iPhone is off then, it goes the next time you open Tula.")
                         } else {
                             Text("Sign in with Apple in Settings › Account to get the report by email.")
                         }
-                        Text("Only the summary totals go to Tula's server to send the email, then they're deleted.")
+                        if center.emailEnabled, statementAccess.isGranted, center.emailsStatement {
+                            Text("The PDF lists the month's expenses, without private ones. It's locked on this iPhone. To open it, use your Tula ID in capitals, without the dash.")
+                            Text("The summary totals and the locked PDF go to Tula's server to send the email, then they're deleted.")
+                        } else {
+                            Text("Only the summary totals go to Tula's server to send the email, then they're deleted.")
+                        }
                     }
                 }
                 .font(.tula(.footnote))
@@ -795,11 +726,40 @@ struct ReportSettingsView: View {
                     Text("Past Reports")
                 }
             } footer: {
-                Text("Free on every plan.")
+                Text("Free on every plan. The PDF comes with Plus and Pro.")
                     .font(.tula(.footnote))
             }
+
+            #if DEBUG
+            Section {
+                Button("Play the Reveal Again") { confirmsReplay = true }
+                Button("Send the Email Again") { confirmsResend = true }
+            } footer: {
+                Text("Debug only.")
+            }
+            #endif
         }
         .tulaSettingsList("Reports")
+        .paywallSheet(isPresented: $showingPaywall, highlight: .plus)
+        #if DEBUG
+        .alert("Play the reveal?", isPresented: $confirmsReplay) {
+            Button("Go to Home") { StatementReveal.shared.replay() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Tula goes back to Home and plays it there.")
+        }
+        .alert("Send the email again?", isPresented: $confirmsResend) {
+            Button("Send") { Task { resendResult = await center.resendLastEmail() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It goes to \(account.email ?? "your email") and usually arrives within 2 minutes.")
+        }
+        .alert("Monthly email", isPresented: Binding(get: { resendResult != nil }, set: { if !$0 { resendResult = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(resendResult ?? "")
+        }
+        #endif
         .alert("Couldn't change the email setting", isPresented: Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
@@ -810,10 +770,31 @@ struct ReportSettingsView: View {
         }
     }
 
-    private func update(_ enabled: Bool) {
+    private var statementAccess: PlanAccess { EntitlementsStore.shared.access(.pdfExport) }
+
+    @ViewBuilder private var statementRow: some View {
+        if statementAccess.isGranted {
+            Toggle("Attach Statement (PDF)", isOn: Binding(
+                get: { center.emailsStatement },
+                set: { update(true, statement: $0) }
+            ))
+            .tint(Color.tulaBrandFallback)
+            .disabled(isUpdating)
+        } else {
+            Button { showingPaywall = true } label: {
+                HStack {
+                    Text("Attach Statement (PDF)").foregroundStyle(.primary)
+                    Spacer()
+                    LockedPlanPill(plan: .plus)
+                }
+            }
+        }
+    }
+
+    private func update(_ enabled: Bool, statement: Bool? = nil) {
         isUpdating = true
         Task {
-            errorMessage = await center.setEmailEnabled(enabled)
+            errorMessage = await center.setEmail(enabled: enabled, statement: statement)
             isUpdating = false
         }
     }

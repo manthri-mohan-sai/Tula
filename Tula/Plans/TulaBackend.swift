@@ -82,8 +82,10 @@ protocol TulaBackend: AnyObject, Sendable {
     /// Reloads the signed-in account from the server, to see a name set on another device.
     func reloadAccount() async
     /// Monthly report email opt-in (CONTRACT.md v1.3).
-    func setReportEmail(enabled: Bool) async throws
-    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws
+    /// `statement`: the locked PDF goes with the email; nil leaves it as it was.
+    func setReportEmail(enabled: Bool, statement: Bool?) async throws
+    /// `statement`: the month's PDF, already locked.
+    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws
 }
 
 enum TulaBackendFactory {
@@ -129,8 +131,8 @@ final class UnavailableTulaBackend: TulaBackend {
     func signOut() throws {}
     func setDisplayName(_ name: String?) async throws {}
     func reloadAccount() async {}
-    func setReportEmail(enabled: Bool) async throws { throw BackendError.notConfigured }
-    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws {
+    func setReportEmail(enabled: Bool, statement: Bool?) async throws { throw BackendError.notConfigured }
+    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws {
         throw BackendError.notConfigured
     }
 }
@@ -334,18 +336,18 @@ final class FirebaseTulaBackend: TulaBackend {
         }
     }
 
-    func setReportEmail(enabled: Bool) async throws {
-        _ = try await call("setReportEmail", ["enabled": enabled])
+    func setReportEmail(enabled: Bool, statement: Bool?) async throws {
+        var payload: [String: Any] = ["enabled": enabled]
+        if let statement { payload["statement"] = statement }
+        _ = try await call("setReportEmail", payload)
     }
 
-    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String) async throws {
+    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws {
         let data = try JSONEncoder().encode(report.wirePayload)
         let reportObject = try JSONSerialization.jsonObject(with: data)
-        _ = try await call("submitMonthlyReport", [
-            "month": report.month,
-            "report": reportObject,
-            "timeZone": timeZone,
-        ])
+        var payload: [String: Any] = ["month": report.month, "report": reportObject, "timeZone": timeZone]
+        if let statement { payload["statement"] = statement.base64EncodedString() }
+        _ = try await call("submitMonthlyReport", payload, timeout: statement == nil ? Timeout.standard : Timeout.export)
     }
 
     // MARK: Plumbing

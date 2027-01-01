@@ -29,6 +29,7 @@ final class MonthlyReportCenter {
         static let sources = "reports.sources"
         static let dismissedCard = "reports.dismissedCardMonth"
         static let emailEnabled = "reports.emailEnabled"
+        static let emailStatement = "reports.emailStatement"
         static let emailDone = "reports.emailDoneMonths"
     }
 
@@ -36,11 +37,13 @@ final class MonthlyReportCenter {
     private(set) var reports: [MonthlyReport] = []
     private(set) var dismissedCardMonth: String?
     private(set) var emailEnabled = false
+    /// The locked PDF goes with the email. The same on every phone signed in to the account.
+    private(set) var emailsStatement = false
 
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var isSubmitting = false
     /// Kept from the last run so privacy changes can rebuild the archive.
-    @ObservationIgnored private var container: ModelContainer?
+    @ObservationIgnored private(set) var container: ModelContainer?
 
     /// Private items: one total only with the Pro option on, else left out.
     static var privacyMode: ReportPrivacyMode {
@@ -61,15 +64,19 @@ final class MonthlyReportCenter {
         }
         dismissedCardMonth = defaults.string(forKey: Keys.dismissedCard)
         emailEnabled = defaults.bool(forKey: Keys.emailEnabled)
+        emailsStatement = defaults.bool(forKey: Keys.emailStatement)
     }
 
     // MARK: Home card
 
-    /// Last month's report while it's still "this month's news" and not dismissed.
+    /// Days into the month the tile stays on Home; after that the report is in Stats › Reports.
+    static let homeCardDays = 7
+
+    /// Last month's report in the month's first week, until it's closed. Opening it doesn't take it away.
     func homeCardReport(now: Date = .now, calendar: Calendar = .current) -> MonthlyReport? {
         let month = MonthlyReportBuilder.monthKey(MonthlyReportBuilder.previousMonth(of: now, calendar: calendar),
                                                   calendar: calendar)
-        guard dismissedCardMonth != month else { return nil }
+        guard dismissedCardMonth != month, calendar.component(.day, from: now) <= Self.homeCardDays else { return nil }
         // Someone who started this month has nothing to look back on.
         return reports.first { $0.month == month && $0.transactions > 0 }
     }
@@ -78,6 +85,13 @@ final class MonthlyReportCenter {
         dismissedCardMonth = report.month
         defaults.set(report.month, forKey: Keys.dismissedCard)
     }
+
+    #if DEBUG
+    func restoreHomeCard() {
+        dismissedCardMonth = nil
+        defaults.removeObject(forKey: Keys.dismissedCard)
+    }
+    #endif
 
     func previousReport(before report: MonthlyReport) -> MonthlyReport? {
         reports.first { $0.month < report.month }
@@ -269,19 +283,25 @@ final class MonthlyReportCenter {
     /// Toggle in Settings › Reports. Returns a user-facing error message.
     /// `getEntitlements.reportEmail` is the source of truth; synced on every
     /// entitlement refresh (also catches unsubscribe-by-link).
-    func applyServerEmailSetting(_ enabled: Bool) {
-        guard emailEnabled != enabled else { return }
-        emailEnabled = enabled
-        defaults.set(enabled, forKey: Keys.emailEnabled)
+    func applyServerEmailSetting(_ status: ReportEmailStatus) {
+        if emailEnabled != status.enabled {
+            emailEnabled = status.enabled
+            defaults.set(status.enabled, forKey: Keys.emailEnabled)
+        }
+        // Servers from before the PDF don't say.
+        if let statement = status.statement, emailsStatement != statement {
+            emailsStatement = statement
+            defaults.set(statement, forKey: Keys.emailStatement)
+        }
     }
 
-    func setEmailEnabled(_ enabled: Bool) async -> String? {
+    /// `statement`: nil leaves the PDF as it was.
+    func setEmail(enabled: Bool, statement: Bool? = nil) async -> String? {
         let backend = AppServices.shared.backend
         guard backend.isConfigured else { return BackendError.notConfigured.errorDescription }
         do {
-            try await backend.setReportEmail(enabled: enabled)
-            emailEnabled = enabled
-            defaults.set(enabled, forKey: Keys.emailEnabled)
+            try await backend.setReportEmail(enabled: enabled, statement: statement)
+            applyServerEmailSetting(ReportEmailStatus(enabled: enabled, email: nil, statement: statement))
             if enabled {
                 await submitPendingEmails()
             }
@@ -319,7 +339,7 @@ final class MonthlyReportCenter {
                 continue
             }
             do {
-                try await backend.submitMonthlyReport(report, timeZone: calendar.timeZone.identifier)
+                try await submit(report, to: backend, calendar: calendar)
                 done.insert(report.month)
             } catch let error as BackendError {
                 switch Self.submissionOutcome(for: error) {
@@ -337,6 +357,36 @@ final class MonthlyReportCenter {
             }
         }
         defaults.set(Array(done).sorted(), forKey: Keys.emailDone)
+    }
+
+    #if DEBUG
+    /// Sends last month's email again, and says how it went. The server refuses until its
+    /// `reports/{uid}_{month}` record is deleted.
+    func resendLastEmail(calendar: Calendar = .current) async -> String {
+        guard emailEnabled else { return "Turn on the monthly email first." }
+        guard let report = reports.first else { return "There's no report to send yet." }
+        do {
+            try await submit(report, to: AppServices.shared.backend, calendar: calendar)
+            return "It's on its way. It usually arrives within 2 minutes."
+        } catch BackendError.alreadyExists(_) {
+            return "This month's email was already sent. Delete its record in Firebase (reports) to send it again."
+        } catch {
+            return (error as? BackendError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+    #endif
+
+    /// With the locked PDF when it's asked for. A server that won't take the file still gets the email.
+    private func submit(_ report: MonthlyReport, to backend: TulaBackend, calendar: Calendar) async throws {
+        let timeZone = calendar.timeZone.identifier
+        if emailsStatement, let statement = statementPDF(for: report, calendar: calendar) {
+            do {
+                return try await backend.submitMonthlyReport(report, timeZone: timeZone, statement: statement)
+            } catch BackendError.invalidArgument {
+                // Sent again below, without it.
+            }
+        }
+        try await backend.submitMonthlyReport(report, timeZone: timeZone, statement: nil)
     }
 
     enum SubmissionOutcome: Equatable {

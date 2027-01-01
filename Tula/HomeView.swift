@@ -11,6 +11,8 @@ enum HomeDestination: Hashable {
     case reviewQueue
     case allExpenses(filter: ExpenseFilter?, searchFocused: Bool)
     case deliveries
+    /// `yyyy-MM`; the recap plays first when opened from the tile.
+    case monthlyReport(month: String, recap: Bool)
 }
 
 /// Data needed to present the "Log recurring expense" sheet.
@@ -160,6 +162,8 @@ struct HomeView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Caches for RecurringEngine results. `nextDueDate` and `overdueDates`
     /// loop through date sequences (up to 366 iterations per rule). As raw
     /// computed properties they ran on EVERY body evaluation, causing jank
@@ -916,7 +920,14 @@ struct HomeView: View {
 
     private var mainScrollViewCore: some View {
         ScrollView {
-            scrollContent
+            ScrollViewReader { proxy in
+                scrollContent
+                    .onChange(of: StatementReveal.shared.homeSpot) { _, spot in
+                        guard let spot else { return }
+                        // The list slides into view; the tile's place is found in the dark.
+                        withAnimation(spot == .recent ? .smooth(duration: 0.6) : nil) { proxy.scrollTo(spot, anchor: .center) }
+                    }
+            }
         }
         .pausesDecorativeMotionWhileScrolling()
         .scrollsToTopOnReselect(.home)
@@ -976,6 +987,7 @@ struct HomeView: View {
             }
             insightCache = (key, computeInsights())
         }
+        .background { statementReveal }
         .navigationDestination(for: HomeDestination.self) { dest in
             destinationView(for: dest)
         }
@@ -1023,6 +1035,72 @@ struct HomeView: View {
         HideNumbersToggle.toggle { WidgetRefresh.refresh(using: context) }
     }
 
+    // MARK: - Monthly statement
+
+    private var statementReveal: some View {
+        Color.clear
+            .task(id: revealMoment) { await revealStatementIfDue() }
+            // Asked for in Settings, which is a sheet over Home.
+            .onChange(of: StatementReveal.shared.replays) { showingSettings = false }
+            .onChange(of: StatementReveal.shared.reportToOpen) { _, report in
+                guard let report else { return }
+                StatementReveal.shared.reportToOpen = nil
+                // The reveal was the show; straight to the numbers.
+                openMonthlyReport(report, recap: false)
+            }
+    }
+
+    private func openMonthlyReport(_ report: MonthlyReport, recap: Bool) {
+        navPath.append(HomeDestination.monthlyReport(month: report.month, recap: recap))
+    }
+
+    /// Changes when the reveal may have become possible.
+    private var revealMoment: String {
+        let month = MonthlyReportCenter.shared.homeCardReport()?.month ?? ""
+        return "\(month)|\(StatementReveal.shared.launchFinished)|\(appeared)|\(scenePhase == .active)|\(navPath.isEmpty)|\(!recentRows.isEmpty)|\(StatementReveal.shared.replays)"
+    }
+
+    /// Nothing over Home: no sheet, lock or other page.
+    private var isHomeClear: Bool {
+        guard StatementReveal.shared.launchFinished, appeared, scenePhase == .active, navPath.isEmpty,
+              !privacy.isLocked, !privacy.isCovered else { return false }
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return window != nil && window?.rootViewController?.presentedViewController == nil
+    }
+
+    private func revealStatementIfDue() async {
+        guard let report = MonthlyReportCenter.shared.homeCardReport(), StatementReveal.shared.isDue(report) else { return }
+        // Home settles first, and launch sheets get their turn. After a few seconds
+        // they're using the app, so it waits for the next time Home opens.
+        for _ in 0..<(StatementReveal.shared.replays > 0 ? 60 : 5) {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            guard isHomeClear else { continue }
+            if !reduceMotion {
+                // Drawn before anything moves, so nothing stutters later.
+                _ = revealCards(report)
+                // The cards peel off the Recent list, so it has to be in sight.
+                StatementReveal.shared.homeSpot = .recent
+                try? await Task.sleep(for: .seconds(0.75))
+                guard !Task.isCancelled, isHomeClear else { return StatementReveal.shared.finish() }
+            }
+            return revealStatement(report)
+        }
+    }
+
+    private func revealCards(_ report: MonthlyReport) -> [StatementReveal.Card] {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return [] }
+        return StatementReveal.cards(for: report, recent: recentExpenses, in: context, window: window.bounds.size) { expense, width in
+            StatementReveal.shared.picture(of: expense, width: width, scheme: colorScheme, typeSize: dynamicTypeSize, scale: displayScale, context: context)
+        }
+    }
+
+    private func revealStatement(_ report: MonthlyReport) {
+        let cards = revealCards(report)
+        let colors = Dictionary(queriedCategories.map { ($0.name, Color(hex: $0.colorHex)) }, uniquingKeysWith: { first, _ in first })
+        StatementReveal.shared.play(.init(report: report, cards: cards, categoryColors: colors))
+    }
+
     private var scrollContent: some View {
         VStack(alignment: .leading, spacing: Spacing.xxl) {
             HomeGreeting()
@@ -1068,7 +1146,8 @@ struct HomeView: View {
                     )
             }
             MisheardCard()
-            MonthlyReportHomeCard()
+            MonthlyReportHomeCard { openMonthlyReport($0, recap: true) }
+                .id(StatementReveal.HomeSpot.tile)
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.08))
             AwaitingReimbursementCard()
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.09))
@@ -1077,6 +1156,7 @@ struct HomeView: View {
             contextSections
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.10))
             recentSection
+                .id(StatementReveal.HomeSpot.recent)
                 .modifier(EntranceReveal(appeared: appeared, delay: 0.15))
         }
         .adaptiveContentWidth()
@@ -1208,6 +1288,10 @@ struct HomeView: View {
                 startSearchFocused: searchFocused
             )
         case .deliveries: DeliveriesView()
+        case .monthlyReport(let month, let recap):
+            if let report = MonthlyReportCenter.shared.reports.first(where: { $0.month == month }) {
+                MonthlyReportDetailView(report: report, autoRecap: recap)
+            }
         }
     }
 
@@ -2731,6 +2815,7 @@ struct HomeView: View {
                 } action: { height in
                     recentRowHeights[expense.id] = height
                 }
+                .modifier(StatementRevealRow(id: expense.id))
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 // Separator BELOW each row except the last. We must target
