@@ -7,6 +7,8 @@ struct DeliveryDues {
     struct Tab: Identifiable {
         let account: Account
         let owed: Double
+        /// All there is to pay on the account, which is more than `owed` when other things are bought on it too.
+        let left: Double
         var id: UUID { account.id }
     }
 
@@ -23,16 +25,19 @@ struct DeliveryDues {
         let logged = Dictionary(grouping: suppliers.filter { $0.loggedFrom != nil && $0.accountID != nil }) { $0.accountID! }
         tabs = accounts.compactMap { account in
             guard let onTab = logged[account.id] else { return nil }
-            let owed = Self.owed(onTab, account: account, today: today)
-            return owed >= 0.5 ? Tab(account: account, owed: owed) : nil
+            let left = max(0, account.derivedBalance), owed = Self.owed(onTab, of: left, on: account, today: today)
+            return owed >= 0.5 ? Tab(account: account, owed: owed, left: left) : nil
         }
     }
 
     /// What's left to pay on the account. When other things are bought on it too, no more of it than these deliveries came to.
-    private static func owed(_ suppliers: [Supplier], account: Account, today: Date) -> Double {
-        let left = max(0, account.derivedBalance)
+    ///
+    /// On a Pay Later account only what was bought since its deliveries began counts as other things: before that the same
+    /// milk was often added by hand under another name, and what was still owed for it is part of what the person pays.
+    private static func owed(_ suppliers: [Supplier], of left: Double, on account: Account, today: Date) -> Double {
         let names = Set(suppliers.map { key($0.name) })
-        guard account.expenses.contains(where: { !names.contains(key($0.merchant ?? "")) }) else { return left }
+        let since: Date = account.isPayLater ? suppliers.compactMap { $0.loggedFrom.flatMap { DayKey.date(from: $0) } }.min() ?? .distantPast : .distantPast
+        guard account.expenses.contains(where: { $0.date >= since && !names.contains(key($0.merchant ?? "")) }) else { return left }
         let came = suppliers.reduce(0.0) { total, supplier in
             let since = supplier.loggedFrom.flatMap { DayKey.date(from: $0) }.map { supplier.count(from: $0, through: today).due } ?? 0
             return total + max(since, supplier.loggedThisMonth(through: today).due)

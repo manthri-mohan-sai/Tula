@@ -59,6 +59,22 @@ struct DeliveryDuesTests {
         #expect(dues.total == 0 && dues.label(for: milk, month: 175, code: "INR") == "Paid")
     }
 
+    /// ₹300 was left to pay when the deliveries began, from milk added by hand as "Milk man".
+    @Test("what was left on a Pay Later account from before the deliveries is owed too")
+    func before() throws {
+        let tab = addTab(), milk = try addMilk(on: tab)
+        tab.isPayLater = true
+        try spend(300, "Milk man", on: tab, day: 20)
+        try context.save()
+        #expect(DeliveryDues([milk], accounts: [tab], today: try day(31)).total == 475)
+
+        // Something else bought on it since: only the deliveries are theirs, and the rest is still told.
+        try spend(50, "Curd", on: tab, day: 30)
+        try context.save()
+        let shared = try #require(DeliveryDues([milk], accounts: [tab], today: try day(31)).tabs.first)
+        #expect(shared.owed == 175 && shared.left == 525)
+    }
+
     @Test("other things bought on the account aren't owed for deliveries")
     func sharedTab() throws {
         let tab = addTab(), milk = try addMilk(on: tab)

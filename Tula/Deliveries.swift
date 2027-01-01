@@ -490,6 +490,7 @@ struct SupplierDetailView: View {
     @Bindable var supplier: Supplier
     @Query private var categories: [Category]
     @Query private var accounts: [Account]
+    @Query private var suppliers: [Supplier]
     @PrimaryCurrency private var currencyCode
     @State private var openingAccount: Account?
     @State private var pricedDay: PricedDay?
@@ -627,7 +628,8 @@ struct SupplierDetailView: View {
     private var loggedCard: some View {
         let logged = supplier.loggedThisMonth()
         let account = accounts.first { $0.id == supplier.accountID }
-        let owed = DeliveryDues([supplier], accounts: accounts).total
+        let tab = DeliveryDues(suppliers, accounts: accounts).tabs.first { $0.id == supplier.accountID }, owed = tab?.owed ?? 0, left = tab?.left ?? 0
+        let whole = left >= owed + 0.5 ? " In all, \(Currency.format(left, code: currencyCode)) is left to pay there." : ""
         return Card(padding: Spacing.lg, cornerRadius: SettingsMetrics.cardRadius) {
             VStack(alignment: .leading, spacing: Spacing.md) {
                 HStack(alignment: .bottom) {
@@ -652,7 +654,7 @@ struct SupplierDetailView: View {
                 Text(owed > 0 ? "\(Currency.format(owed, code: currencyCode)) left to pay" : "Nothing left to pay")
                     .font(.tula(.subheadline, weight: .semibold))
                     .monospacedDigit()
-                Text("Each day you mark is added to \(account?.name ?? "its account"). When you pay, tap I Paid there.")
+                Text("Each day you mark is added to \(account?.name ?? "its account"). When you pay, tap I Paid there.\(whole)")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
                 if let account {
