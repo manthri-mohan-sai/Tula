@@ -182,6 +182,7 @@ enum AccountDeletion {
             // deletes nothing and answers `unavailable` — safe to retry.
             try await services.backend.deleteAccount()
         }
+        await PushCenter.shared.forget()
         await services.purchases.logOut()
         try? services.backend.signOut()
         try wipeLocalData(context: context)

@@ -67,6 +67,7 @@ struct VaultView: View {
                     }
                 }
             }
+            .countsUse(.vault)
             .navigationTitle("Private vault")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -57,6 +57,7 @@ final class AppServices {
     func start() {
         guard !started else { return }
         started = true
+        PushCenter.shared.start()
         Task { await bootstrap() }
     }
 
@@ -209,6 +210,7 @@ final class AppServices {
     /// Signs out of the linked account and continues as a fresh anonymous
     /// user. Local data on this device is untouched.
     func signOut() async throws {
+        await PushCenter.shared.unregister()
         try backend.signOut()
         GoogleSignInFlow.signOut()
         await purchases.logOut()

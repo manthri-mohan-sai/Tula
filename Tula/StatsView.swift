@@ -375,6 +375,7 @@ struct StatsView: View {
                 }
                 .ignoresSafeArea()
             }
+            .countsUse(.stats, isTab: true)
             .navigationTitle("Stats")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

@@ -51,6 +51,7 @@ struct CloudBackupView: View {
                 Section { Text(message).font(.tula(.footnote)) }
             }
         }
+        .countsUse(.backup)
         .tulaSettingsList("Backup & Sync")
         .disabled(busyMessage != nil)
         .overlay {

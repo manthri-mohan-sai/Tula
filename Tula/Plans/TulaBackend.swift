@@ -86,6 +86,13 @@ protocol TulaBackend: AnyObject, Sendable {
     func setReportEmail(enabled: Bool, statement: Bool?) async throws
     /// `statement`: the month's PDF, already locked. True when it goes with the email.
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws -> Bool
+    /// This phone gets this account's messages (CONTRACT.md v1.8). Moves the token here from any other account.
+    func registerPushDevice(token: String, news: Bool, appVersion: String?) async throws
+    func unregisterPushDevice(token: String) async throws
+    /// How often messages were seen, opened and closed; counted without who (CONTRACT.md "messageEvents").
+    func messageEvents(_ events: [MessageEvents.Event]) async throws
+    /// How often each feature was used on days that are over (CONTRACT.md "usageCounts").
+    func usageCounts(_ days: [UsageCounts.Day]) async throws
 }
 
 enum TulaBackendFactory {
@@ -135,6 +142,10 @@ final class UnavailableTulaBackend: TulaBackend {
     func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws -> Bool {
         throw BackendError.notConfigured
     }
+    func registerPushDevice(token: String, news: Bool, appVersion: String?) async throws { throw BackendError.notConfigured }
+    func unregisterPushDevice(token: String) async throws { throw BackendError.notConfigured }
+    func messageEvents(_ events: [MessageEvents.Event]) async throws { throw BackendError.notConfigured }
+    func usageCounts(_ days: [UsageCounts.Day]) async throws { throw BackendError.notConfigured }
 }
 
 // MARK: - Firebase backend
@@ -146,6 +157,8 @@ final class FirebaseTulaBackend: TulaBackend {
 
     private enum Timeout {
         static let standard: TimeInterval = 20
+        /// Sign-out waits for it.
+        static let short: TimeInterval = 6
         static let ai: TimeInterval = 60
         static let export: TimeInterval = 60
     }
@@ -187,8 +200,13 @@ final class FirebaseTulaBackend: TulaBackend {
     func getEntitlements(refresh: Bool) async throws -> Entitlements {
         var payload: [String: Any] = ["platform": "ios"]
         if refresh { payload["refresh"] = true }
-        let data = try await call("getEntitlements", payload)
-        return try decodeEntitlements(data)
+        guard let version = TulaVersion.current else { return try decodeEntitlements(await call("getEntitlements", payload)) }
+        do {
+            return try decodeEntitlements(await call("getEntitlements", payload.merging(["appVersion": version]) { $1 }))
+        } catch BackendError.invalidArgument {
+            // A server from before messages refuses fields it doesn't know. The plan matters more.
+            return try decodeEntitlements(await call("getEntitlements", payload))
+        }
     }
 
     func startTrial(deviceToken: String, installId: String) async throws -> Entitlements {
@@ -349,6 +367,25 @@ final class FirebaseTulaBackend: TulaBackend {
         if let statement { payload["statement"] = statement.base64EncodedString() }
         let answer = try await call("submitMonthlyReport", payload, timeout: statement == nil ? Timeout.standard : Timeout.export)
         return (answer as? [String: Any])?["statement"] as? Bool ?? false
+    }
+
+    func registerPushDevice(token: String, news: Bool, appVersion: String?) async throws {
+        var payload: [String: Any] = ["token": token, "platform": "ios", "news": news]
+        if let appVersion { payload["appVersion"] = appVersion }
+        _ = try await call("registerPushDevice", payload)
+    }
+
+    func unregisterPushDevice(token: String) async throws {
+        _ = try await call("unregisterPushDevice", ["token": token], timeout: Timeout.short)
+    }
+
+    func messageEvents(_ events: [MessageEvents.Event]) async throws {
+        _ = try await call("messageEvents", ["events": events.map { ["id": $0.id, "type": $0.type.rawValue] }])
+    }
+
+    func usageCounts(_ days: [UsageCounts.Day]) async throws {
+        let days: [[String: Any]] = days.map { ["day": $0.day, "counts": $0.counts, "firstThisMonth": $0.firstThisMonth] }
+        _ = try await call("usageCounts", ["platform": "ios", "days": days])
     }
 
     // MARK: Plumbing

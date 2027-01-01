@@ -280,6 +280,7 @@ final class WatchSyncManager: NSObject {
         }
 
         Self.markProcessed(request.id)
+        UsageCounter.count(.addWatch)
         UserDefaults.standard.set(account.id.uuidString, forKey: "lastUsedAccountID")
 
         let total = created.reduce(0) { $0 + $1.amount }

@@ -200,6 +200,7 @@ struct TulaApp: App {
                                 // Another process wrote the store.
                                 SpendingIndex.shared.reloadAll()
                                 let ctx = ModelContext(sharedContainer)
+                                if Self.isNewestShared(in: ctx) { UsageCounter.count(.addShared) }
                                 WidgetRefresh.refresh(
                                     using: ctx,
                                     upcomingRecurrings: buildUpcomingRecurrings(in: ctx)
@@ -292,6 +293,13 @@ struct TulaApp: App {
         }
     }
 
+    /// The share sheet and Siri say "saved" the same way, and Siri's own are counted where they're saved.
+    private static func isNewestShared(in context: ModelContext) -> Bool {
+        var newest = FetchDescriptor<Expense>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        newest.fetchLimit = 1
+        return (try? context.fetch(newest))?.first.map { $0.source != .siri } ?? false
+    }
+
     /// Locked cold start: asks for Face ID straight away over the held
     /// splash (the animation plays after unlock). When Face ID isn't
     /// allowed (PIN due) or doesn't succeed, the lock screen appears at
@@ -342,6 +350,7 @@ struct TulaApp: App {
         Task { await CloudBackupCenter.shared.runIfDue(container: container) }
         Task {
             await CloudSyncCenter.shared.sync(container: container)
+            if CloudSyncCenter.shared.isEnabled, CloudSyncCenter.shared.pause == .none { UsageCounter.count(.sync) }
             CloudSyncCenter.shared.attachListener()
         }
         Task.detached {
@@ -578,6 +587,7 @@ struct RootTabView: View {
             RenewalAttachments.pruneOrphans(context: modelContext)
         }
         .modifier(StatementRevealHost(launchFinished: launchAnimationDone) { planSheetTick += 1 })
+        .modifier(AppMessagePages(launchFinished: launchAnimationDone, select: { selectedTab = $0 }) { planSheetTick += 1 })
         .overlay { AppNoticeOverlay() }
         .task(id: planSheetTrigger) {
             try? await Task.sleep(for: .seconds(1.2))
@@ -653,7 +663,7 @@ struct RootTabView: View {
     /// onboarding done, no Add sheet.
     private func evaluatePlanSheet() {
         guard launchAnimationDone, onboardingComplete, scenePhase == .active,
-              planSheet == nil, addExpenseMode == nil, !StatementReveal.shared.isActive else { return }
+              planSheet == nil, addExpenseMode == nil, !StatementReveal.shared.isActive, AppMessageCenter.shared.isIdle else { return }
         if TulaLegal.needsUpdatedTermsNotice(onboardingComplete: onboardingComplete) {
             planSheet = .updatedTerms
             return

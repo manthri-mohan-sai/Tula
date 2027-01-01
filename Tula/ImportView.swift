@@ -89,6 +89,7 @@ struct ImportView: View {
                 }
             }
             // The mapping and preview steps are lists; the others are centred single messages.
+            .countsUse(.importStatement)
             .tulaSettingsList("Import")
             .toolbar {
                 if !pushed {

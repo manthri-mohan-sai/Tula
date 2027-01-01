@@ -51,6 +51,7 @@ struct ReviewQueueView: View {
             }
         }
         .background(Color.tulaBackground)
+        .countsUse(.review)
         .navigationTitle("Review")
         .tulaNavigationSubtitle(subtitle(count: items.count))
         .navigationBarTitleDisplayMode(.large)

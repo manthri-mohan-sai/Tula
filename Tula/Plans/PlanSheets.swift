@@ -274,9 +274,23 @@ struct AIConsentSheet: View {
 
 struct UpdatedTermsSheet: View {
     let onAcknowledge: () -> Void
-    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(UsageCounter.sharesKey) private var sharesUsage = true
 
     var body: some View {
+        // The largest sizes need more than a screen.
+        if typeSize.isAccessibilitySize {
+            ScrollView { content }
+                .presentationBackground(Color.tulaCardSurface)
+                .interactiveDismissDisabled()
+        } else {
+            content
+                .fittedSheet()
+                .interactiveDismissDisabled()
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: Spacing.xl) {
             VStack(spacing: Spacing.md) {
                 Image(systemName: "doc.text.fill")
@@ -288,12 +302,24 @@ struct UpdatedTermsSheet: View {
                 Text("We've updated our Terms")
                     .font(.tula(.title3, weight: .bold))
                     .multilineTextAlignment(.center)
-                Text("Tula now has Plus and Pro plans and Tula AI. Here's what changed and how we handle your data.")
+            }
+
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Text("We don't track you")
+                    .font(.tula(.body, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Tula now counts how often each part of the app is used, like \u{201C}voice: 4 times\u{201D}. Just basic numbers, so we know what to improve. Never what you record, nothing that says it's you, and never for tracking or ads.")
                     .font(.tula(.subheadline))
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                Divider()
+                Toggle("Share Usage Counts", isOn: $sharesUsage)
+                    .font(.tula(.body))
+                    .tint(Color.tulaBrandFallback)
+                    .onChange(of: sharesUsage) { UsageCounter.sharingChanged() }
             }
+            .padding(Spacing.lg)
+            .background(Color.tulaBackground, in: RoundedRectangle(cornerRadius: CornerRadius.medium, style: .continuous))
 
             VStack(spacing: 0) {
                 legalRow("Terms of Service", systemImage: "doc.plaintext", url: TulaLegal.termsURL)
@@ -321,8 +347,6 @@ struct UpdatedTermsSheet: View {
         .padding(.horizontal, Spacing.xl)
         .padding(.top, Spacing.xxl)
         .padding(.bottom, Spacing.lg)
-        .fittedSheet()
-        .interactiveDismissDisabled()
     }
 
     private func legalRow(_ title: String, systemImage: String, url: URL) -> some View {

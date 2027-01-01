@@ -50,6 +50,7 @@ enum QuickLogNotificationHandler {
                 return
             }
             entry.save(.nlp, in: context)
+            UsageCounter.count(.addTyped)
         }
 
         // The day is closed — tonight's reminder would now be wrong.

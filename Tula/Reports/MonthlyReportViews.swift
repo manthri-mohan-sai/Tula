@@ -85,6 +85,7 @@ struct MonthlyReportDetailView: View {
             .padding(.vertical, Spacing.md)
         }
         .background(Color.tulaBackground)
+        .countsUse(.reports)
         .navigationTitle(ReportFormat.monthName(report.month))
         .navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .top) {
@@ -666,6 +667,7 @@ struct MonthlyReportsListView: View {
                 }
             }
         }
+        .countsUse(.reports)
         .navigationTitle("Reports")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: SpendingIndex.shared.version) { await center.refreshChanged() }

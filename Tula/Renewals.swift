@@ -510,6 +510,7 @@ struct RenewalsView: View {
                 }
             }
         }
+        .countsUse(.renewals)
         .tulaSettingsList("Renewals")
         .tulaNavigationSubtitle(summary)
         .toolbar {

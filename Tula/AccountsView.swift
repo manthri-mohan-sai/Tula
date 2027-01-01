@@ -57,6 +57,7 @@ struct AccountsView: View {
                     }
                 }
             }
+            .countsUse(.accounts)
             .tulaSettingsPage("Accounts")
             .toolbar {
                 if !pushed {

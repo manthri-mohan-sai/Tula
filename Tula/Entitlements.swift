@@ -305,6 +305,10 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
     var serverTime: Date?
     /// Monthly report email opt-in; nil when the server didn't say.
     var reportEmail: ReportEmailStatus?
+    /// Tells support which account wrote, without the Tula ID: that opens the emailed statements.
+    var helpCode: String?
+    /// Banners for Home; nil when the server didn't say. Not saved with the plan: they're asked for at every launch.
+    var messages: [AppMessage]?
 
     /// Cached server answers older than this are not trusted offline
     /// (CONTRACT.md: "cache older than 7 days falls back to ... free").
@@ -328,6 +332,8 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
         self.tulaId = tulaId
         self.serverTime = serverTime
         self.reportEmail = nil
+        self.helpCode = nil
+        self.messages = nil
     }
 
     /// Entitlements synthesised on device (RevenueCat-only or fallback),
@@ -350,7 +356,7 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
     // MARK: Codable (lenient)
 
     private enum CodingKeys: String, CodingKey {
-        case plan, source, expiresAt, trial, limits, usage, features, tulaId, serverTime, reportEmail
+        case plan, source, expiresAt, trial, limits, usage, features, tulaId, serverTime, reportEmail, helpCode, messages
     }
 
     init(from decoder: Decoder) throws {
@@ -369,6 +375,8 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
         tulaId = try c.decodeIfPresent(String.self, forKey: .tulaId)
         serverTime = try c.decodeIfPresent(Date.self, forKey: .serverTime)
         reportEmail = try c.decodeIfPresent(ReportEmailStatus.self, forKey: .reportEmail)
+        helpCode = try? c.decodeIfPresent(String.self, forKey: .helpCode)
+        messages = (try? c.decodeIfPresent([AppMessage.Entry].self, forKey: .messages))?.compactMap(\.message)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -383,6 +391,7 @@ nonisolated struct Entitlements: Codable, Equatable, Sendable {
         try c.encodeIfPresent(tulaId, forKey: .tulaId)
         try c.encodeIfPresent(serverTime, forKey: .serverTime)
         try c.encodeIfPresent(reportEmail, forKey: .reportEmail)
+        try c.encodeIfPresent(helpCode, forKey: .helpCode)
     }
 
     /// The contract encodes timestamps as epoch milliseconds.

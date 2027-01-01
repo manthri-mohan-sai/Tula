@@ -329,6 +329,7 @@ struct CardsView: View {
             .ignoresSafeArea()
             .animation(.spring(response: 0.5, dampingFraction: 0.85), value: activeCardID)
         }
+        .countsUse(.accounts, isTab: true)
         .navigationTitle("Accounts")
         .tulaNavigationSubtitle(subtitleText)
         .navigationBarTitleDisplayMode(.large)

@@ -368,6 +368,7 @@ struct DeliveriesView: View {
             .adaptiveContentWidth(compactPadding: 0)
             .padding(.vertical, Spacing.sm)
         }
+        .countsUse(.deliveries)
         .tulaSettingsPage("Deliveries & Help")
         .tulaNavigationSubtitle(summary)
         .toolbar {

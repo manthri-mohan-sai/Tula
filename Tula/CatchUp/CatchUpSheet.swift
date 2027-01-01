@@ -162,6 +162,7 @@ struct CatchUpSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.tulaBackground)
+            .countsUse(.catchUp)
             .navigationTitle("Catch up")
             .tulaNavigationSubtitle(daysLeftSummary)
             .navigationBarTitleDisplayMode(.inline)

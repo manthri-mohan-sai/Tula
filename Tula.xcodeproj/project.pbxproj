@@ -23,6 +23,7 @@
 		4A1C0E2D30DF110000A1B2C1 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */; };
 		4A1C0E2F30DF110000A1B2C1 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */; };
 		4A1C0E3130DF110000A1B2C1 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */; };
+		4A1C0E3330DF110000A1B2C1 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = 4A1C0E3230DF110000A1B2C1 /* FirebaseMessaging */; };
 		757D27368C792DFD90051872 /* FirebaseFunctions in Frameworks */ = {isa = PBXBuildFile; productRef = 4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */; };
 		8055142B168A68268A9D9B9F /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 50731C6E799EF2BEBCB4DCB7 /* FirebaseAuth */; };
 		9630A4FA020CD2A9DA57D865 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 594B0341DBFBEE87BB572152 /* FirebaseAppCheck */; };
@@ -204,6 +205,8 @@
 				ItemTaxonomy.swift,
 				Landing.swift,
 				MerchantRuleResolver.swift,
+				Messages/AppMessage.swift,
+				Messages/AppPage.swift,
 				Models.swift,
 				NetworkMonitor.swift,
 				ParseConfidence.swift,
@@ -367,6 +370,7 @@
 				4A1C0E2D30DF110000A1B2C1 /* GoogleSignIn in Frameworks */,
 				4A1C0E2F30DF110000A1B2C1 /* FirebaseStorage in Frameworks */,
 				4A1C0E3130DF110000A1B2C1 /* FirebaseFirestore in Frameworks */,
+				4A1C0E3330DF110000A1B2C1 /* FirebaseMessaging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -548,6 +552,7 @@
 				4A1C0E2C30DF110000A1B2C1 /* GoogleSignIn */,
 				4A1C0E2E30DF110000A1B2C1 /* FirebaseStorage */,
 				4A1C0E3030DF110000A1B2C1 /* FirebaseFirestore */,
+				4A1C0E3230DF110000A1B2C1 /* FirebaseMessaging */,
 			);
 			productName = Tula;
 			productReference = 47FE5AB82FC5D3B200E58C93 /* Tula.app */;
@@ -1401,6 +1406,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseFirestore;
+		};
+		4A1C0E3230DF110000A1B2C1 /* FirebaseMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4788592E30CC2C4300CEB4FE /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseMessaging;
 		};
 		4FABF3DAA30EA3BEF462000E /* FirebaseFunctions */ = {
 			isa = XCSwiftPackageProductDependency;

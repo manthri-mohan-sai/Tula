@@ -596,6 +596,7 @@ struct AddExpenseView: View {
                                  let before = ItemsTally.of(items, tax: tax, discount: discount, expense: amount)
                                  items = edited
                                  applyItemsTotal(previous: before)
+                                 if edited.count > 1 { UsageCounter.count(.itemsSplit) }
                              },
                              onNewSubcategory: { categoryID, name in
                                  queriedCategories.first { $0.id == categoryID }?.addSubcategory(name)
@@ -3122,6 +3123,8 @@ struct AddExpenseView: View {
             }
 
             context.safeSave()
+            UsageCounter.count(receiptImage == nil ? .addTyped : .addReceipt)
+            UsageCounter.count(.itemsSplit)
             if let first = splitRows.first?.account {
                 lastUsedAccountID = first.id.uuidString
             }
@@ -3197,6 +3200,7 @@ struct AddExpenseView: View {
         learnMerchantCorrection()
         context.safeSave()
         lastUsedAccountID = account.id.uuidString
+        if created != nil { UsageCounter.count(receiptImage == nil ? .addTyped : .addReceipt) }
         Haptics.success()
         NotificationCenter.default.post(name: .tulaExpenseSaved, object: nil)
         // A new payment that looks like a policy or warranty: offer to remind before it ends.

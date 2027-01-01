@@ -17,6 +17,7 @@ struct RemindersView: View {
 
     @AppStorage("budgetAlertsEnabled") private var budgetAlertsEnabled: Bool = false
     @AppStorage(ReviewNotifications.enabledKey) private var reviewPromptsEnabled: Bool = true
+    @AppStorage(PushCenter.newsKey) private var newsEnabled: Bool = false
     @AppStorage(NudgeCenter.toneKey) private var nudgeTone: NudgeTone = .playful
 
     @State private var authStatus: UNAuthorizationStatus = .notDetermined
@@ -181,7 +182,23 @@ struct RemindersView: View {
                 Text("Asks you to pick a category when a bank alert doesn’t have one. Touch and hold the notification to choose—Tula remembers the merchant next time.")
                     .font(.tula(.footnote))
             }
+
+            Section {
+                Toggle("News and Offers", isOn: Binding(
+                    get: { newsEnabled },
+                    set: { toggleNews(to: $0) }
+                ))
+                // Off always works: it also stops the ones shown in the app.
+                .disabled(permissionDenied && !newsEnabled)
+            } header: {
+                Text("From Tula")
+                    .font(.tula(.subheadline, weight: .medium))
+            } footer: {
+                Text("New features and the occasional offer. Off until you turn it on.")
+                    .font(.tula(.footnote))
+            }
         }
+        .countsUse(.reminders)
         .tulaSettingsList("Notifications")
         .task {
             await refreshAuthStatus()
@@ -305,6 +322,26 @@ struct RemindersView: View {
             budgetAlertsEnabled = false
             NotificationManager.resetAllBudgetAlertFlags()
             Haptics.tap()
+        }
+    }
+
+    private func toggleNews(to newValue: Bool) {
+        guard newValue else {
+            newsEnabled = false
+            PushCenter.shared.newsChanged()
+            Haptics.tap()
+            return
+        }
+        Task {
+            let granted = await NotificationManager.requestAuthorization()
+            await refreshAuthStatus()
+            if granted {
+                newsEnabled = true
+                PushCenter.shared.newsChanged()
+                Haptics.success()
+            } else {
+                handleDenied()
+            }
         }
     }
 

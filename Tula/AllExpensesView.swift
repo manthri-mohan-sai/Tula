@@ -363,6 +363,7 @@ struct AllExpensesView: View {
             }
             .ignoresSafeArea()
         }
+        .countsUse(.search, when: startSearchFocused || !searchText.isEmpty)
         .navigationTitle("Activity")
         // On the root, not the list: set with the title in the first frame, not once the UIKit list reports in.
         .tulaNavigationSubtitle(subtitleText(for: snapshot))

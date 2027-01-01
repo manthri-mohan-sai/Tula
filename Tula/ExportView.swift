@@ -140,6 +140,7 @@ struct ExportView: View {
             .animation(AppAnimation.adaptive(AppAnimation.gentle), value: periodMode)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { exportBar }
+            .countsUse(.export)
             .tulaSettingsList("Export")
             .toolbar {
                 if !pushed {

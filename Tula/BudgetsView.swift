@@ -308,6 +308,7 @@ struct BudgetsView: View {
         }
         .redacted(reason: spend == nil && previousSpend == nil ? .placeholder : [])
         .task(id: spendKey) { await refreshSpend() }
+        .countsUse(.budgets, isTab: true)
         .navigationTitle("Budgets")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {

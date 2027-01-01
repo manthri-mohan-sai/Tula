@@ -99,6 +99,7 @@ struct RecurringRulesView: View {
                     )
                 }
             }
+            .countsUse(.recurring)
             .tulaSettingsList(showOnlyOverdue ? "Overdue" : "Recurring Payments")
             .tulaNavigationSubtitle(showOnlyOverdue ? "" : monthlySubtitle)
             .toolbar {

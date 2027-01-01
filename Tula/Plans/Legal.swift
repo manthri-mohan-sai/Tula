@@ -12,7 +12,7 @@ enum TulaLegal {
     static let baseURLString = "https://tula-balance-spend.web.app"
     /// Bump when the Terms change; users who accepted an older version see
     /// a one-time "We've updated our Terms" sheet.
-    static let currentTermsVersion = "2026-12-11"
+    static let currentTermsVersion = "2027-01-01"
 
     static let acceptedVersionKey = "legal.acceptedTermsVersion"
 
@@ -43,6 +43,12 @@ enum TulaLegal {
     static func recordAcceptance() {
         UserDefaults.standard.set(currentTermsVersion, forKey: acceptedVersionKey)
     }
+
+    /// The Terms that explained usage counts.
+    private static let usageCountsVersion = "2027-01-01"
+
+    /// Versions are dates, so a later one includes it.
+    static var hasAcceptedUsageCounts: Bool { (acceptedVersion ?? "") >= usageCountsVersion }
 
     /// Existing users (onboarding done) who haven't seen this version yet.
     static func needsUpdatedTermsNotice(onboardingComplete: Bool) -> Bool {

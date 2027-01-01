@@ -151,6 +151,7 @@ final class CloudBackupCenter {
         try await upload(data, uid: uid, name: name)
         lastBackupAt = now
         defaults.set(now, forKey: Keys.last)
+        UsageCounter.count(.backup)
         await prune(uid: uid)
         return CloudBackupFile(name: name, createdAt: now, sizeBytes: Int64(data.count))
     }

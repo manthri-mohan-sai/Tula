@@ -27,6 +27,7 @@ struct PrivacySettingsView: View {
     @State private var showingVault = false
     @State private var showingPrivateMerchants = false
     @State private var lockModeError: String?
+    @AppStorage(UsageCounter.sharesKey) private var sharesUsage = true
     @State private var notificationDetail = PrivacySettings.notificationDetail
     /// iOS "Show Previews" is When Unlocked; nil until checked.
     @State private var previewsWhenUnlocked: Bool?
@@ -57,6 +58,7 @@ struct PrivacySettingsView: View {
             privateSection
             reportSection
             notificationsSection
+            usageSection
         }
         .tulaSettingsList("Privacy & App Lock")
         .sheet(item: $pinSetup) { purpose in
@@ -331,6 +333,25 @@ struct PrivacySettingsView: View {
             }
             PrivacySettings.reportIncludesPrivate = include
             MonthlyReportCenter.shared.privacySettingsChanged()
+        }
+    }
+
+    // MARK: Usage counts
+
+    private var usageSection: some View {
+        Section {
+            Toggle(isOn: $sharesUsage) {
+                SettingsRowText(title: "Share Usage Counts")
+            }
+            .onChange(of: sharesUsage) {
+                Haptics.selection()
+                UsageCounter.sharingChanged()
+            }
+        } header: {
+            SettingsHeader("Usage Counts")
+        } footer: {
+            Text("Basic numbers only, like how often voice is used. Never what you record, nothing that says it's you, and never for tracking or ads.")
+                .font(.tula(.footnote))
         }
     }
 

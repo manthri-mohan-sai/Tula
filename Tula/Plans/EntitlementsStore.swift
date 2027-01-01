@@ -103,6 +103,11 @@ final class EntitlementsStore {
         do {
             let fresh = try await backend.getEntitlements(refresh: force)
             accept(fresh)
+            // Missing means the server couldn't read them this time, not that there are none.
+            if let messages = fresh.messages { AppMessageCenter.shared.update(messages) }
+            PushCenter.shared.accountLoaded()
+            AppMessageCenter.shared.sendEvents()
+            UsageCounter.send()
         } catch let error as BackendError {
             lastError = error
             publish()
@@ -110,6 +115,7 @@ final class EntitlementsStore {
             lastError = .other(error.localizedDescription)
             publish()
         }
+        AppMessageCenter.shared.refreshed()
     }
 
     /// Server answers from `getEntitlements`, `startTrial` and `redeemCode`.
@@ -149,6 +155,7 @@ final class EntitlementsStore {
         lastError = nil
         keychain.remove(Self.cacheAccount)
         EntitlementsMirror.clear()
+        AppMessageCenter.shared.reset()
         publish()
     }
 

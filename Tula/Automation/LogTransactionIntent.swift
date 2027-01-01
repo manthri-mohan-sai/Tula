@@ -208,6 +208,7 @@ enum TransactionLogger {
             in: context,
             options: ExpenseWriter.Options(postSavedNotification: false)
         )
+        UsageCounter.count(.addAuto)
 
         // Ask now, while the user still remembers what it was. A payment to
         // someone with an open ledger asks about that instead.

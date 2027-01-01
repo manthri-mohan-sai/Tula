@@ -428,12 +428,13 @@ struct AccountSettingsView: View {
     /// The Tula ID stays out of the draft: it opens the emailed statements, and both would sit in one mailbox.
     private func contactSupport() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let helpCode = EntitlementsStore.shared.server.helpCode.map { "\nHelp code: \($0)" } ?? ""
         var components = URLComponents()
         components.scheme = "mailto"
         components.path = TulaSupport.email
         components.queryItems = [
             URLQueryItem(name: "subject", value: "Tula support"),
-            URLQueryItem(name: "body", value: "\n\n---\nApp version: \(version) (iOS)"),
+            URLQueryItem(name: "body", value: "\n\n---\nApp version: \(version) (iOS)\(helpCode)"),
         ]
         guard let url = components.url else { return }
         Task {

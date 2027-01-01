@@ -69,6 +69,23 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         return true
     }
 
+    // MARK: - Push
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushCenter.shared.received(apnsToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        PushCenter.shared.failedToRegister(error)
+    }
+
+    /// Nil for everything the phone scheduled itself.
+    private static func serverPush(_ notification: UNNotification) -> ServerPush? {
+        guard notification.request.trigger is UNPushNotificationTrigger else { return nil }
+        let content = notification.request.content
+        return ServerPush(userInfo: content.userInfo, title: content.title, body: content.body)
+    }
+
     // MARK: - Background Widget Refresh
 
     func scheduleWidgetRefresh() {
@@ -150,8 +167,13 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     /// Show banners + play sound even when the app is in foreground.
     /// Without this iOS suppresses banners while the app is open, which
     /// hides the Log/Skip action affordance from in-app users.
+    /// A message from the server becomes the banner on Home instead.
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                   willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        if let push = Self.serverPush(notification) {
+            if case .message(let message, let wantsPage) = push { AppMessageCenter.shared.arrive(message, wantsPage: wantsPage) }
+            return []
+        }
         return [.banner, .sound]
     }
 
@@ -163,6 +185,12 @@ final class TulaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     /// behavior (delivered, no app action).
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                   didReceive response: UNNotificationResponse) async {
+        if let push = Self.serverPush(response.notification) {
+            if case .message(let message, let wantsPage) = push, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                AppMessageCenter.shared.open(message, wantsPage: wantsPage)
+            }
+            return
+        }
         let info = response.notification.request.content.userInfo
         let categoryID = response.notification.request.content.categoryIdentifier
 

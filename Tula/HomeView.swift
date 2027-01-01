@@ -791,6 +791,7 @@ struct HomeView: View {
                             if let acct = expense.account {
                                 lastUsedAccountID = acct.id.uuidString
                             }
+                            UsageCounter.count(.addVoice)
                             Haptics.success()
                             triggerSavePulse()
                             showToast("Expense saved · Voice")
@@ -798,6 +799,7 @@ struct HomeView: View {
                         onEdit: { expense in
                             context.insert(expense)
                             context.safeSave()
+                            UsageCounter.count(.addVoice)
                             // Slight delay so fullScreenCover dismisses before
                             // the edit sheet appears — avoids SwiftUI sheet
                             // conflicts.
@@ -816,6 +818,7 @@ struct HomeView: View {
                             if let last = expenses.last?.account {
                                 lastUsedAccountID = last.id.uuidString
                             }
+                            UsageCounter.count(.addVoice)
                             Haptics.success()
                             triggerSavePulse()
                             showToast("\(expenses.count) expenses saved · Voice")
@@ -1040,6 +1043,11 @@ struct HomeView: View {
     private var statementReveal: some View {
         Color.clear
             .task(id: revealMoment) { await revealStatementIfDue() }
+            // A banner waits for the launch animation and the reveal to be over.
+            .onChange(of: StatementReveal.shared.launchFinished && !StatementReveal.shared.isActive, initial: true) {
+                AppMessageCenter.shared.settle()
+            }
+            .task(id: pageMoment) { await showPageIfDue() }
             // Asked for in Settings, which is a sheet over Home.
             .onChange(of: StatementReveal.shared.replays) { showingSettings = false }
             .onChange(of: StatementReveal.shared.reportToOpen) { _, report in
@@ -1064,8 +1072,7 @@ struct HomeView: View {
     private var isHomeClear: Bool {
         guard StatementReveal.shared.launchFinished, appeared, scenePhase == .active, navPath.isEmpty,
               !privacy.isLocked, !privacy.isCovered else { return false }
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        return window != nil && window?.rootViewController?.presentedViewController == nil
+        return !UIApplication.shared.isPresentingOverRoot
     }
 
     private func revealStatementIfDue() async {
@@ -1088,6 +1095,26 @@ struct HomeView: View {
         }
     }
 
+    /// Changes when a page from Tula may have become possible.
+    private var pageMoment: String {
+        let center = AppMessageCenter.shared
+        let reveal = StatementReveal.shared
+        return "\(center.pageDue?.id ?? "")|\(center.isIdle)|\(reveal.launchFinished)|\(reveal.isActive)|\(appeared)|\(scenePhase == .active)|\(navPath.isEmpty)|\(privacy.isLocked)"
+    }
+
+    /// Opens by itself, once. The statement goes first; like it, the page gives up after a few seconds and waits
+    /// for the next time Home opens, so it never lands on someone who has started using the app.
+    private func showPageIfDue() async {
+        guard let message = AppMessageCenter.shared.pageDue else { return }
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            let isStatementDue = MonthlyReportCenter.shared.homeCardReport().map { StatementReveal.shared.isDue($0) } ?? false
+            guard isHomeClear, !isStatementDue, !StatementReveal.shared.isActive, AppMessageCenter.shared.isIdle else { continue }
+            return AppMessageCenter.shared.showPage(of: message)
+        }
+    }
+
     private func revealCards(_ report: MonthlyReport) -> [StatementReveal.Card] {
         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return [] }
         return StatementReveal.cards(for: report, recent: recentExpenses, in: context, window: window.bounds.size) { expense, width in
@@ -1105,6 +1132,11 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: Spacing.xxl) {
             HomeGreeting()
                 .padding(.bottom, -Spacing.md)
+            if let message = AppMessageCenter.shared.banner {
+                AppMessageCard(message: message)
+                    .id(message.id)
+                    .transition(.opacity)
+            }
             heroSection
                 // Until this data's snapshot lands: no stale or zero totals.
                 .redacted(reason: home == nil && previousHome == nil ? .placeholder : [])
@@ -1163,6 +1195,7 @@ struct HomeView: View {
         .padding(.top, Spacing.xs)
         .padding(.bottom, Spacing.lg)
         .animation(reduceMotion ? nil : AppAnimation.snappy, value: smartParseInFlight)
+        .animation(reduceMotion ? nil : AppAnimation.snappy, value: AppMessageCenter.shared.banner)
     }
 
     // MARK: - Smart parsing pill
@@ -1557,6 +1590,7 @@ struct HomeView: View {
                 if let last = expenses.last?.account {
                     lastUsedAccountID = last.id.uuidString
                 }
+                UsageCounter.count(.addTyped)
                 Haptics.success()
                 triggerSavePulse()
                 showToast(
@@ -2357,6 +2391,7 @@ struct HomeView: View {
             budgets: Array(activeBudgets)
         )
         guard !created.isEmpty else { return }
+        UsageCounter.count(.addTyped)
 
         if let account = created.last?.account {
             lastUsedAccountID = account.id.uuidString
@@ -2638,6 +2673,7 @@ struct HomeView: View {
         case .overdueOverflow:
             showingOverdueOnly = true
         case .insight(let insight):
+            UsageCounter.count(.insights)
             switch insight.kind {
             case .recurringSuggestion:
                 if let suggestion = insight.suggestion {

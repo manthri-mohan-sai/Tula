@@ -148,6 +148,7 @@ struct PeopleView: View {
             }
         }
         .background { TopTint(color: Color.tulaBrandFallback) }
+        .countsUse(.people)
         .navigationTitle("Lend & borrow")
         .tulaNavigationSubtitle(book.map(summary) ?? "")
         .navigationBarTitleDisplayMode(.large)

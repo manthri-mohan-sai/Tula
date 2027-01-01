@@ -10,7 +10,7 @@ File › Add Package Dependencies…
 
 | Package URL | Version rule | Products → target **Tula** |
 |---|---|---|
-| `https://github.com/firebase/firebase-ios-sdk` | Up to Next Major from 12.0.0 (13.x also works) | `FirebaseAuth`, `FirebaseFunctions`, `FirebaseAppCheck` (FirebaseCore comes with them) |
+| `https://github.com/firebase/firebase-ios-sdk` | Up to Next Major from 12.0.0 (13.x also works) | `FirebaseAuth`, `FirebaseFunctions`, `FirebaseAppCheck`, `FirebaseMessaging` (FirebaseCore comes with them) |
 | `https://github.com/RevenueCat/purchases-ios-spm` | Up to Next Major from 5.0.0 | `RevenueCat` |
 
 Do **not** add these products to `TulaShare`, `Tula WidgetExtension` or the watch targets. The share extension compiles `AIRouting.swift` / `Entitlements.swift` but never imports Firebase; it reads the plan from the App Group mirror.
@@ -28,7 +28,7 @@ Do **not** add these products to `TulaShare`, `Tula WidgetExtension` or the watc
 3. `Tula/Info.plist` already contains `RevenueCatAPIKey = $(REVENUECAT_API_KEY)`. An empty or unexpanded value counts as "no key".
 4. If Xcode lists `Secrets.xcconfig(.example)` under Tula › Build Phases › Copy Bundle Resources, remove it there (Target Membership: none).
 
-`Info.plist` also sets `FirebaseAppDelegateProxyEnabled = NO` (no FCM / phone auth; avoids swizzling the notification delegate the app already owns).
+`Info.plist` also sets `FirebaseAppDelegateProxyEnabled = NO`: no swizzling of the notification delegate the app already owns, so `TulaAppDelegate` hands the APNs token to Firebase itself.
 
 ## 4. Capabilities (Tula target › Signing & Capabilities)
 
@@ -63,7 +63,16 @@ App Store Connect: add the same Privacy Policy URL, a Terms of Use (EULA) link i
 - Reports are built on device on the 1st (BGAppRefreshTask) or the first foreground after it, kept for 12 months, and announced by a local notification on the 1st at 09:00.
 - The email toggle (Settings › AI & reports › Reports) needs a linked Apple account with a verified email and calls `setReportEmail` / `submitMonthlyReport`.
 
-## 9. Tests
+## 9. Push and in-app messages (contract v1.8)
+
+1. **Push Notifications** capability on the app id `com.app.tula-native`. The entitlement (`aps-environment`) is in `Tula/Tula.entitlements`; with automatic signing Xcode adds the capability and the new profile itself. `development` in the file is right: Xcode signs App Store and TestFlight builds with `production`.
+2. Apple Developer › Certificates, Identifiers & Profiles › Keys: an **APNs** key (.p8, for sandbox and production). It downloads once.
+3. Firebase console › Project settings › Cloud Messaging › the iOS app `com.app.tula-native` › APNs authentication key: upload it with its Key ID and the Team ID.
+4. Deploy the backend before the app. An older backend refuses `appVersion`, so every plan refresh would take a second call without it.
+
+Without these steps the app works as before; the log (`Push`) says why there's no push. In the app's code: `Tula/Messages/`. Feature counts (`usageCounts`) are in `Tula/Usage/`: nothing is counted before the Terms of 2027-01-01 are accepted. The token API is used on purpose (`FirebaseMessagingInstallationIdEnabled` stays unset): the server sends to tokens.
+
+## 10. Tests
 
 `TulaTests/EntitlementsTests.swift`, `AIRoutingTests.swift`, `ExportManifestTests.swift` use Swift Testing. Add the TulaTests target as described in `TulaTests/README.md`.
 

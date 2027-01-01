@@ -67,6 +67,7 @@ struct LogExpenseIntent: AppIntent {
         }
 
         let saved = entry.save(.siri, in: context)
+        UsageCounter.count(.addAssistant)
         postDarwinNotification(SharedNotifications.didSaveExpense)
 
         // Remember the last used account so subsequent Quick Log defaults work.
