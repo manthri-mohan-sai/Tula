@@ -191,6 +191,7 @@ private struct StatementRevealView: View {
     /// Where the slip rests, from the top of the sheet.
     @State private var slipTop: CGFloat = 0
     @State private var drag: CGFloat = 0
+    @State private var haptics = StatementRevealHaptics()
 
     private var isCalm: Bool {
         reduceMotion || voiceOver || typeSize.isAccessibilitySize || scene.cards.count < StatementRevealMotion.fewestCards
@@ -214,6 +215,7 @@ private struct StatementRevealView: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { leave() }
+        .onDisappear { haptics.stop() }
         .onChange(of: scenePhase) { _, phase in
             // Never left half-way; the tile is there when they come back.
             if phase == .background { StatementReveal.shared.finish() }
@@ -430,6 +432,7 @@ private struct StatementRevealView: View {
         isVisible = true
         startedAt = .now
         phase = .playing
+        haptics.play(stage.motion.beats, startedAt: startedAt)
         try? await Task.sleep(for: .seconds(StatementRevealMotion.handover))
         StatementReveal.shared.hidesRows = true
         // Home turns to the tile's place while it's dark.
@@ -438,13 +441,6 @@ private struct StatementRevealView: View {
         StatementReveal.shared.hidesRows = false
         StatementReveal.shared.hidesTile = true
         StatementReveal.shared.homeSpot = .tile
-        for thud in stage.motion.thuds {
-            try? await Task.sleep(for: .seconds(startedAt.addingTimeInterval(thud.time).timeIntervalSinceNow))
-            guard phase == .playing, !Task.isCancelled else { return }
-            // Skipped past this one.
-            if Date.now.timeIntervalSince(startedAt) > thud.time + 0.1 { continue }
-            Haptics.thud(strength: thud.strength)
-        }
         // A skip moves the start back, so look again until the end has really passed.
         while phase == .playing, !Task.isCancelled {
             let left = startedAt.addingTimeInterval(stage.motion.end).timeIntervalSinceNow
@@ -458,6 +454,7 @@ private struct StatementRevealView: View {
     private func skip(_ stage: Stage) {
         guard phase == .playing, Date.now.timeIntervalSince(startedAt) < stage.motion.sheet else { return }
         startedAt = Date.now.addingTimeInterval(-stage.motion.sheet)
+        haptics.play(stage.motion.beats, startedAt: startedAt)
     }
 
     /// The sheet goes, and the slip comes to rest as the tile on Home.

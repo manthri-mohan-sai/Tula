@@ -42,6 +42,15 @@ nonisolated struct StatementRevealMotion: Sendable {
         var isFalling = false
     }
 
+    /// Something to feel.
+    struct Beat: Sendable {
+        enum Kind: Sendable { case tick, thud, tear, settle }
+        var time: Double
+        var kind: Kind
+        /// 0…1
+        var strength: Double
+    }
+
     static let fewestCards = 4
     static let mostCards = 10
 
@@ -51,6 +60,9 @@ nonisolated struct StatementRevealMotion: Sendable {
     /// The pictures have taken over from the rows on Home, which can hide.
     static let handover = 0.18
     private static let firstHit = 1.8
+    /// The first card lets go of the list; the others follow one by one.
+    private static let firstLift = 0.34
+    private static let liftGap = 0.05
     /// A card steps down one place on the staircase.
     private static let step = 0.18
 
@@ -106,6 +118,15 @@ nonisolated struct StatementRevealMotion: Sendable {
     /// Each landing with how hard it is, 0…1, for the haptics.
     var thuds: [(time: Double, strength: Double)] { knocks.map { ($0.time, min(1, $0.strength)) } }
 
+    /// Everything to feel, in order. Nothing between the last card peeling off and the first landing, so that one hits.
+    var beats: [Beat] {
+        let trembles = [0.14, 0.19, 0.24, 0.29].enumerated().map { Beat(time: $1, kind: .tick, strength: 0.2 + 0.05 * Double($0)) }
+        let peels = cards.indices.map { Beat(time: Self.firstLift + Self.liftGap * Double($0), kind: .tick, strength: 0.45) }
+        let landings = thuds.map { Beat(time: $0.time, kind: .thud, strength: $0.strength) }
+        // The sheet's spring first reaches its place 0.3 s after it starts.
+        return trembles + peels + landings + [Beat(time: tear, kind: .tear, strength: 0.8), Beat(time: sheet + 0.3, kind: .settle, strength: 0.6)]
+    }
+
     // MARK: Cards
 
     func pose(_ index: Int, at t: Double) -> Pose {
@@ -113,7 +134,7 @@ nonisolated struct StatementRevealMotion: Sendable {
         let hit = hits[index]
         if t >= hit + Self.swallow { return Pose(center: CGPoint(x: size.width / 2, y: slotY), opacity: 0) }
 
-        let lift = 0.34 + 0.05 * Double(index)
+        let lift = Self.firstLift + Self.liftGap * Double(index)
         let flown = Self.smooth((t - lift) / 0.7)
         let side: Double = index.isMultiple(of: 2) ? -1 : 1
         let start = card.start ?? CGPoint(x: size.width / 2 + side * size.width * 1.1,
