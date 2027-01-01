@@ -322,12 +322,13 @@ private struct StatementRevealView: View {
         let hop: Double = isFree ? -16 * sin(.pi * StatementRevealMotion.clamp(sinceTear / 0.24)) : 0
         let swing: Double = isFree ? 3 * sin(sinceTear * 24) * exp(-5 * sinceTear) : 0
         let printing: CGFloat = motion.slotY - stage.slipHeight * out + CGFloat(hop)
-        let resting: CGFloat = stage.size.height - sheetHeight + slipTop + drag
+        // With the sheet wherever its spring takes it, so the two never touch.
+        let resting: CGFloat = stage.size.height - sheetHeight * CGFloat(risen) + slipTop + drag
         let isLeaving = phase == .leaving
         let tile = isLeaving ? StatementReveal.shared.tileFrame : nil
         let width: CGFloat = tile?.width ?? stage.slipWidth
         let left: CGFloat = tile?.minX ?? (stage.size.width - width) / 2
-        let top: CGFloat = isLeaving ? tile?.minY ?? stage.size.height : printing + (resting - printing) * CGFloat(risen)
+        let top: CGFloat = isLeaving ? tile?.minY ?? stage.size.height : printing + (resting - printing) * CGFloat(min(1, risen))
         let counted = StatementRevealMotion.smooth((t - motion.lastHit + 1.1) / 1.3)
 
         return StatementSlip(report: scene.report, showsCategories: !isLeaving, categoryColors: scene.categoryColors,
