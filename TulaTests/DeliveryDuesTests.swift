@@ -20,7 +20,11 @@ struct DeliveryDuesTests {
         milk.accountID = tab.id
         milk.loggedFrom = "2026-12-27"
         context.insert(milk)
-        for d in 27...31 { try spend(35, "Lakshmi", on: tab, day: d) }
+        // The app marks each day it logs.
+        for d in 27...31 {
+            milk.setQuantity(1, on: try day(d))
+            try spend(35, "Lakshmi", on: tab, day: d)
+        }
         return milk
     }
 
