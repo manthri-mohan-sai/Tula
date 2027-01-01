@@ -11,6 +11,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 import BackgroundTasks
 import UserNotifications
@@ -23,6 +24,7 @@ final class MonthlyReportCenter {
     static let backgroundTaskID = "com.app.Tula.monthlyReport"
     static let notificationID = "tula.monthlyReport"
     static let keepMonths = 12
+    private static let log = Logger(subsystem: "com.app.Tula", category: "MonthlyReport")
 
     private enum Keys {
         static let archive = "reports.archive.v1"
@@ -293,6 +295,11 @@ final class MonthlyReportCenter {
             emailsStatement = statement
             defaults.set(statement, forKey: Keys.emailStatement)
         }
+        // Asked for again from the server's side: as if it had never gone.
+        if let month = status.resend {
+            defaults.set((defaults.stringArray(forKey: Keys.emailDone) ?? []).filter { $0 != month }, forKey: Keys.emailDone)
+            Task { await submitPendingEmails() }
+        }
     }
 
     /// `statement`: nil leaves the PDF as it was.
@@ -359,34 +366,24 @@ final class MonthlyReportCenter {
         defaults.set(Array(done).sorted(), forKey: Keys.emailDone)
     }
 
-    #if DEBUG
-    /// Sends last month's email again, and says how it went. The server refuses until its
-    /// `reports/{uid}_{month}` record is deleted.
-    func resendLastEmail(calendar: Calendar = .current) async -> String {
-        guard emailEnabled else { return "Turn on the monthly email first." }
-        guard let report = reports.first else { return "There's no report to send yet." }
-        do {
-            try await submit(report, to: AppServices.shared.backend, calendar: calendar)
-            return "It's on its way. It usually arrives within 2 minutes."
-        } catch BackendError.alreadyExists(_) {
-            return "This month's email was already sent. Delete its record in Firebase (reports) to send it again."
-        } catch {
-            return (error as? BackendError)?.errorDescription ?? error.localizedDescription
-        }
-    }
-    #endif
-
-    /// With the locked PDF when it's asked for. A server that won't take the file still gets the email.
+    /// With the locked PDF when it's asked for. Without one, or with one the server won't take, the email still goes.
     private func submit(_ report: MonthlyReport, to backend: TulaBackend, calendar: Calendar) async throws {
         let timeZone = calendar.timeZone.identifier
-        if emailsStatement, let statement = statementPDF(for: report, calendar: calendar) {
-            do {
-                return try await backend.submitMonthlyReport(report, timeZone: timeZone, statement: statement)
-            } catch BackendError.invalidArgument {
-                // Sent again below, without it.
+        if emailsStatement {
+            switch statementPDF(for: report, calendar: calendar) {
+            case .ready(let file):
+                do {
+                    let isAttached = try await backend.submitMonthlyReport(report, timeZone: timeZone, statement: file)
+                    if !isAttached { Self.log.error("Statement left out by the server") }
+                    return
+                } catch BackendError.invalidArgument {
+                    Self.log.error("Statement refused by the server, \(file.count) bytes")
+                }
+            case .missing(let reason):
+                Self.log.error("No statement: \(reason, privacy: .public)")
             }
         }
-        try await backend.submitMonthlyReport(report, timeZone: timeZone, statement: nil)
+        _ = try await backend.submitMonthlyReport(report, timeZone: timeZone, statement: nil)
     }
 
     enum SubmissionOutcome: Equatable {

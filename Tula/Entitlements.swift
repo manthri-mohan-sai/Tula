@@ -250,6 +250,8 @@ nonisolated struct ReportEmailStatus: Codable, Equatable, Sendable {
     var email: String?
     /// The locked PDF goes with it. Nil from servers that don't know about it.
     var statement: Bool?
+    /// A month the server wants again, whatever this iPhone sent before.
+    var resend: String?
 
     init(enabled: Bool, email: String?, statement: Bool? = nil) {
         self.enabled = enabled
@@ -262,6 +264,7 @@ nonisolated struct ReportEmailStatus: Codable, Equatable, Sendable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         email = try c.decodeIfPresent(String.self, forKey: .email)
         statement = try c.decodeIfPresent(Bool.self, forKey: .statement)
+        resend = try c.decodeIfPresent(String.self, forKey: .resend)
     }
 }
 

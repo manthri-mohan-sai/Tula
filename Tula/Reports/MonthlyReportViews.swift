@@ -680,8 +680,6 @@ struct ReportSettingsView: View {
     @State private var showingPaywall = false
     #if DEBUG
     @State private var confirmsReplay = false
-    @State private var confirmsResend = false
-    @State private var resendResult: String?
     #endif
 
     private var center: MonthlyReportCenter { MonthlyReportCenter.shared }
@@ -733,7 +731,6 @@ struct ReportSettingsView: View {
             #if DEBUG
             Section {
                 Button("Play the Reveal Again") { confirmsReplay = true }
-                Button("Send the Email Again") { confirmsResend = true }
             } footer: {
                 Text("Debug only.")
             }
@@ -747,17 +744,6 @@ struct ReportSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Tula goes back to Home and plays it there.")
-        }
-        .alert("Send the email again?", isPresented: $confirmsResend) {
-            Button("Send") { Task { resendResult = await center.resendLastEmail() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("It goes to \(account.email ?? "your email") and usually arrives within 2 minutes.")
-        }
-        .alert("Monthly email", isPresented: Binding(get: { resendResult != nil }, set: { if !$0 { resendResult = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(resendResult ?? "")
         }
         #endif
         .alert("Couldn't change the email setting", isPresented: Binding(

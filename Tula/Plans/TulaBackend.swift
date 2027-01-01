@@ -84,8 +84,8 @@ protocol TulaBackend: AnyObject, Sendable {
     /// Monthly report email opt-in (CONTRACT.md v1.3).
     /// `statement`: the locked PDF goes with the email; nil leaves it as it was.
     func setReportEmail(enabled: Bool, statement: Bool?) async throws
-    /// `statement`: the month's PDF, already locked.
-    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws
+    /// `statement`: the month's PDF, already locked. True when it goes with the email.
+    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws -> Bool
 }
 
 enum TulaBackendFactory {
@@ -132,7 +132,7 @@ final class UnavailableTulaBackend: TulaBackend {
     func setDisplayName(_ name: String?) async throws {}
     func reloadAccount() async {}
     func setReportEmail(enabled: Bool, statement: Bool?) async throws { throw BackendError.notConfigured }
-    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws {
+    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws -> Bool {
         throw BackendError.notConfigured
     }
 }
@@ -342,12 +342,13 @@ final class FirebaseTulaBackend: TulaBackend {
         _ = try await call("setReportEmail", payload)
     }
 
-    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws {
+    func submitMonthlyReport(_ report: MonthlyReport, timeZone: String, statement: Data?) async throws -> Bool {
         let data = try JSONEncoder().encode(report.wirePayload)
         let reportObject = try JSONSerialization.jsonObject(with: data)
         var payload: [String: Any] = ["month": report.month, "report": reportObject, "timeZone": timeZone]
         if let statement { payload["statement"] = statement.base64EncodedString() }
-        _ = try await call("submitMonthlyReport", payload, timeout: statement == nil ? Timeout.standard : Timeout.export)
+        let answer = try await call("submitMonthlyReport", payload, timeout: statement == nil ? Timeout.standard : Timeout.export)
+        return (answer as? [String: Any])?["statement"] as? Bool ?? false
     }
 
     // MARK: Plumbing

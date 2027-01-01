@@ -35,6 +35,18 @@ struct StatementRevealTests {
         #expect(motion.thuds.dropLast().allSatisfy { $0.strength < 1 })
     }
 
+    @Test("every part of it can be felt, in order, with quiet before the first landing")
+    func beats() throws {
+        let motion = motion()
+        let beats = motion.beats
+        #expect(zip(beats, beats.dropFirst()).allSatisfy { $0.time < $1.time })
+        #expect(beats.allSatisfy { (0...1).contains($0.strength) && $0.time < motion.end })
+        #expect(beats.filter { $0.kind == .thud }.map(\.time) == motion.hits.sorted())
+        #expect(beats.suffix(2).map(\.kind) == [.tear, .settle])
+        let firstThud = try #require(beats.firstIndex { $0.kind == .thud })
+        #expect(beats[firstThud].time - beats[firstThud - 1].time > 0.5)
+    }
+
     @Test("only one card is over the slot at a time")
     func oneAtATime() {
         let motion = motion()
@@ -115,6 +127,17 @@ struct StatementPDFTests {
         #expect(!file.unlock(withPassword: "ab3d9xyz"))
         #expect(file.unlock(withPassword: "AB3D9XYZ"))
         #expect(file.pageCount > 0)
+    }
+
+    @Test("a file that was drawn open is locked before it's sent")
+    func lockedAfterwards() throws {
+        let day = TestCalendar.day(2026, 12, 15)
+        let open = ExportManager.pdf(expenses: [.fixture(on: day)], range: .monthContaining(day), currencyCode: "INR", privateLeftOut: false)
+        #expect(!StatementLock.isLocked(open))
+        let locked = try #require(StatementLock.locked(open, password: "AB3D9XYZ"))
+        let file = try #require(PDFDocument(data: locked))
+        #expect(file.isLocked)
+        #expect(file.unlock(withPassword: "AB3D9XYZ"))
     }
 
     @Test("an export without a password stays open")
